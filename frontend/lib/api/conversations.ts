@@ -42,15 +42,6 @@ export interface CouncilResponse {
   total_usage?: UsageStats;
 }
 
-export interface ChatResponse {
-  conversation_id: string;
-  run_id: string;
-  model: string;
-  content: string;
-  usage?: UsageStats;
-  error?: string;
-}
-
 export interface ConversationSummary {
   id: string;
   title: string | null;
@@ -275,26 +266,6 @@ export function streamChat(opts: ChatStreamOptions): void {
   });
 }
 
-export function councilChat(
-  messages: Message[],
-  temperature = 0.7,
-  conversationId?: string | null,
-  sessionMetadata?: ConversationSessionMetadata,
-): Promise<CouncilResponse> {
-  return apiRequest("/api/chat", {
-    method: "POST",
-    timeoutMs: MODEL_REPLY_TIMEOUT_MS,
-    body: {
-      messages,
-      conversation_id: conversationId,
-      session_metadata: sessionMetadata,
-      council_mode: true,
-      stream: false,
-      temperature,
-    },
-  });
-}
-
 export function listConversations(
   includeArchived = false,
   kind: "all" | "standard" | "jarvis" = "all",
@@ -365,10 +336,6 @@ export function resendConversationBranch(
   return apiRequest(`/api/conversations/${encodeURIComponent(conversationId)}/branches/resend`, {
     method: "POST", timeoutMs: MODEL_REPLY_TIMEOUT_MS, body: request,
   });
-}
-
-export function getModels(): Promise<{ council_models: string[]; synthesizer_model: string }> {
-  return apiRequest("/api/chat/models");
 }
 
 export function getChatSettings(): Promise<ChatSettingsResponse> {

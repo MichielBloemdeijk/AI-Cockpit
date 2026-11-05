@@ -27,10 +27,3 @@ export interface ChatMessage {
   taskId?: string | null;
 }
 
-export interface AgentStatus {
-  title: string;
-  content: string;
-  tone: "info" | "success" | "warning" | "error";
-  runId?: string | null;
-  active: boolean;
-}

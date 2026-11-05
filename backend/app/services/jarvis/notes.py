@@ -70,12 +70,6 @@ async def expire_promises(db, session_id: str) -> None:
         promise.resolved_at = datetime.now(timezone.utc)
 
 
-async def promise_signature(db) -> str:
-    rows = (await db.execute(select(AssistantPromise.id, AssistantPromise.status)
-        .order_by(AssistantPromise.id))).all()
-    return sha256(json.dumps([list(r) for r in rows]).encode()).hexdigest()[:16]
-
-
 def waiting_line(row: TaskPresentation, now: datetime, session_start: datetime | None, task_status: str | None = None) -> str:
     facts = row.required_facts_json or {}
     goal = clean(facts.get("goal"), 90)

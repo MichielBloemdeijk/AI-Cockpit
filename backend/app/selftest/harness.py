@@ -41,10 +41,6 @@ def write(path: Path, value) -> None:
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
 
 
-def file_identity(path: Path) -> dict:
-    return {"path": str(path), "sha256": sha256(path.read_bytes()).hexdigest()}
-
-
 def utterance_id(text: str) -> str:
     # Drivers locate speech by this name; keep it in sync with the e2e and Android drivers.
     return sha256(text.encode()).hexdigest()[:16]

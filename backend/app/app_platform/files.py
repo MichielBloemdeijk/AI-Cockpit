@@ -9,7 +9,6 @@ from __future__ import annotations
 from hashlib import sha256
 from pathlib import Path
 import re
-import shutil
 from typing import Any
 from uuid import uuid4
 
@@ -157,8 +156,3 @@ async def clear_files(slug: str) -> int:
     for row in rows:
         _blob(slug, row.id).unlink(missing_ok=True)
     return len(rows)
-
-
-def remove_store(slug: str) -> None:
-    """Remove the app's folder of stored bytes (uninstall)."""
-    shutil.rmtree(files_root(slug), ignore_errors=True)

@@ -46,12 +46,11 @@ INSTALL_FIELDS = ("slug", "version")
 @dataclass(frozen=True)
 class ResultType:
     model: type[_Content]
-    label: str
 
 
 RESULT_TYPES = {
-    "text-report.v1": ResultType(TextReport, "Report"),
-    "app-build.v1": ResultType(AppBuild, "App build"),
+    "text-report.v1": ResultType(TextReport),
+    "app-build.v1": ResultType(AppBuild),
 }
 
 
@@ -91,11 +90,6 @@ async def publish_schema(schema: str) -> dict[str, Any]:
     record_schema = await _collection_schema(schema)
     return {**record_schema, "properties": {**record_schema.get("properties", {}),
                                             SOURCE_EVENTS_FIELD: _SOURCE_EVENTS_SCHEMA}}
-
-
-def result_label(schema: str) -> str:
-    output = collection_output(schema)
-    return output[1].replace("_", " ").capitalize() if output else RESULT_TYPES[schema].label
 
 
 async def validate_result(schema: str, content: Any) -> dict[str, Any]:

@@ -14,7 +14,6 @@ from app.services.auth import require_auth
 from app.services.conversations.chat_settings import chat_settings_service
 from app.services.conversations.chat_orchestrator import chat_orchestrator
 from app.services.conversations.store import conversation_store
-from app.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -107,15 +106,6 @@ async def _sse_stream(req: ChatRequest, model: str) -> AsyncIterator[str]:
     except Exception as e:
         logger.error("SSE stream error: %s", e)
         yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
-
-
-@router.get("/models")
-async def list_models():
-    """Return configured council models."""
-    return {
-        "council_models": settings.council_model_list,
-        "synthesizer_model": settings.synthesizer_model,
-    }
 
 
 @router.get("/settings")

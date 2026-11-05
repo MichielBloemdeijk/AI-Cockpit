@@ -46,14 +46,6 @@ def _uuid_str() -> str:
     return str(uuid4())
 
 
-class RunKind(str, Enum):
-    assistant = "assistant"
-    council = "council"
-    tool = "tool"
-    task = "task"
-    memory_extraction = "memory_extraction"
-
-
 class ConversationRunStatus(StrEnum):
     """A conversation run starts running and ends exactly once, only from running."""
 
@@ -83,18 +75,6 @@ class ContentFormat(str, Enum):
     markdown = "markdown"
     text = "text"
     json = "json"
-
-
-class MemoryScope(str, Enum):
-    preference = "preference"
-    note = "note"
-    decision = "decision"
-
-
-class MemoryKind(str, Enum):
-    preference = "preference"
-    lesson = "lesson"
-    decision = "decision"
 
 
 class MemoryStatus(str, Enum):

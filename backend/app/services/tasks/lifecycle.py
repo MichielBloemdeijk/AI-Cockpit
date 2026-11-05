@@ -31,6 +31,7 @@ from app.db.tables import (
     WorkerInstance,
 )
 from app.services.tasks.vocabulary import (
+    ATTEMPT_RESOURCE_CHANGED,
     IMMEDIATE_CONTROLS,
     RETRYABLE_TASK_STATUSES,
     STOPPING_CONTROLS,
@@ -455,7 +456,7 @@ async def apply_control(
         if (
             action is ControlAction.retry
             and previous is not None
-            and previous.terminal_reason == "resource_changed"
+            and previous.terminal_reason == ATTEMPT_RESOURCE_CHANGED
             and bool(parameters.get("accept_resource_changes"))
         ):
             if not reason:

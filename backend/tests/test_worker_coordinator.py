@@ -230,6 +230,11 @@ async def test_reacquired_shared_directory_is_checked_before_runtime(tmp_path) -
     await worker_coordinator.worker_exited(
         second.worker_id, process_identity="shared-second", exit_code=0,
     )
+    with pytest.raises(ValueError, match="A reason is required to accept changed shared resources"):
+        await task_service.control(
+            created.task.id, action="retry", idempotency_key="accept-without-reason",
+            parameters={"accept_resource_changes": True}, requester="test",
+        )
     await task_service.control(
         created.task.id,
         action="retry",

@@ -23,7 +23,6 @@ def test_example_environment_is_safe_and_machine_independent() -> None:
     values = _example_environment()
 
     assert values["AUTH_PASSWORD"] == ""
-    assert values["ALLOWED_DIRS"] == ""
     assert values["SESSION_SECRET_KEY"]
     assert values["TASK_AGENT_MODEL"] == "local/gemma-4-12b"
     assert values["AVAILABLE_MODELS"].split(",") == Settings().available_model_list

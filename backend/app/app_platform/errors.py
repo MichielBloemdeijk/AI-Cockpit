@@ -50,8 +50,3 @@ def repair_goal(app, errors: list[dict[str, Any]], problem: str = "") -> str:
     reported = "; ".join(f"v{error['version']}: {error['message']} (x{error['count']})" for error in errors)
     return (f"Fix {current}. Problem: {problem or 'it reported errors'}."
             + (f" Errors it reported: {reported}" if reported else ""))
-
-
-async def clear_errors(slug: str) -> None:
-    async with apps_session() as session:
-        await session.execute(delete(AppError).where(AppError.app_slug == slug))

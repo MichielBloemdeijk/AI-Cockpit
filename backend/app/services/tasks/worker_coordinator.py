@@ -33,7 +33,12 @@ from app.services.windows_job import process_creation_stamp, process_has_exited
 from app.services.resource_state import directory_snapshot
 from app.services.tasks.operation_recovery import confirmed_file_write
 from app.services.tasks import lifecycle
-from app.services.tasks.vocabulary import RESOURCE_CHANGED_REASON, RESOURCE_UNOBSERVABLE_REASON, TaskStatus
+from app.services.tasks.vocabulary import (
+    ATTEMPT_RESOURCE_CHANGED,
+    RESOURCE_CHANGED_REASON,
+    RESOURCE_UNOBSERVABLE_REASON,
+    TaskStatus,
+)
 from app.timestamps import utc_now
 
 
@@ -314,7 +319,7 @@ class WorkerCoordinator:
             accepted = bool((attempt.recovery_metadata_json or {}).get("accept_resource_changes"))
             prior_snapshots: dict[str, dict] = {}
             for older in previous:
-                if older.terminal_reason == "resource_changed":
+                if older.terminal_reason == ATTEMPT_RESOURCE_CHANGED:
                     continue
                 for target_id, snapshot in (older.recovery_metadata_json or {}).get(
                     "released_resource_snapshots", {}
@@ -361,7 +366,7 @@ class WorkerCoordinator:
             metadata["observed_resource_changes"] = changes
             attempt.recovery_metadata_json = metadata
             if not permitted:
-                await lifecycle.end_attempt(session, attempt, reason="resource_changed", now=timestamp)
+                await lifecycle.end_attempt(session, attempt, reason=ATTEMPT_RESOURCE_CHANGED, now=timestamp)
                 lifecycle.finish(
                     task, await session.get(TaskExecutionRun, claim.execution_run_id), TaskStatus.interrupted,
                     summary=(

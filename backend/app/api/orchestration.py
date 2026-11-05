@@ -1,34 +1,17 @@
 """Background diagnostics and explicit audited recovery, independent of inference."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 
 from app.config import settings
 from app.db.session import session_scope
 from app.db.tables import JarvisLiveEvent, OrchestrationAction, OrchestrationDecision, TaskProjectionCheckpoint
 from app.services.auth import require_auth
-from app.services.orchestration.authority import StaleDecision
-from app.services.orchestration.service import CURSOR_KEY, now, task_orchestration_service
+from app.services.orchestration.service import CURSOR_KEY, now
 from app.services.orchestration.telemetry import age_ms, snapshot
 
 router = APIRouter(prefix="/api/orchestration", tags=["orchestration"], dependencies=[Depends(require_auth)])
-
-
-class ResumptionRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    operation_key: str = Field(min_length=1, max_length=128)
-    reason: str = Field(min_length=1, max_length=2000)
-
-
-async def _recover(decision_id: str, **kwargs) -> dict:
-    if not settings.task_orchestration_enabled:
-        raise HTTPException(status_code=409, detail="Background orchestration is disabled")
-    try:
-        return await task_orchestration_service.recover(decision_id, **kwargs)
-    except (StaleDecision, ValueError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("")

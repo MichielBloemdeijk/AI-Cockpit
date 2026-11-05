@@ -1,22 +1,15 @@
 """Companion shells and notification links. No model or browser."""
 from __future__ import annotations
 
-from collections import OrderedDict
 
 from httpx import ASGITransport, AsyncClient
 import pytest
 from sqlalchemy import select
 
-from app.api import private
 from app.db.session import session_scope
 from app.db.tables import NotificationOutbox
 from app.main import app
 from app.services.tasks.service import task_service
-
-
-@pytest.fixture(autouse=True)
-def reset_rate_limit(monkeypatch):
-    monkeypatch.setattr(private, "_write_windows", OrderedDict())
 
 
 def client():

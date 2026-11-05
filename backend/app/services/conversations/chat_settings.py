@@ -52,12 +52,9 @@ class ChatSettingsService:
         if not payload:
             return defaults, task_agent_model
 
-        if isinstance(payload.get("defaults"), dict) or isinstance(payload.get("task_agent_model"), str):
-            stored_defaults = self._normalize(payload.get("defaults")) if payload.get("defaults") is not None else defaults
-            stored_task_model = str(payload.get("task_agent_model") or task_agent_model).strip() or task_agent_model
-            return stored_defaults, stored_task_model
-
-        return self._normalize(payload), task_agent_model
+        stored_defaults = self._normalize(payload.get("defaults")) if payload.get("defaults") is not None else defaults
+        stored_task_model = str(payload.get("task_agent_model") or task_agent_model).strip() or task_agent_model
+        return stored_defaults, stored_task_model
 
     async def get_defaults(self) -> ConversationSessionMetadata:
         stored_defaults = await conversation_store.get_chat_defaults()

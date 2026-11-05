@@ -68,7 +68,6 @@ class Settings(BaseSettings):
     local_llm_api_key: str = "local"
     local_llm_alias: str = "local/gemma-4-12b"
     local_llm_model: str = "google/gemma-4-12B-it-qat-q4_0-gguf:Q4_0"
-    local_llm_context_size: int = 16384
     local_llm_max_concurrency: int = 1
 
     # Auth
@@ -127,7 +126,6 @@ class Settings(BaseSettings):
     task_windows_sandbox: Literal["elevated", "unelevated"] = "elevated"
 
     # File browser
-    allowed_dirs: str = ""
 
     # Notifications
     web_push_enabled: bool = False
@@ -308,12 +306,6 @@ class Settings(BaseSettings):
         if not self.apps_database_url:
             return f"sqlite+aiosqlite:///{(self.app_data_root / 'apps.db').resolve().as_posix()}"
         return self.resolve_database_url(self.apps_database_url)
-
-    @property
-    def allowed_dir_list(self) -> List[Path]:
-        if not self.allowed_dirs:
-            return []
-        return [Path(d.strip()) for d in self.allowed_dirs.split(",") if d.strip()]
 
     @property
     def tailscale_host_list(self) -> List[str]:

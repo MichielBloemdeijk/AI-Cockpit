@@ -75,6 +75,8 @@ TASK_IMPORTANCE = ("low", "normal", "high")
 # A changed target may be retried once the owner accepts the change; one that
 # cannot be observed is never accepted blindly.
 RESOURCE_CHANGED_REASON = "shared_resource_changed"
+# The same event on the attempt that stopped: the task's status_reason above, the attempt's terminal_reason here.
+ATTEMPT_RESOURCE_CHANGED = "resource_changed"
 RESOURCE_UNOBSERVABLE_REASON = "shared_resource_unobservable"
 # Controls that stop a running attempt; they confirm once its writers stopped.
 STOPPING_CONTROLS = frozenset({
