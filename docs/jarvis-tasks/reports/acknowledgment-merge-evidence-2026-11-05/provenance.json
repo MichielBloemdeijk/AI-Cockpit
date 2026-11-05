@@ -1,0 +1,21 @@
+{
+  "source": "C:\\Users\\Sander\\Documents\\Repos\\AI-Cockpit-acknowledgment-merge\\data\\selftest\\acknowledgment-merge-pilot-20261105\\pilot-browser",
+  "backend_base": "ad049f6",
+  "transport": "normal ClientDelegatingLiveAdapter",
+  "experiment_installation": false,
+  "review": "manual",
+  "audio_intervals_seconds": [
+    [
+      18.55,
+      18.85
+    ],
+    [
+      39.8,
+      40.5
+    ],
+    [
+      41.45,
+      41.75
+    ]
+  ]
+}

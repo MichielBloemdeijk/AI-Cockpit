@@ -10,6 +10,7 @@ from hashlib import sha256
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import socket
@@ -29,7 +30,7 @@ BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend"
 RENDERER = ROOT / "android" / "scripts" / "generate-audio-corpus.ps1"
 WAKE = ROOT / "data" / "audio-corpus-api-v1" / "ready01-wake.wav"
-PROVIDER_FAILURES = ("insufficient_quota", "billing", "invalid_api_key", "rate_limit_exceeded",
+PROVIDER_FAILURES = ("insufficient_quota", "billing_hard_limit_reached", "billing_not_active", "billing_error", "invalid_api_key", "rate_limit_exceeded",
     "authentication_error", "quota_exhausted")
 
 
@@ -39,6 +40,10 @@ class PaidFailure(RuntimeError):
 
 def write(path: Path, value) -> None:
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False, default=str) + "\n", encoding="utf-8")
+
+
+def file_identity(path: Path) -> dict:
+    return {"path": str(path), "sha256": sha256(path.read_bytes()).hexdigest()}
 
 
 def utterance_id(text: str) -> str:
@@ -181,7 +186,40 @@ def api_request(client: httpx.Client, endpoint: str, ledger: RequestLedger, *, d
 
 def provider_failure(text: str) -> bool:
     text = text.lower()
-    return any(word in text for word in PROVIDER_FAILURES) or "http 401" in text or "http 429" in text
+    return any(word in text for word in PROVIDER_FAILURES) or bool(re.search(r"http(?: status)?\s+(?:401|429)\b", text))
+
+
+def provider_state_failure(state: dict) -> bool:
+    """Inspect provider error envelopes, never user speech or task content."""
+    for row in state.get("provider_events", []):
+        event = row.get("event", {})
+        if event.get("type") == "response.event":
+            event = event.get("event", {})
+        if event.get("type") in {"error", "response.failed", "responses.failed", "responses.incomplete", "routing.failed"}:
+            text = json.dumps(event).lower()
+            error = event.get("error") or event.get("response", {}).get("error") or {}
+            code = str(error.get("code", "")) if isinstance(error, dict) else ""
+            if (provider_failure(text) or code.startswith("billing_")
+                    or event.get("http_status") in {401, 402, 403, 429}
+                    or re.search(r"\b(?:401|429)\b", text)):
+                return True
+        if event.get("type") == "session.closed" and provider_failure(str(event.get("reason", ""))):
+            return True
+    return False
+
+
+def close_owned_live_session(client):
+    """Close the isolated host's session using its normal owner authentication."""
+    client.post("/api/auth/login", json={"password": ""}).raise_for_status()
+    response = client.get("/api/jarvis/state")
+    response.raise_for_status()
+    live = response.json().get("session")
+    if live:
+        if live.get("lifecycle_state") in {"disconnected", "superseded"}:
+            return {"session_id": live["id"], "closed": True, "already_disconnected": True}
+        response = client.delete(f"/api/jarvis/live/sessions/{live['id']}", params={"generation": live["generation"]})
+        response.raise_for_status()
+    return {"session_id": live["id"] if live else None, "closed": True}
 
 
 def drain_observer(database: Path, *, timeout: float = 30, clock=time.monotonic, sleep=time.sleep, inspect=None) -> dict:
@@ -247,7 +285,7 @@ def run_case(output: Path, scenario: dict, speech_folder: Path, *, android: bool
                 command = [sys.executable, str(ROOT / "android/scripts/verify-announcements.py"), "--spec", str(folder / "spec.json")]
             else:
                 frontend_process = helper.start_owned_process(["node", str(FRONTEND / "node_modules/next/dist/bin/next"),
-                    "dev", "--hostname", "127.0.0.1", "--port", str(frontend_port)], cwd=FRONTEND, env=env,
+                    "dev", *(["--webpack"] if os.environ.get("JARVIS_EVAL_WEBPACK") == "1" else []), "--hostname", "127.0.0.1", "--port", str(frontend_port)], cwd=FRONTEND, env=env,
                     stdout=frontend_log, stderr=subprocess.STDOUT)
                 wait_ready(spec["frontend_url"] + "/jarvis", frontend_process)
                 command = ["node", str(FRONTEND / "e2e/announcement-eval.mjs")]
@@ -272,11 +310,9 @@ def run_case(output: Path, scenario: dict, speech_folder: Path, *, android: bool
                 if backend_process and backend_process.poll() is None:
                     try:
                         with httpx.Client(base_url=spec["backend_url"], timeout=10, trust_env=False) as client:
-                            live = client.get("/api/jarvis/state").json().get("session")
-                            if live:
-                                client.delete(f"/api/jarvis/live/sessions/{live['id']}", params={"generation": live["generation"]})
-                    except (httpx.HTTPError, ValueError, KeyError):
-                        pass
+                            write(folder / "session-cleanup.json", close_owned_live_session(client))
+                    except (httpx.HTTPError, ValueError, KeyError) as error:
+                        write(folder / "session-cleanup.json", {"closed": False, "error": type(error).__name__})
                     write(folder / "observer-drain.json", drain_observer(folder / "application.db"))
             finally:
                 helper.stop_tree(frontend_process)
@@ -286,7 +322,7 @@ def run_case(output: Path, scenario: dict, speech_folder: Path, *, android: bool
         write(evidence_path, {"case_id": scenario["id"], "error": "driver_produced_no_evidence"})
     evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
     log_text = (folder / "backend.log").read_text(encoding="utf-8", errors="replace")
-    if provider_failure(json.dumps(evidence.get("state", {}))) or provider_failure(log_text):
+    if provider_state_failure(evidence.get("state", {})) or provider_failure(log_text):
         evidence["paid_failure"] = "Voice provider billing/quota/auth failure"
         write(evidence_path, evidence)
     return folder

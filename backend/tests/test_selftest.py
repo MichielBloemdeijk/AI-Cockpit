@@ -61,6 +61,16 @@ def test_provider_failure_detection():
     assert h.provider_failure("Error: insufficient_quota for this key")
     assert h.provider_failure("upstream HTTP 401")
     assert not h.provider_failure("session closed normally")
+    assert not h.provider_failure("Compare monthly and annual billing")
+    assert not h.provider_state_failure({"provider_events": [{"event": {
+        "type": "session.input_transcript.delta", "delta": "Compare monthly and annual billing"}}]})
+    assert not h.provider_state_failure({"provider_events": [{"event": {
+        "type": "error", "error": {"code": "invalid_request_error", "message": "Unknown property billing"}}}]})
+    assert h.provider_state_failure({"provider_events": [{"event": {
+        "type": "error", "error": {"code": "billing_not_active"}}}]})
+    assert h.provider_state_failure({"provider_events": [{"event": {
+        "type": "response.event", "event": {"type": "response.failed",
+        "response": {"error": {"code": "insufficient_quota"}}}}}]})
 
 
 def test_connections_are_counted_from_recorded_events(tmp_path):
@@ -87,7 +97,9 @@ def test_cli_refuses_paid_runs_without_live():
 
 
 def test_review_pack_reads_both_recordings_and_state(tmp_path):
-    import math, struct, wave
+    import math
+    import struct
+    import wave
     from app.selftest.review import evidence_pack, pack_markdown, voiced
     def tone(path, spans, seconds=6, rate=24000):
         samples = [int(8000 * math.sin(i / 5)) if any(a <= i / rate < b for a, b in spans) else 0 for i in range(seconds * rate)]
@@ -132,3 +144,28 @@ async def test_doctor_reports_undelivered_requests_and_failed_bookkeeping(monkey
     assert "Requested update for \"Doctor page\" is still undelivered" in symptoms
     assert "bookkeeper stopped" in symptoms and "assessment(s) failed" in symptoms
     assert all(f["proposed_fix"] for f in findings)
+
+
+def test_isolated_session_cleanup_authenticates_before_closing():
+    import httpx
+    calls = []
+    def respond(request):
+        calls.append((request.method, request.url.path))
+        if request.url.path == "/api/jarvis/state":
+            return httpx.Response(200, json={"session": {"id": "fixture-session", "generation": 2}})
+        return httpx.Response(200, json={})
+    with httpx.Client(base_url="http://127.0.0.1", transport=httpx.MockTransport(respond)) as client:
+        assert h.close_owned_live_session(client)["closed"]
+    assert calls == [("POST", "/api/auth/login"), ("GET", "/api/jarvis/state"),
+                     ("DELETE", "/api/jarvis/live/sessions/fixture-session")]
+
+
+
+def test_isolated_cleanup_does_not_reclose_a_disconnected_generation():
+    import httpx
+    def respond(request):
+        assert request.method != "DELETE"
+        return httpx.Response(200, json={"session": {"id": "ended", "generation": 1,
+                                                   "lifecycle_state": "disconnected"}})
+    with httpx.Client(base_url="http://127.0.0.1", transport=httpx.MockTransport(respond)) as client:
+        assert h.close_owned_live_session(client)["already_disconnected"]

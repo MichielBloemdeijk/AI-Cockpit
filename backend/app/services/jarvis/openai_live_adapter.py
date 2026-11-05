@@ -1,4 +1,4 @@
-"""OpenAI GPT-Live WebRTC bootstrap and managed Responses sideband router."""
+"""OpenAI GPT-Live WebRTC transport and application-owned backend handoff."""
 from __future__ import annotations
 
 import asyncio
@@ -162,6 +162,7 @@ class OpenAILiveAdapter:
     """Keeps media on WebRTC and executes only authorized tools on sideband."""
 
     name = "openai_live"
+    delegation_mode = "responses"
     capabilities = VoiceProviderCapabilities(
         continuous_conversation=True,
         application_controlled_turns=False,
@@ -228,7 +229,7 @@ class OpenAILiveAdapter:
         tool_definitions = session_configuration["delegation"]["responses"]["tools"]
         diagnostics = LiveModelDiagnostics(settings.openai_live_diagnostics_path, session_id=session_id, generation=generation,
             configuration={"voice_model": settings.openai_live_model, "selector_model": settings.openai_live_responses_model,
-                "delegation_mode": "responses", "reasoning_effort": settings.openai_live_reasoning_effort,
+                "delegation_mode": self.delegation_mode, "reasoning_effort": settings.openai_live_reasoning_effort,
                 "reasoning_summary_requested": settings.openai_live_reasoning_summary,
                 "requested_tools": tool_metadata(tool_definitions)}) if settings.openai_live_diagnostics_path else None
         created = await self._session_creator(
@@ -1174,7 +1175,10 @@ class OpenAILiveAdapter:
                 if transcript_task is not None and transcript_task is not asyncio.current_task() and not transcript_task.done():
                     transcript_task.cancel()
                     await asyncio.gather(transcript_task, return_exceptions=True)
-            pending_tools = tuple(task for task in provider_session.tool_tasks if not task.done())
+            # A client-routed control tool can close its own session. It must
+            # finish transport cleanup rather than cancel and await itself.
+            pending_tools = tuple(task for task in provider_session.tool_tasks
+                                  if not task.done() and task is not asyncio.current_task())
             for task in pending_tools:
                 task.cancel()
             if pending_tools:
@@ -1549,6 +1553,73 @@ def _group_transcript_fragments(
     return groups
 
 
+class ClientDelegatingLiveAdapter(OpenAILiveAdapter):
+    """Normal Live runtime: reuse the transport and own backend result delivery.
+
+    The base class retains the provider-managed transport for controlled
+    comparisons. Production uses this class, without evaluation-time patching.
+    """
+
+    delegation_mode = "client"
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._provider_session_creator = self._session_creator
+        self._session_creator = self._create_client_session
+        self._client_delegation = None
+
+    @property
+    def client_delegation(self):
+        if self._client_delegation is None:
+            from app.services.jarvis.client_delegation import ClientDelegation, ClientTrafficRecorder
+            router = ClientDelegation(self, ClientTrafficRecorder(self))
+            router.original_creator = self._provider_session_creator
+            router.original_event = super()._handle_event
+            router.original_send = super()._send
+            router.original_result = super().send_tool_result
+            router.original_create_response = super().create_response
+            self._client_delegation = router
+        return self._client_delegation
+
+    async def _create_client_session(self, *, api_key, sdp_offer, session_config):
+        return await self.client_delegation.create_session(
+            api_key=api_key, sdp_offer=sdp_offer, session_config=session_config)
+
+    async def _handle_event(self, provider_session, outer):
+        await self.client_delegation.handle_event(provider_session, outer)
+
+    async def _send(self, provider_session, payload):
+        await self.client_delegation.send(provider_session, payload)
+
+    async def send_tool_result(self, *, session_id, generation, call_id, output, images=()):
+        await self.client_delegation.tool_result(session_id=session_id, generation=generation,
+            call_id=call_id, output=output, images=images)
+
+    async def create_response(self, **kwargs):
+        await self.client_delegation.create_response(**kwargs)
+
+    async def _close_session(self, provider_session: _LiveSession, *, reason: str, emit_event: bool) -> None:
+        try:
+            await super()._close_session(provider_session, reason=reason, emit_event=emit_event)
+        finally:
+            # Also release context on provider-driven or idle closure, which
+            # can bypass the public close method.
+            router = self._client_delegation
+            if router is not None:
+                key = (provider_session.session_id, provider_session.generation)
+                router.fragments.pop(key, None)
+                router.last_input.pop(key, None)
+                router.configs.pop(provider_session.provider_session_id, None)
+                router.application_contexts.pop(provider_session.provider_session_id, None)
+                router.delegations = {identity for identity in router.delegations if identity[:2] != key}
+
+    async def shutdown(self):
+        await super().shutdown()
+        # Confirmed operation history is already durable. Drop transport-specific
+        # state, including the database-scoped history location, on shutdown.
+        self._client_delegation = None
+
+
 def _mapping(value: Any) -> dict[str, Any]:
     """A provider payload field that should be an object; anything else reads as empty."""
     return value if isinstance(value, dict) else {}
@@ -1563,4 +1634,4 @@ def _optional_int(value: Any) -> int | None:
         return None
 
 
-openai_live_adapter = OpenAILiveAdapter()
+openai_live_adapter = ClientDelegatingLiveAdapter()

@@ -17,6 +17,48 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = "nl.sander.aicockpit.jarvis"
 
 
+def client_activity(rows):
+    """Harness completion and append delivery, never conversational grading."""
+    pending, appends = set(), {}
+    last = 0
+    for row in rows:
+        event = row.get("event", {})
+        kind = event.get("type")
+        if kind == "session.delegation.created" and event.get("delegation", {}).get("target") == "client":
+            pending.add(event["delegation"]["id"])
+        if row.get("stream") == "client_experiment":
+            last = max(last, row.get("epoch_ms", 0))
+            if kind == "delegation.completed_without_speech":
+                pending.discard(event.get("delegation_id"))
+        if row.get("stream") == "outgoing" and kind in {"session.thinking.append", "session.commentary.append"}:
+            appends[event["event_id"]] = event.get("delegation_id")
+            last = max(last, row.get("epoch_ms", 0))
+        if kind in {"session.thinking.appended", "session.commentary.appended"}:
+            identifier = event.get("client_event_id")
+            if identifier in appends:
+                pending.discard(appends.pop(identifier))
+                last = max(last, row.get("epoch_ms", 0))
+    return bool(pending or appends), last
+
+
+def calibrate_emulator_clock(helper, serial, clock=None):
+    """Check the owned emulator before any billed voice connection is opened."""
+    clock = clock or time.time
+    def offset():
+        start = clock() * 1000
+        device = float(helper.adb(serial, "shell", "date", "+%s%3N"))
+        end = clock() * 1000
+        return device - (start + end) / 2, (end - start) / 2
+    initial, error = offset()
+    corrected = abs(initial) > 150
+    if corrected:
+        helper.adb(serial, "shell", "cmd", "alarm", "set-time", str(int(clock() * 1000)))
+    final, error = offset()
+    if abs(final) + error > 250:
+        raise ValueError("Emulator clock cannot support reliable voice evidence; no provider call was opened")
+    return {"initial_offset_ms": initial, "offset_ms": final, "uncertainty_ms": error, "corrected": corrected}
+
+
 def load_helper():
     spec = importlib.util.spec_from_file_location("screen_workflow", Path(__file__).with_name("verify-screen-workflow.py"))
     module = importlib.util.module_from_spec(spec)
@@ -212,6 +254,10 @@ def main():
             return before + len(pcm) / 32
         try:
             serial, booted = helper.ensure_emulator()
+            # ResultFixtureActivity consumes pairing extras in onCreate. A
+            # reused top activity can otherwise retain the preceding run's URL.
+            helper.adb(serial, "shell", "am", "force-stop", PACKAGE)
+            evidence["clock_calibration"] = calibrate_emulator_clock(helper, serial)
             helper.adb(serial, "install", "-r", str(ROOT / "android/app/build/outputs/apk/debug/app-debug.apk"))
             for permission in ("android.permission.RECORD_AUDIO", "android.permission.POST_NOTIFICATIONS", "android.permission.ACCESS_LOCAL_NETWORK"):
                 helper.adb(serial, "shell", "pm", "grant", PACKAGE, permission)
@@ -252,9 +298,11 @@ def main():
                             if event: last_backend=max(last_backend,row["epoch_ms"])
                             if event.get("type")=="response.created": active.add(event["response"]["id"])
                             if event.get("type") in {"response.completed","response.failed","response.cancelled"}: active.discard(event["response"]["id"])
+                        client_pending, client_last = client_activity(s["provider_events"])
+                        last_backend = max(last_backend, client_last)
                         broadcast("--ez","activity","true")
                         activity=json.loads(helper.adb(serial,"shell","run-as",PACKAGE,"cat","files/audio-acceptance/playback-activity.json"))
-                        if activity["recording"] and not active and time.time()*1000-max(last_backend,activity["last_voiced_epoch_ms"])>=step.get("quiet_ms",3000): break
+                        if activity["recording"] and not active and not client_pending and time.time()*1000-max(last_backend,activity["last_voiced_epoch_ms"])>=step.get("quiet_ms",3000): break
                         time.sleep(.2)
                     else: raise TimeoutError("Android acoustic admission setup did not settle")
                 elif kind == "wait_input":

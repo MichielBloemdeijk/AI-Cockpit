@@ -26,6 +26,7 @@ from app.main import app as production_app, lifespan as production_lifespan
 from app.services.jarvis.coordinator import jarvis_coordinator
 from app.services.jarvis import screen_look as screen_look
 from app.services.jarvis.openai_live_adapter import openai_live_adapter
+from app.services.jarvis import model_diagnostics
 from app.services.updates.presentations import task_presentation_service
 from app.services.tasks.service import task_service
 from app.services.tasks.vocabulary import TaskStatus
@@ -185,7 +186,9 @@ class _RecordingObserver:
         self.recorder.record("outgoing", payload, session_id=session_id, generation=generation)
 
     def received(self, *, session_id, generation, event):
-        if event.get("type") != "session.output_audio.delta":
+        if event.get("type") == "selector.client":
+            self.recorder.record("client_experiment", event["event"], session_id=session_id, generation=generation)
+        elif event.get("type") != "session.output_audio.delta":
             self.recorder.record("incoming", event, session_id=session_id, generation=generation)
 
     def response_gate(self, event_type, *, session_id, generation, reason, detail):
@@ -206,7 +209,7 @@ async def selftest_lifespan(application):
     jarvis_coordinator.traffic_observer = observer
     try:
         # The fixture screen replaces the real capture; recording needs no patching.
-        with patch.object(screen_look, "look", recorder.screen.look):
+        with patch.object(screen_look, "look", recorder.screen.look), patch.object(model_diagnostics, "ROOT", ROOT):
             async with production_lifespan(application):
                 registration = None if settings.task_pool_enabled else await worker_coordinator.activate(process_identity="selftest")
                 if not settings.task_pool_enabled and registration is None:

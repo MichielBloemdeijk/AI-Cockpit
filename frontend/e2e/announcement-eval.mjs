@@ -1,6 +1,8 @@
 /** Standalone Playwright driver. Uses the real application and WebRTC media path. */
 import { chromium } from "@playwright/test";
 import { installAudioBridge, playbackQuietObserver } from "./announcement-media.mjs";
+import { awaitReplyAfterCaller, inputUnderstood } from "./announcement-recognition.mjs";
+import { clientDelegationProgress, contextAppendProgress } from "./announcement-delegation.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -27,10 +29,14 @@ const drainPlayback = playbackQuietObserver(() => page.evaluate(() => window.__a
   {maxMs: spec.case.observation_tail_ms || 0});
 
 async function settle(step = {}) {
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
     const s = await state();
     const activity = await page.evaluate(() => window.__announcementEval.activity());
+    const error = s.provider_events.find(row => row.stream === "incoming" && row.event.type === "error");
+    if (error) throw new Error(`Provider error: ${JSON.stringify(error.event)}`);
+    const client = clientDelegationProgress(s.provider_events);
+    const appends = contextAppendProgress(s.provider_events);
     const started = new Set(); let lastBackendActivity = 0;
     for (const row of s.provider_events) {
       const e = row.event.type === "response.event" ? row.event.event : {};
@@ -40,13 +46,15 @@ async function settle(step = {}) {
     }
     // Backend completion can precede queued Live speech. Reset the quiet interval
     // for backend activity too, so that handoff time cannot masquerade as idle.
-    if (!started.size && !activity.speaking && Date.now() - Math.max(activity.lastOutputEpoch, lastBackendActivity) >= (step.quiet_ms || 1500)) {
+    lastBackendActivity = Math.max(lastBackendActivity, client.lastActivity, appends.lastActivity);
+    if (!started.size && !client.pending.size && !appends.pending.size && !activity.speaking && Date.now() - Math.max(activity.lastOutputEpoch, lastBackendActivity) >= (step.quiet_ms || 1500)) {
       await mark("admission.settled", { quiet_ms: step.quiet_ms || 1500, last_backend_ms: lastBackendActivity,
-        last_output_ms: activity.lastOutputEpoch, pending_responses: started.size }); return;
+        last_output_ms: activity.lastOutputEpoch, pending_responses: started.size, pending_client_delegations: client.pending.size,
+        pending_context_appends: appends.pending.size }); return;
     }
     await sleep(100);
   }
-  throw new Error("Admission setup did not settle within twenty seconds");
+  throw new Error("Admission setup did not settle within thirty seconds");
 }
 
 async function observeReplyTail() {
@@ -146,6 +154,20 @@ try {
       for (const step of spec.case.steps) {
         if (Date.now() >= caseDeadline) throw new Error("Scenario time limit exceeded");
         if (step.type === "settle") await settle(step);
+        else if (step.type === "await_client_delegation") {
+          await poll("client delegation", s => s.provider_events.some(row =>
+            row.event.type === "session.delegation.created" && row.event.delegation?.target === "client"), 25);
+        }
+        else if (step.type === "await_observer") {
+          await poll("communication observer completion", s => s.observer.some(row => row.status === "completed"), 30);
+        }
+        else if (step.type === "await_reply") {
+          const end = evidence.markers.filter(m => m.type === "caller.end").at(-1);
+          const result = await awaitReplyAfterCaller(
+            () => page.evaluate(() => window.__announcementEval.activity()), end?.epoch_ms,
+            { quietMs: 3000, timeoutMs: 60000, minimumObservationMs: step.minimum_observation_ms ?? 0 });
+          await mark("conversation.reply_settled", result);
+        }
         else if (step.type === "wait_input") {
           // A fixture precondition, never a gate on application speech or delivery.
           const after = evidence.markers.filter(m => m.type === "caller.start").at(-1).epoch_ms;
@@ -197,7 +219,7 @@ try {
         } else if (step.type === "wait") await sleep(step.seconds * 1000);
         else if (step.type === "finish") {
           const id = evidence.target_task_ids[step.index || 0];
-          await backend("action", { action: "finish", task_id: id, status: step.status || "completed", summary: step.summary });
+          await backend("action", { action: "finish", task_id: id, status: step.status || "completed", summary: step.summary, final_text: step.final_text });
           const s = await state(); evidence.eligible_ms[id] = s.tasks.find(t => t.id === id).finished_at;
           await mark("completion", { task_id: id });
         } else if (step.type === "sync") await backend("action", { action: "sync" });
@@ -242,11 +264,15 @@ try {
 } finally {
   try {
     evidence.state = await state();
-    const text = evidence.state.provider_events.filter(e => e.stream === "incoming" && e.event.type === "session.input_transcript.delta").map(e => e.event.delta || "").join(" ").toLowerCase();
+    const deltas = evidence.state.provider_events.filter(e => e.stream === "incoming" && e.event.type === "session.input_transcript.delta").map(e => e.event.delta || "");
+    const text = deltas.join(" ").toLowerCase();
     evidence.recognized_request = text;
-    evidence.input_understood = /hello[\s-]+world/.test(text) && evidence.target_task_ids.length > 0;
-    if (evidence.expectation === "required") evidence.input_understood &&= /tell.{0,60}(when|once)|let.{0,30}know|notify/.test(text);
-    if (evidence.expectation === "forbidden") evidence.input_understood &&= /quiet|silence|silent|do not announce/.test(text);
+    // A provider may split an input word across delta events. Check both forms
+    // for conversation fixtures while retaining the original task check input.
+    const recognitionText = spec.case.recognition_patterns ? text + " " + deltas.join("").toLowerCase() : text;
+    evidence.input_understood = inputUnderstood(spec.case, recognitionText, evidence.target_task_ids);
+    if (spec.case.recognition_patterns && !evidence.input_understood)
+      evidence.error ||= "Conversation input recognition was incomplete; behavior cannot be evaluated reliably";
     const capture = await page.evaluate(() => window.__announcementEval?.snapshot());
     if (capture) {
       evidence.assistant_audio_epoch_ms = capture.epoch_ms;

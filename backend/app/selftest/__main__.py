@@ -18,7 +18,7 @@ import subprocess
 import sys
 
 from app.selftest import harness as h
-from app.selftest.review import review_run
+from app.selftest.review import evidence_pack, pack_markdown, review_run
 from app.selftest.scenarios import load_suite, speech_texts
 
 ALLOWANCE = {"browser": 16, "android": 12}
@@ -68,6 +68,8 @@ def run(args) -> int:
         if unknown:
             raise SystemExit(f"Unknown scenario ids: {sorted(unknown)}")
         scenarios = [s for s in scenarios if s["id"] in args.case]
+    if args.manual_review and len(scenarios) != 1:
+        raise SystemExit("Manual review requires exactly one scenario per run so results can be checked before continuing")
     output = h.run_root(args.name)
     transport = "android" if args.android else "browser"
     allowance = args.max_connections or ALLOWANCE[transport]
@@ -90,10 +92,15 @@ def run(args) -> int:
         h.write(summary_path, summary)
         if evidence.get("paid_failure"):
             raise h.PaidFailure(evidence["paid_failure"])
-        if not evidence.get("error") and evidence.get("recording_complete"):
-            h.transcribe(folder, ledger)
-            result = review_run(folder, scenario, ledger)
-            row.update(verdict=result["verdict"], agreed=result.get("agreed"), summary=result["summary"])
+        if evidence.get("recording_complete"):
+            if not evidence.get("error"):
+                h.transcribe(folder, ledger)
+            if args.manual_review:
+                (folder / "review-pack.md").write_text(pack_markdown(evidence_pack(folder, scenario)), encoding="utf-8")
+                row.update(review="manual_pending", review_pack=str(folder / "review-pack.md"))
+            elif not evidence.get("error"):
+                result = review_run(folder, scenario, ledger)
+                row.update(verdict=result["verdict"], agreed=result.get("agreed"), summary=result["summary"])
             h.write(summary_path, summary)
         if row.get("error") or row.get("verdict") == "material" or not row.get("recording_complete"):
             import asyncio
@@ -175,6 +182,7 @@ def main() -> int:
     r.add_argument("--name", required=True, help="Run directory under data/selftest")
     r.add_argument("--android", action="store_true")
     r.add_argument("--max-connections", type=int)
+    r.add_argument("--manual-review", action="store_true", help="Create an evidence pack for manual review without a reviewer model; one case per run")
     r.add_argument("--live", action="store_true")
     r.set_defaults(handler=run)
     args = parser.parse_args()

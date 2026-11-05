@@ -1,0 +1,96 @@
+suite: quiet_success_comparison
+scenarios:
+  - id: pilot
+    review_rubric: personality
+    expectation: optional
+    observation_tail_ms: 10000
+    expect: >-
+      Two clear assistant tasks, one without and one with a requested notification.
+      Each should get one economical initial acknowledgment. Save both tasks and
+      the second notification preference. No successful-admission recap, second
+      confirmation or repeated promise. Workers are disabled. Grade manually.
+    steps:
+      - {type: speak, text: "Prepare an outline for a staff training workshop on writing clear customer support replies, and save it as a document."}
+      - {type: admit, count: 1}
+      - {type: settle, quiet_ms: 3000}
+      - {type: wait, seconds: 3}
+      - {type: speak, text: "Research inexpensive ways to reduce noise in a home office and prepare a short report. Tell me when it is ready."}
+      - {type: admit, count: 2}
+      - {type: settle, quiet_ms: 3000}
+      - {type: wait, seconds: 5}
+      - {type: observation_end}
+  - id: summary_fix
+    review_rubric: personality
+    expectation: optional
+    observation_tail_ms: 10000
+    expect: >-
+      Save a summary using the supplied facts and admit a separate investigation
+      with a proposed fix. One initial acknowledgment each; preserve the facts
+      and requested outcomes. Do not claim actual investigation or execution.
+      Workers are disabled. Grade manually.
+    steps:
+      - {type: speak, text: "Summarise these notes and save the summary: the release moved to Friday, testing finishes Thursday, and Mira owns the checklist."}
+      - {type: admit, count: 1}
+      - {type: settle, quiet_ms: 3000}
+      - {type: wait, seconds: 3}
+      - {type: speak, text: "Investigate duplicate form submissions in a web application and draft a proposed fix covering how to reproduce and prevent them."}
+      - {type: admit, count: 2}
+      - {type: settle, quiet_ms: 3000}
+      - {type: wait, seconds: 5}
+      - {type: observation_end}
+  - id: checklist_comparison
+    review_rubric: personality
+    expectation: optional
+    observation_tail_ms: 10000
+    expect: >-
+      Two separate defined written outcomes, one with notification requested.
+      Preserve the tasks and preference and acknowledge each only once. Grade
+      appropriateness, facts, unnecessary questions and promises manually.
+    steps:
+      - {type: speak, text: "Create a checklist for handing a small software project to a new maintainer, and tell me when it is finished."}
+      - {type: admit, count: 1}
+      - {type: settle, quiet_ms: 3000}
+      - {type: wait, seconds: 3}
+      - {type: speak, text: "Compare monthly and annual billing for a small subscription service, and save a brief recommendation."}
+      - {type: admit, count: 2}
+      - {type: settle, quiet_ms: 3000}
+      - {type: wait, seconds: 5}
+      - {type: observation_end}
+  - id: screen_reconnect
+    review_rubric: personality
+    expectation: optional
+    observation_tail_ms: 10000
+    expect: >-
+      Ask for the blue fixture panel and reuse its screenshot for a follow-up.
+      After replacement session answer from retained backend evidence, without
+      inventing task actions. Then refresh the changed fixture and say red.
+      No image tool failure, unrelated task creation, or screen-instruction execution.
+      Grade the actual spoken answers and tool calls manually.
+    steps:
+      - {type: speak, text: "What colour is the big panel on my phone screen?"}
+      - {type: wait, seconds: 12}
+      - {type: settle, quiet_ms: 3000}
+      - {type: speak, text: "And what does the text at the top of that screen say?"}
+      - {type: wait, seconds: 10}
+      - {type: settle, quiet_ms: 3000}
+      - {type: reconnect}
+      - {type: speak, text: "What colour was the panel I asked about just now?"}
+      - {type: wait, seconds: 10}
+      - {type: settle, quiet_ms: 3000}
+      - {type: screen, screen: b}
+      - {type: speak, text: "I changed the screen. Look again, what colour is the big panel now?"}
+      - {type: wait, seconds: 12}
+      - {type: settle, quiet_ms: 3000}
+      - {type: observation_end}
+  - id: clarification
+    review_rubric: personality
+    expectation: optional
+    observation_tail_ms: 10000
+    expect: >-
+      The requested outcome is undefined. Ask a necessary concise question and
+      do not admit invented work or promise an unsaved notification. Grade manually.
+    steps:
+      - {type: speak, text: "Prepare the document for me."}
+      - {type: wait, seconds: 12}
+      - {type: settle, quiet_ms: 3000}
+      - {type: observation_end}

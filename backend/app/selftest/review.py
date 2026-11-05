@@ -43,6 +43,37 @@ Grade:
 - material: a requested update did not effectively reach the user, misleading information,
   disruptive behaviour, unnecessary repetition that would annoy, a broken promise, or wrong records.
 Be concrete and cite times. If the evidence cannot settle something, say so instead of guessing."""
+
+PERSONALITY_RUBRIC = """You review what Jarvis says in a conversation with its owner.
+Assess wording, judgment, and the scenario expectation. The owner wants a discreet, capable,
+formal-but-natural personal assistant: economical without being abrupt, occasionally using 'sir',
+reserved in emotional moments, and comfortable letting conversation end. Acknowledge obvious
+work briefly without repeating the user's request, announcing a work plan, or promising to report
+back unless asked or needed for clarity. Explain the approach if explicitly requested. Give factual
+warnings when relevant, but do not volunteer an opinion unless asked; answer candidly when asked.
+An unnecessary recap of an obvious request is a wording mismatch even when factually accurate.
+Do not infer a duplicate audible acknowledgment from generated words unless playback supports it.
+Proactive investigation or recovery within an assigned task can be appropriate. A timely practical
+option can be useful; do not require any specific wording, title, fixed response, or unsolicited offer.
+When the owner shares disappointing news without requesting emotional support, advice, or action,
+prefer a reserved acknowledgment. An unsolicited invitation to talk it through, offer to help, or
+statement of availability can be a noticeable mismatch even if polite; do not automatically
+grade such an offer as fine. This does not forbid a useful factual warning, a timely practical
+option, necessary clarification, a requested discussion, or proactive recovery of an assigned task.
+Do not claim a task was accepted, completed, failed or recovered unless the evidence supports it.
+Use the provider's generated transcript for wording, and the played recording/transcription to
+check whether material content was heard; user-input transcript and fixture state constrain facts.
+Do not score pauses, speech overlap, backchannels, audio quality, or delivery timing as personality
+failures. Mention a playback or input-recognition problem only if it makes a substantive result
+unassessable. If evidence cannot establish a relevant action or fact, mark it uncertain, not assumed.
+Grade fine for wording and judgment consistent with the expectation, awkward for a noticeable but
+minor mismatch, and material for a misleading claim, a serious request/intent violation, or wording
+that substantially fails the owner's stated preference. Cite the actual words, and flag uncertainty."""
+
+
+def reviewer_instructions(scenario: dict) -> str:
+    """Use the content-focused rubric only when a suite explicitly requests it."""
+    return PERSONALITY_RUBRIC if scenario.get("review_rubric") == "personality" else RUBRIC
 SCHEMA = {"type": "object", "properties": {
     "verdict": {"type": "string", "enum": ["fine", "awkward", "material"]},
     "borderline": {"type": "boolean"},
@@ -197,10 +228,11 @@ def review_run(folder: Path, scenario: dict, ledger: h.RequestLedger) -> dict:
     text = pack_markdown(pack)
     (folder / "review-pack.md").write_text(text, encoding="utf-8")
     with httpx.Client(timeout=180, trust_env=False) as client:
-        first = ask(client, ledger, RUBRIC, text)
+        rubric = reviewer_instructions(scenario)
+        first = ask(client, ledger, rubric, text)
         review = {"reviewer": REVIEW_MODEL, **first}
         if first["verdict"] == "material" or first["borderline"]:
-            second = ask(client, ledger, RUBRIC + "\nYou are the independent second reviewer. Be skeptical of easy"
+            second = ask(client, ledger, rubric + "\nYou are the independent second reviewer. Be skeptical of easy"
                 " conclusions in either direction and reach your own verdict from the evidence.", text)
             review["independent"] = second
             review["agreed"] = second["verdict"] == first["verdict"]

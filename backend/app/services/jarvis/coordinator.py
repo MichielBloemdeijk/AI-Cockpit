@@ -2464,12 +2464,16 @@ class JarvisCoordinator:
                 raise ValueError("That action is unavailable while the device is locked")
             freshness = None
             if tool_name in {"dispatch_task", "start_workflow"}:
+                context_offset = (origin_timeline or {}).get("context_offset_ms")
+                if context_offset is not None and (not isinstance(context_offset, int) or isinstance(context_offset, bool)):
+                    raise ValueError("Invalid client selection context timestamp")
                 from app.services.jarvis.request_context import advanced_context, admission_reserved
                 reserved = await admission_reserved(session_id, generation,
                     origin_item_id or last_turn_id or origin_correlation_id, arguments.get("intent_id"))
                 if not reserved:
                     freshness = await advanced_context(session_id, generation,
-                        (origin_timeline or {}).get("offset_ms"), origin_correlation_id, intent_id=arguments.get("intent_id"))
+                        (origin_timeline or {}).get("context_offset_ms", (origin_timeline or {}).get("offset_ms")),
+                        origin_correlation_id, intent_id=arguments.get("intent_id"))
                 # Input batching yields to transport events. Recheck action
                 # authority after that wait, including a newly locked device.
                 async with session_scope() as session:
@@ -2503,7 +2507,9 @@ class JarvisCoordinator:
                 # Supply newly recognized speech to the admission model through
                 # its normal receipt. Interpret nothing here and change no task
                 # preference: the model must apply any correction via tools.
-                offset = (origin_timeline or {})["offset_ms"]
+                # Client selection can consume more speech than the original
+                # provider trigger. Only return speech unseen by that selection.
+                offset = (origin_timeline or {}).get("context_offset_ms", (origin_timeline or {})["offset_ms"])
                 async with session_scope() as session:
                     await self._require_current_generation(session, session_id, generation)
                     rows = (await session.execute(select(LiveSessionEvent).where(
