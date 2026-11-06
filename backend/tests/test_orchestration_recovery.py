@@ -13,7 +13,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.db.session import session_scope
 from app.db.tables import OrchestrationDecision, TaskEvent
-from app.jarvis_tasks.orchestration_host import inspect_thread
+from app.services.harness.codex import inspect_thread
 from app.services.orchestration.authority import StaleDecision
 from app.services.orchestration.recovery import host_has_exited
 from app.services.orchestration.service import DecisionTools, TaskOrchestrationService

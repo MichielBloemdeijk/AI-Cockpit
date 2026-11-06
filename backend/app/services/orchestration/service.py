@@ -575,8 +575,8 @@ class TaskOrchestrationService:
         self._stop = asyncio.Event()
         self._wake = asyncio.Event()
         if self.runtime is None and settings.task_orchestration_live_enabled:
-            from app.services.orchestration.runtime import CodexOrchestrationRuntime
-            self.runtime = CodexOrchestrationRuntime(permitted=True)
+            from app.services.orchestration.runtime import OrchestrationRuntime
+            self.runtime = OrchestrationRuntime(permitted=True)
         self._loops = [asyncio.create_task(self._intake_loop()), asyncio.create_task(self._decision_loop())]
 
     async def stop(self) -> None:

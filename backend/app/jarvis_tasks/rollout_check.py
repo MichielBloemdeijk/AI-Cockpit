@@ -21,6 +21,7 @@ from app.config import Settings
 from app.api.result_static import SHELL_FILES
 from app.jarvis_tasks.sqlite_backup import snapshot_database
 from app.services.codex_native import CODEX_RUNTIME_PIN
+from app.services.harness.claude import CLAUDE_RUNTIME_PIN
 
 
 TABLES = ("tasks", "task_turns", "task_execution_runs", "task_attempts", "task_events",
@@ -148,6 +149,7 @@ def run_rehearsal() -> dict:
                "OPENAI_API_KEY": "",
                "OPENROUTER_API_KEY": "", "WEB_PUSH_ENABLED": "false",
                "CODEX_PROFILES_DIR": str(root / "profiles"), "TASK_ORCHESTRATION_PROFILE": str(root / "background"),
+               "CLAUDE_PROFILES_DIR": str(root / "claude-profiles"), "CLAUDE_ORCHESTRATION_PROFILE": str(root / "claude-background"),
                "TASK_ORCHESTRATION_CONTEXT_DIR": str(root / "context"), "PYTEST_ADDOPTS": ""}
         junit = root / "checks.xml"
         try:
@@ -204,8 +206,12 @@ def inspect_rollout(config: Settings, *, export_root: Path | None = None, accept
     desktop = (Path.home() / ".codex").resolve()
     workers = config.codex_profiles_path
     background = config.task_orchestration_profile_path
+    claude_desktop = (Path.home() / ".claude").resolve()
+    claude_workers = config.claude_profiles_path
+    claude_background = config.claude_orchestration_profile_path
     add("profile_isolation", not _overlap(workers, desktop) and not _overlap(background, desktop)
-        and not _overlap(workers, background),
+        and not _overlap(workers, background) and not _overlap(claude_workers, claude_desktop)
+        and not _overlap(claude_background, claude_desktop) and not _overlap(claude_workers, claude_background),
         "Worker/background profile roots must be separate from each other and the desktop profile; credentials are not inspected.")
     try:
         sdk_version = version("openai-codex")
@@ -213,6 +219,12 @@ def inspect_rollout(config: Settings, *, export_root: Path | None = None, accept
         sdk_version = None
     add("pinned_runtime_package", sdk_version == CODEX_RUNTIME_PIN, "The tested runtime package must match the pinned version.",
         installed=sdk_version, expected=CODEX_RUNTIME_PIN, native_execution_verified=False)
+    try:
+        claude_version = version("claude-agent-sdk")
+    except PackageNotFoundError:
+        claude_version = None
+    add("pinned_claude_runtime", claude_version == CLAUDE_RUNTIME_PIN, "The tested Claude runtime package must match the pinned version.",
+        installed=claude_version, expected=CLAUDE_RUNTIME_PIN, native_execution_verified=False)
 
     export = export_root or config.backend_root.parent / "frontend/result-export/out"
     missing = [name for name, filename in SHELL_FILES.items() if not (export / filename).is_file()]

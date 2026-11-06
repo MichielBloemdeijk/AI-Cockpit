@@ -131,13 +131,14 @@ async def test_native_protocol_records_turn_and_usage_without_provider(monkeypat
     def no_network(*args, **kwargs):
         pytest.fail("Offline native protocol fixture attempted a network connection")
     monkeypatch.setattr(socket.socket, "connect", no_network)
-    from app.services.orchestration.runtime import CodexOrchestrationRuntime
+    from app.services.orchestration.runtime import OrchestrationRuntime
+    from app.services.orchestration.telemetry import token_usage
     service, task = await prepared()
     claim = await service.claim()
     messages = [
         {"type": "connected", "thread_id": "thread", "tools": []},
         {"type": "binding", "thread_id": "thread", "turn_id": "turn"},
-        *[{"type": "event", "event_type": "thread/tokenUsage/updated", "payload": usage(value)} for value in [70, 70, 80]],
+        *[{"type": "usage", "usage": token_usage(usage(value), thread_id="thread", turn_id="turn")} for value in [70, 70, 80]],
         {"type": "result", "status": "completed", "reason": "Fixture result"},
     ]
     class Pipe:
@@ -157,7 +158,7 @@ async def test_native_protocol_records_turn_and_usage_without_provider(monkeypat
     async def spawn(*args, **kwargs):
         return Process()
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-    runtime = CodexOrchestrationRuntime(permitted=True)
+    runtime = OrchestrationRuntime(permitted=True)
     result = await runtime.decide(claim, DecisionTools(claim))
     assert result["status"] == "completed" and runtime.process is None
     async with session_scope() as session:

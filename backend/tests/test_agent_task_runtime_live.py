@@ -21,7 +21,7 @@ from app.config import settings
 from app.db.session import session_scope
 from app.db.tables import TaskTurn
 from app.main import app
-from app.services.codex_task_runtime import codex_task_runtime
+from app.services.agent_task_runtime import agent_task_runtime
 from app.services.tasks.service import task_service
 from app.services.tasks.worker import TaskWorker
 from app.services.tasks.pool_supervisor import TaskPoolSupervisor
@@ -67,7 +67,7 @@ async def test_selected_task_mode_api_write_and_same_task_followup() -> None:
                 )
                 assert admitted.status_code == 201, admitted.text
                 task_id = admitted.json()["id"]
-                worker = TaskWorker(runtime=codex_task_runtime)
+                worker = TaskWorker(runtime=agent_task_runtime)
                 assert await worker.activate(process_identity="live-native-fixture")
                 first = await worker.run_once()
                 assert first.status == "completed", (await task_service.get_task(task_id)).task.terminal_summary
@@ -121,7 +121,7 @@ async def test_constrained_workflow_publishes_typed_result_and_continues() -> No
                 origin_surface="test", idempotency_key="live-workflow-initial",
                 execution_kind="workflow", execution_config={"definition": "text_report@1"},
             )
-            worker = TaskWorker(runtime=codex_task_runtime)
+            worker = TaskWorker(runtime=agent_task_runtime)
             assert await worker.activate(process_identity="live-workflow-fixture")
             first = await worker.run_once()
             assert first.status == "completed", (await task_service.get_task(task.task.id)).task.terminal_summary
@@ -222,7 +222,7 @@ async def test_screen_document_uploaded_image_reaches_real_codex_and_result() ->
                          "X-Captured-At": now.isoformat(), "X-Capture-Monotonic-Ms": "123.0"},
             )
             assert upload.status_code == 200, upload.text
-            worker = TaskWorker(runtime=codex_task_runtime)
+            worker = TaskWorker(runtime=agent_task_runtime)
             assert await worker.activate(process_identity="live-screen-document")
             finished = await worker.run_once()
             assert finished.status == "completed", (await task_service.get_task(task.task.id)).task.terminal_summary

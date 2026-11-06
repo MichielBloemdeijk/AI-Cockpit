@@ -81,8 +81,8 @@ async def recover(service, decision_id: str, *, resume: bool = False,
         else:
             runtime = service.runtime
             if runtime is None or not hasattr(runtime, "inspect"):
-                from app.services.orchestration.runtime import CodexOrchestrationRuntime
-                runtime = CodexOrchestrationRuntime()  # Read-only; cannot generate a turn.
+                from app.services.orchestration.runtime import OrchestrationRuntime
+                runtime = OrchestrationRuntime()  # Read-only; cannot generate a turn.
             try:
                 observed = await runtime.inspect(binding, profile)
                 # Inspector identities must match the durable native binding.

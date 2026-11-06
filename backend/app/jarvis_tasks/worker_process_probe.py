@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 import sys
 
-from app.services.codex_task_runtime import task_mcp_arguments
+from app.services.agent_task_runtime import task_mcp_arguments
 from app.services.tasks.workflows import validate_pinned_workflow
 from app.services.tasks.vocabulary import TaskStatus
 

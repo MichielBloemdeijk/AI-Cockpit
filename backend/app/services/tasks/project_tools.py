@@ -146,8 +146,8 @@ def execute_trusted(argv: list[str], cwd: Path, root: Path, profile: Path) -> di
         scratch.mkdir()
         env = dict(os.environ, TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch))
         # Command scratch never contains the worker's private credential profile.
-        for key in ("CODEX_HOME", "OPENAI_API_KEY"):
-            env.pop(key, None)
+        for key in [name for name in env if name.startswith(("CLAUDE", "ANTHROPIC")) or name in {"CODEX_HOME", "OPENAI_API_KEY"}]:
+            env.pop(key)
         out, err = folder / "stdout", folder / "stderr"
         with out.open("wb") as stdout, err.open("wb") as stderr:
             child = subprocess.run(argv, cwd=cwd, env=env, stdout=stdout, stderr=stderr,

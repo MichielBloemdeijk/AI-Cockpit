@@ -1,4 +1,4 @@
-"""Async supervisor for the restricted, separate background Codex host."""
+"""Async supervisor for the restricted, separate background harness host."""
 from __future__ import annotations
 
 import asyncio
@@ -15,14 +15,14 @@ from app.config import settings
 from app.db.repositories.tasks import TaskRepository
 from app.db.session import session_scope
 from app.db.tables import OrchestrationDecision
-from app.services.codex_native import CODEX_RUNTIME_PIN
+from app.services.harness import harness as harness_by_id
 from app.services.orchestration.authority import StaleDecision
 from app.services.orchestration.service import DecisionClaim, DecisionTools, RuntimeUnavailable
 from app.services.windows_job import process_creation_stamp
-from app.services.orchestration.telemetry import record, token_usage
+from app.services.orchestration.telemetry import record
 
 
-class CodexOrchestrationRuntime:
+class OrchestrationRuntime:
     def __init__(self, *, permitted: bool = False) -> None:
         self.permitted = permitted
         self.process: asyncio.subprocess.Process | None = None
@@ -50,28 +50,31 @@ class CodexOrchestrationRuntime:
         self.process = process
         self.native_started.clear()
         binding = {"host_pid": process.pid, "host_creation_stamp": process_creation_stamp(process.pid),
-                   "host_hostname": socket.gethostname(),
-                   "runtime_version": CODEX_RUNTIME_PIN}
+                   "host_hostname": socket.gethostname()}
         payload = {"decision_id": claim.id, "generation": claim.generation, "owner": claim.owner,
                    "parent_pid": os.getpid(), "database_url": settings.resolved_database_url,
-                   "profile": str(Path(profile).resolve()), "model": model, "effort": effort,
+                   "effort": effort,
                    "workspace": str(settings.task_orchestration_context_path / claim.id),
                    "context": claim.context}
         connected, outcome, sequence = False, None, 0
         try:
-            from app.services.runtime_auth_routes import select_route, task_subscription_denial
+            from app.services.runtime_auth_routes import select_route, task_subscription_denials
             self.auth_owner = f"{claim.id}:{claim.generation}"
             auth = await select_route(owner_kind="background", owner_id=self.auth_owner,
                 pid=process.pid, stamp=process_creation_stamp(process.pid) or 0,
-                contained=os.name == "nt", api_profile=Path(profile).resolve(),
-                unavailable_reason=await task_subscription_denial(claim.context["task"]["id"]))
-            payload["profile"], payload["auth_route"] = str(auth.profile), auth.route
-            binding["auth_route"] = auth.route
-            binding["auth_profile"] = str(auth.profile)
+                contained=os.name == "nt",
+                api_profile=lambda item: Path(profile).resolve() if item.id == "codex" else item.background_api_profile(),
+                unavailable=await task_subscription_denials(claim.context["task"]["id"]))
+            selected = harness_by_id(auth.harness)
+            auth.profile.mkdir(parents=True, exist_ok=True)
+            payload |= {"profile": str(auth.profile), "auth_route": auth.route, "harness": selected.id,
+                        "model": model if selected.owns_model(model) else selected.background_model()}
+            binding |= {"harness": selected.id, "runtime_version": selected.runtime_version,
+                        "auth_route": auth.route, "auth_profile": str(auth.profile)}
             async with session_scope() as session:
                 await record(session, key=f"auth:{claim.id}:{claim.generation}:{auth.route}", kind="auth_route",
                     decision_id=claim.id, generation=claim.generation, task_id=claim.context["task"]["id"],
-                    values={"route": auth.route, "reason": auth.reason})
+                    values={"route": auth.route, "reason": auth.reason, "harness": auth.harness})
             # Persist host identity before it can start a native turn. Even a
             # crash before thread/turn acknowledgment must remain uncertain.
             async with session_scope() as session:
@@ -95,7 +98,7 @@ class CodexOrchestrationRuntime:
                     async with session_scope() as session:
                         await TaskRepository(session).append_event(task_id=claim.context["task"]["id"],
                             event_type="task.auth.unavailable", payload_json={"reason": message["reason"],
-                                "profile_revision": profile_revision(), "next_boundary_only": True,
+                                "profile_revision": profile_revision(selected), "harness": selected.id, "next_boundary_only": True,
                                 "automatic_replay": False},
                             idempotency_key=f"orchestration-auth-unavailable:{claim.id}:{claim.generation}")
                     # The current host drains/exits first. Recovery then proves
@@ -110,7 +113,7 @@ class CodexOrchestrationRuntime:
                                 OrchestrationDecision.claim_owner == claim.owner).values(native_binding_json=dict(binding)))
                     continue
                 if kind == "error":
-                    raise RuntimeError(message.get("detail") or "Codex orchestration host failed")
+                    raise RuntimeError(message.get("detail") or "Orchestration host failed")
                 if kind in {"connected", "binding"}:
                     connected = True
                     binding.update({key: message[key] for key in ("thread_id", "turn_id", "tools") if key in message})
@@ -126,7 +129,7 @@ class CodexOrchestrationRuntime:
                             await record(session, key=f"native:{claim.id}:{claim.generation}", kind="native_turn",
                                 decision_id=claim.id, generation=claim.generation, task_id=claim.context["task"]["id"],
                                 values={"thread_id": binding["thread_id"], "turn_id": binding["turn_id"],
-                                        "model": model, "effort": effort})
+                                        "model": payload["model"], "effort": effort, "harness": selected.id})
                     if kind == "binding":
                         self.native_started.set()
                 elif kind == "event":
@@ -137,17 +140,16 @@ class CodexOrchestrationRuntime:
                             payload_json={"decision_id": claim.id, "native_event": message},
                             idempotency_key=f"orchestration-audit:{claim.id}:{claim.generation}:native:{sequence}",
                         )
-                        if message.get("event_type") == "thread/tokenUsage/updated" and binding.get("turn_id"):
-                            usage = token_usage(message.get("payload") or {}, thread_id=binding["thread_id"], turn_id=binding["turn_id"])
-                            if usage:
-                                await record(session, key=f"usage:{claim.id}:{claim.generation}", kind="native_usage",
-                                    decision_id=claim.id, generation=claim.generation, task_id=claim.context["task"]["id"],
-                                    values=usage, replace=True)
+                elif kind == "usage":
+                    async with session_scope() as session:
+                        await record(session, key=f"usage:{claim.id}:{claim.generation}", kind="native_usage",
+                            decision_id=claim.id, generation=claim.generation, task_id=claim.context["task"]["id"],
+                            values=message["usage"], replace=True)
                 elif kind == "result":
                     outcome = message
             await process.wait()
             if process.returncode != 0 or outcome is None:
-                raise RuntimeError("Native Codex turn outcome is uncertain; inspect persisted binding before retry")
+                raise RuntimeError("Native turn outcome is uncertain; inspect persisted binding before retry")
             if outcome.get("status") == "auth_unavailable":
                 # The host confirmed no thread/turn started and has exited.
                 # One API fallback uses the same decision and durable task.
@@ -166,17 +168,17 @@ class CodexOrchestrationRuntime:
             stderr=asyncio.subprocess.DEVNULL, creationflags=flags, limit=1024 * 1024,
         )
         selected_profile = Path(binding.get("auth_profile") or profile).resolve()
-        payload = {"mode": "inspect", "parent_pid": os.getpid(), "profile": str(selected_profile),
+        selected = harness_by_id(binding["harness"])
+        payload = {"mode": "inspect", "harness": selected.id, "parent_pid": os.getpid(), "profile": str(selected_profile),
                    "thread_id": binding["thread_id"], "turn_id": binding.get("turn_id")}
         inspection_owner = None
         try:
-            from app.services.runtime_auth_routes import subscription_profile, select_route
-            if selected_profile == subscription_profile():
+            from app.services.runtime_auth_routes import select_route
+            if selected.inspection_uses_credentials and selected_profile == selected.subscription_profile():
                 inspection_owner = f"inspection:{process.pid}:{binding['thread_id']}"
-                api_profile = settings.task_orchestration_profile_path
                 auth = await select_route(owner_kind="background", owner_id=inspection_owner,
-                    pid=process.pid, stamp=process_creation_stamp(process.pid) or 0,
-                    api_profile=api_profile, contained=os.name == "nt")
+                    pid=process.pid, stamp=process_creation_stamp(process.pid) or 0, harnesses=[selected],
+                    api_profile=lambda item: item.background_api_profile(), contained=os.name == "nt")
                 if auth.route != "subscription":
                     raise RuntimeUnavailable("Subscription native inspection waits for the credential owner to stop")
             stdout, _ = await asyncio.wait_for(process.communicate((json.dumps(payload) + "\n").encode()), 15.0)

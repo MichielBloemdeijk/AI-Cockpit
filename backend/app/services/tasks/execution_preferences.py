@@ -2,6 +2,7 @@
 from typing import Any
 
 from app.config import settings
+from app.services.harness import harness_order
 from app.services.tasks.worker_tool_policy import NATIVE_GROUPS
 from pydantic import BaseModel, ConfigDict
 
@@ -30,7 +31,7 @@ def preferences_schema() -> dict:
 
 def permitted_models() -> tuple[str, ...]:
     configured = settings.task_execution_model_allowlist.strip()
-    return tuple(sorted({value.strip() for value in configured.split(",") if value.strip()})) if configured else (settings.codex_task_model,)
+    return tuple(sorted({value.strip() for value in configured.split(",") if value.strip()})) if configured else tuple(item.default_model() for item in harness_order())
 
 
 def normalize_agent_preferences(config: dict | None, *, inherited: dict | None = None) -> dict:
@@ -42,7 +43,7 @@ def normalize_agent_preferences(config: dict | None, *, inherited: dict | None =
     ExecutionPreferences.model_validate(request)
     from app.services.tasks.worker_tool_policy import normalize_overrides
     tools = normalize_overrides(request.get("tools", (inherited or {}).get("tools")))
-    defaults = {"model": settings.codex_task_model, "reasoning_effort": settings.codex_task_reasoning_effort}
+    defaults = {"model": harness_order()[0].default_model(), "reasoning_effort": settings.task_reasoning_effort}
     baseline = defaults | (inherited or {})
     model = request.get("model", baseline["model"])
     effort = request.get("reasoning_effort", baseline["reasoning_effort"])

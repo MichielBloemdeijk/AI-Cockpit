@@ -1,4 +1,4 @@
-"""Bounded, portable handoff when a native Codex thread cannot be resumed.
+"""Bounded, portable handoff when a native harness thread cannot be resumed.
 
 This is a deterministic index over durable task records, not a replacement for
 the evidence itself. The task-scoped MCP history reader retrieves original

@@ -51,7 +51,7 @@ def test_workload_failure_does_not_start_unrestricted_command(tmp_path, monkeypa
 
 
 def test_native_observations_do_not_embed_history_or_image_receipts():
-    from app.services.codex_native import observation_payload
+    from app.services.harness.items import observation_payload
     raw = {"item": {"type": "mcpToolCall", "tool": "task_context_images", "result": {
         "content": [{"type": "image", "data": "private-base64-image"}]}}}
     clean = observation_payload(raw)

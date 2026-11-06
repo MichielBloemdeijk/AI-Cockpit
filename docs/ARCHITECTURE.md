@@ -20,6 +20,7 @@ file is [architecture-before-2026-11.md](jarvis-tasks/reports/architecture-befor
 | Apps and task results | [13-app-platform](jarvis-tasks/13-app-platform.md) |
 | Background decisions | [08-background-orchestration](jarvis-tasks/08-background-orchestration.md) |
 | Worker tools and permissions | [09-worker-tool-policy](jarvis-tasks/09-worker-tool-policy.md) |
+| Agent harnesses (Codex, Claude) | [14-agent-harnesses](jarvis-tasks/14-agent-harnesses.md) |
 | Android audio | [11-android-audio-controls](jarvis-tasks/11-android-audio-controls.md), [JARVIS_WAKE_MODEL.md](JARVIS_WAKE_MODEL.md) |
 | Running the personal host | [rollout-runbook](jarvis-tasks/rollout-runbook.md), [phone guide](jarvis-tasks/phone-test-checklist.md) |
 | Self-tests | [self-testing](jarvis-tasks/self-testing.md) |
@@ -36,7 +37,7 @@ Browser / phone PWA ──> Next.js (3000) ──/api proxy──> FastAPI (8000
 Android companion ──────────────────────────────────────┘    │
                                                               ├─> GPT-Live (voice, WebRTC + sideband)
                                                               ├─> OpenRouter / local OpenAI-compatible server (chat)
-                                                              ├─> task pool: Codex worker processes (tasks, app functions)
+                                                              ├─> task pool: agent worker processes (tasks, app functions)
                                                               └─> knowledge/ files, Web Push
 ```
 
@@ -79,7 +80,7 @@ only see presenter output.
 | Chat and council | The `services/conversations/` package: `chat_orchestrator` (single-model streaming completion, council fan-out and synthesis, one run owner per turn), `store` (the durable conversation record; `end_run` is the only way a conversation run ends, guarded on `running`), `run_supervisor`, `timeline` (every committed message, chat or Jarvis, is a `message` timeline item; clients render only those), `read_model`, `compaction`, `titles`, `workspace`, `chat_settings`. Outside it: `llm` (OpenRouter and local transport: one retry/error policy for both transports, provider profiles for prompt caching) |
 | Reviewed memory | `memory_review_store` (approve/reject/delete together with publication), `knowledge_memory` (notes under `knowledge/notes/`), `knowledge_extractor`, `brain_retrieval`, `history_retrieval` |
 | Jarvis voice | The `services/jarvis/` package: `coordinator` (one controller generation per session, response gate; each provider event is one transaction that records named after-commit effects, then those effects run in a fixed order), `openai_live_adapter` behind `voice_session_adapter`, `brain` (restricted tool gateway), `tool_catalog`, `observer` (records what the user actually heard), `daily` (the daily log and text turns), `situation`, `wake` (the wake-word gate), `clock` (reminder timing), `notes`, `preferences`, `task_resolver`, `screen_look`, `phone_display` and the live helpers (`live` for the event replay stream, `admission_intents`, `request_context`, `task_updates`, `traffic`, `live_telemetry`, `model_diagnostics`, `tone`) |
-| Tasks | The `services/tasks/` package: `vocabulary` (task, run and control vocabularies) and `lifecycle` (every task/run/attempt transition, the task lock and the worker fence; nothing else writes a task or run status); `service` (creation, control, questions, completion and result publication, calling the lifecycle), `worker_coordinator` (claims, leases, worker exits), `reminder_scheduler`, `pool_supervisor`, `context`, `context_upload`, `capture`, `update_policy` and the other task-domain modules. Outside it: `updates/` (below); worker side `tasks/worker`, `agent_execution` (the `TaskRuntime` protocol with its context and sink), `codex_task_runtime`, `codex_native` (the only code that knows the pinned Codex SDK: version pin, client config, raw App Server calls, the fail-closed sandbox gate; runtimes and probes all use it), `app/jarvis_tasks/task_mcp.py` (the MCP server a worker uses) |
+| Tasks | The `services/tasks/` package: `vocabulary` (task, run and control vocabularies) and `lifecycle` (every task/run/attempt transition, the task lock and the worker fence; nothing else writes a task or run status); `service` (creation, control, questions, completion and result publication, calling the lifecycle), `worker_coordinator` (claims, leases, worker exits), `reminder_scheduler`, `pool_supervisor`, `context`, `context_upload`, `capture`, `update_policy` and the other task-domain modules. Outside it: `updates/` (below); worker side `tasks/worker`, `agent_execution` (the `TaskRuntime` protocol with its context and sink), `agent_task_runtime`, `harness/`, `codex_native` (the only code that knows the pinned Codex SDK: version pin, client config, raw App Server calls, the fail-closed sandbox gate; runtimes and probes all use it), `app/jarvis_tasks/task_mcp.py` (the MCP server a worker uses) |
 | Workflows | `tasks/workflows` (versioned definitions in `backend/workflows/` and app packages), `tasks/capture`, `tasks/context` |
 | Results and apps | `app/app_platform/` (packages, records, files, functions, hosting, lifecycle; install, rollback, status and reset go through Jarvis's tools, not HTTP), the `services/results/` package (`records`, `types`, `contract`: run-owned output intent); built-in apps in `backend/apps/` |
 | Background orchestration | The `services/orchestration/` package: `service` (feedback intake and single-flight decisions), `runtime` (the restricted Codex host), `attention`, `authority`, `context`, `recovery`, `telemetry`, `visibility` (off unless `TASK_ORCHESTRATION_ENABLED`) |
@@ -170,7 +171,7 @@ decides what the user actually heard.
 
 **A task runs and reports back.** `tasks/service` creates the task;
 `tasks/worker_coordinator.claim_next` hands it to a worker process
-(`tasks/worker`, `codex_task_runtime`). The worker uses the MCP server in
+(`tasks/worker`, `agent_task_runtime`, `harness/`). The worker uses the MCP server in
 `jarvis_tasks/task_mcp.py` to ask questions and publish a result.
 `tasks/lifecycle` applies every state change under the task lock. After commit,
 `updates/presentations` turns task events into facts to present once per live

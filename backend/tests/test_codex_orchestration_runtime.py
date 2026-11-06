@@ -12,7 +12,7 @@ from app.config import settings
 from app.db.session import session_scope
 from app.db.tables import OrchestrationAction, OrchestrationDecision, OrchestrationMetric
 from app.jarvis_tasks.orchestration_mcp import catalog, handle
-from app.services.orchestration.runtime import CodexOrchestrationRuntime
+from app.services.orchestration.runtime import OrchestrationRuntime
 from app.services.orchestration.service import DecisionTools, TaskOrchestrationService
 from app.services.tasks.service import task_service
 
@@ -70,7 +70,7 @@ async def test_actual_restricted_codex_host_answers_question(tmp_path: Path, mon
             "Leave the environment question for me: I have not chosen an environment and you must not guess.")
     task = (await task_service.dispatch(goal=goal, origin_surface="test", idempotency_key="live-m3")).task
     question = await task_service.ask_question(task.id, question="What environment should I use for this deployment report?", idempotency_key="environment")
-    runtime = CodexOrchestrationRuntime(permitted=True)  # authorized isolated test; not unattended rollout
+    runtime = OrchestrationRuntime(permitted=True)  # authorized isolated test; not unattended rollout
     service = TaskOrchestrationService(runtime)
     assert await service.acquire()
     await service.intake()

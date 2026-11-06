@@ -3,7 +3,7 @@
 AI Cockpit / Jarvis is a personal AI assistant on its own host: a FastAPI
 backend, a Next.js web and phone UI, SQLite storage and an optional Android 17
 companion that can be the phone's system assistant. Jarvis talks through
-GPT-Live, runs durable background tasks on a supervised pool of Codex workers,
+GPT-Live, runs durable background tasks on a supervised pool of Codex or Claude workers,
 keeps reviewed memory, and builds and maintains apps for its owner. Chat also
 offers single-model and Council conversations through OpenRouter or a local
 OpenAI-compatible server.
@@ -136,6 +136,8 @@ the link.
 | `TASK_AGENT_MODEL` | `local/gemma-4-12b` | Default chat model for new conversations and titles |
 | `TASK_POOL_ENABLED` | false | The supervised worker pool; required to execute tasks |
 | `CODEX_SUBSCRIPTION_ENABLED` | false | Workers use the dedicated subscription profile first |
+| `CLAUDE_SUBSCRIPTION_ENABLED` | false | The same for the Claude subscription |
+| `TASK_HARNESS_ORDER` | codex | Agent harness preference, such as `claude,codex`; see [agent harnesses](docs/jarvis-tasks/14-agent-harnesses.md) |
 | `TASK_COMMAND_MODE` | native | `trusted` runs worker commands with the Windows user's access (the personal host's choice) |
 | `TASK_WORKFLOW_ALLOWLIST` | blank | Core workflows enabled by exact `id@version:digest`; app workflows are enabled by their app |
 | `TASK_ORCHESTRATION_ENABLED` | false | Background decisions on task feedback |

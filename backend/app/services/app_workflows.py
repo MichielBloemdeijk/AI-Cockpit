@@ -1,6 +1,6 @@
 """Apps start their own workflows (agent work) from functions and their UI.
 
-A workflow an app provides runs as an ordinary Codex task: fenced, recoverable,
+A workflow an app provides runs as an ordinary agent task: fenced, recoverable,
 publishing into the app's result collection and notifying on completion. Only
 workflows that need no initial context can start this way; a screen workflow
 needs the phone's screen, which only Jarvis captures. Each start is a paid task,

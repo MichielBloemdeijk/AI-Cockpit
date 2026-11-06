@@ -48,6 +48,7 @@ class Settings(BaseSettings):
 
     # OpenAI Live (standard keys remain backend-only)
     openai_api_key: str = ""
+    anthropic_api_key: str = ""
     openai_live_base_url: str = "https://api.openai.com/v1"
     openai_live_model: str = "gpt-live-1"
     openai_live_voice: str = "marin"
@@ -114,14 +115,22 @@ class Settings(BaseSettings):
     task_orchestration_profile: str = "data/codex-orchestration-profile"
     task_orchestration_context_dir: str = "data/orchestration-context"
     codex_task_model: str = "gpt-5.6-luna"
-    codex_task_reasoning_effort: Literal["low", "medium", "high"] = "low"
-    task_execution_model_allowlist: str = ""  # Empty: only the configured Codex task default.
+    task_reasoning_effort: Literal["low", "medium", "high"] = "low"
+    task_harness_order: str = "codex"  # Comma-separated preference; subscriptions are tried before API keys.
+    claude_task_model: str = "claude-sonnet-5-5"
+    claude_orchestration_model: str = "claude-haiku-5-5"
+    task_execution_model_allowlist: str = ""  # Empty: only the default model of each ordered harness.
     task_project_roots: str = ""  # Comma-separated authorized filesystem project roots.
     task_workflow_allowlist: str = ""
     task_research_enabled: bool = False
     codex_profiles_dir: str = "data/codex-task-profiles"
     codex_subscription_enabled: bool = False
     codex_subscription_profile: str = "data/codex-subscription-profile"
+    claude_profiles_dir: str = "data/claude-task-profiles"
+    claude_subscription_enabled: bool = False
+    claude_oauth_token: str = ""  # From `claude setup-token`; lasts a year and allows parallel work.
+    claude_subscription_profile: str = "data/claude-subscription-profile"
+    claude_orchestration_profile: str = "data/claude-orchestration-profile"
     task_command_mode: Literal["native", "trusted"] = "native"
     task_windows_sandbox: Literal["elevated", "unelevated"] = "elevated"
 
@@ -243,6 +252,18 @@ class Settings(BaseSettings):
     @property
     def codex_subscription_profile_path(self) -> Path:
         return self.backend_path(self.codex_subscription_profile)
+
+    @property
+    def claude_profiles_path(self) -> Path:
+        return self.backend_path(self.claude_profiles_dir)
+
+    @property
+    def claude_subscription_profile_path(self) -> Path:
+        return self.backend_path(self.claude_subscription_profile)
+
+    @property
+    def claude_orchestration_profile_path(self) -> Path:
+        return self.backend_path(self.claude_orchestration_profile)
 
     @property
     def task_orchestration_profile_path(self) -> Path:

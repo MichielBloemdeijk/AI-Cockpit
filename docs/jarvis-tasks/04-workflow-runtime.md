@@ -30,6 +30,8 @@ Follow-ups are a general task-system feature, not a recipe/workflow subsystem. E
 
 ## Selected Harness: Codex
 
+The owner later made the harness exchangeable; see [agent harnesses](14-agent-harnesses.md). The contract below applies to every harness.
+
 Use the OpenAI Codex runtime for both general-agent and guided-workflow workers. OpenAI models are acceptable for the initial implementation. OpenCode and a separately maintained native agent loop are no longer parallel implementation candidates.
 
 - Integrate through a small backend adapter to the local Codex App Server. Prefer the official Python SDK where it exposes the needed lifecycle/events; use the versioned App Server interface for remaining methods. Pin compatible SDK/runtime versions. Keep the protocol local to the backend; mobile clients use authenticated Jarvis APIs and events.

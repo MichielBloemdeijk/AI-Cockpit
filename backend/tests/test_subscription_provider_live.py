@@ -13,7 +13,8 @@ from app.db.repositories.tasks import TaskRepository
 from app.db.session import session_scope
 from app.db.tables import RuntimeCredentialLease
 from app.jarvis_tasks.acceptance import SCHEMA, candidate_identity, resolve_test_configuration as configuration_for
-from app.services.runtime_auth_routes import subscription_profile, profile_revision, select_route
+from app.services.harness import harness
+from app.services.runtime_auth_routes import profile_revision, select_route
 from app.services.tasks.pool_supervisor import TaskPoolSupervisor
 from app.services.tasks.service import task_service
 from app.services.windows_job import process_creation_stamp, process_has_exited
@@ -30,7 +31,7 @@ async def test_real_subscription_then_safe_api_boundary(tmp_path, monkeypatch):
     configuration, candidate = None, candidate_identity()
     stop, running, passed = asyncio.Event(), None, False
     try:
-        assert (subscription_profile() / "auth.json").is_file(), "Sign into the dedicated Jarvis profile with subscription-login"
+        assert (harness("codex").subscription_profile() / "auth.json").is_file(), "Sign into the dedicated Jarvis profile with subscription-login"
         configuration = configuration_for("subscription_provider", paths={
             "codex_profiles_dir": str(tmp_path / "profiles"), "task_workspaces_dir": str(tmp_path / "workspaces"),
             "task_context_blobs_dir": settings.task_context_blobs_dir,
@@ -58,7 +59,7 @@ async def test_real_subscription_then_safe_api_boundary(tmp_path, monkeypatch):
                         if lease and process_has_exited(lease.pid, int(lease.creation_stamp)) is False:
                             competing = await select_route(owner_kind="background", owner_id="acceptance-competition",
                                 pid=os.getpid(), stamp=process_creation_stamp(os.getpid()), contained=True,
-                                api_profile=tmp_path / "competition-api")
+                                api_profile=lambda _: tmp_path / "competition-api")
                             assert competing.route == "api" and competing.reason == "subscription_busy"
                             evidence["shared_owner_competition"] = True
                     if len(detail.runs) == ordinal and detail.task.status == "completed":
@@ -74,7 +75,7 @@ async def test_real_subscription_then_safe_api_boundary(tmp_path, monkeypatch):
         await asyncio.wait_for(running, 30)
         async with session_scope() as session:
             await TaskRepository(session).append_event(task_id=initial.task.id, event_type="task.auth.unavailable",
-                payload_json={"reason": "subscription_quota_exhausted", "profile_revision": profile_revision(),
+                payload_json={"reason": "subscription_quota_exhausted", "harness": "codex", "profile_revision": profile_revision(harness("codex")),
                     "next_boundary_only": True, "automatic_replay": False}, idempotency_key="simulated-provider-exhaustion")
         await task_service.continue_task(initial.task.id, origin="acceptance", idempotency_key="subscription-api-continuation",
             content="Use project_read with target_id workspace to inspect subscription.txt. Use project_write with target_id workspace, path api.txt, content READY and operation_key api-proof. Report completion.")

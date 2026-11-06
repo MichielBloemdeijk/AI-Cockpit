@@ -77,7 +77,7 @@ async def test_recipe_worker_reads_and_publishes_across_process_restarts(monkeyp
 @pytest.mark.asyncio
 async def test_worker_process_clarification_and_stale_claim(monkeypatch):
     from dataclasses import replace
-    from app.services.codex_task_runtime import task_mcp_arguments
+    from app.services.agent_task_runtime import task_mcp_arguments
     task = await task_service.dispatch(goal="Which recipe?", origin_surface="test", idempotency_key="process-question")
     worker = await worker_coordinator.activate(process_identity="question-process-worker")
     context = (await worker_coordinator.claim_next(worker.worker_id)).task

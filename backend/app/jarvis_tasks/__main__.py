@@ -17,8 +17,10 @@ from app.jarvis_tasks.codex_probe import run_codex_probe
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m app.jarvis_tasks")
     commands = parser.add_subparsers(dest="command", required=True)
-    login = commands.add_parser("subscription-login", help="One-time sign-in to the persistent dedicated Jarvis ChatGPT profile.")
+    login = commands.add_parser("subscription-login", help="One-time sign-in to a persistent dedicated Jarvis subscription profile.")
     login.add_argument("--device-code", action="store_true", help="Authorize from your usual browser using a one-time device code.")
+    login.add_argument("--harness", choices=["codex", "claude"], default="codex", help="Which subscription to sign in.")
+    login.add_argument("--long-lived", action="store_true", help="Claude only: save a one-year token to .env.")
     rollout = commands.add_parser("rollout-check", help="Read-only local preparation and explicit unresolved rollout gates (no provider calls).")
     rollout.add_argument("--report", type=Path, required=True)
     rollout.add_argument("--evidence", type=Path, help="Current candidate release-gate acceptance report")
@@ -94,14 +96,17 @@ def main() -> int:
         print(json.dumps({key: report[key] for key in ("status", "implementation_ready", "reasons")}, indent=2))
         return 0 if report["status"] == "passed" else 2
     if args.command == "subscription-login":
-        from openai_codex import Codex
-        from app.services.codex_native import client_config
-        from app.services.runtime_auth_routes import subscription_profile
-        profile = subscription_profile()
-        desktop = (Path.home() / ".codex").resolve()
+        from app.services.harness import harness
+        selected = harness(args.harness)
+        profile, desktop = selected.subscription_profile(), selected.desktop_profile()
         if profile == desktop or profile.is_relative_to(desktop) or desktop.is_relative_to(profile):
             raise ValueError("Subscription login requires a separate Jarvis profile")
         profile.mkdir(parents=True, exist_ok=True)
+        if selected.id == "claude":
+            from app.services.harness.claude import login, long_lived_login
+            return long_lived_login() if args.long_lived else login(profile)
+        from openai_codex import Codex
+        from app.services.codex_native import client_config
         with Codex(client_config(profile, client_name="jarvis_subscription_login",
             overrides=('cli_auth_credentials_store="file"', 'forced_login_method="chatgpt"'))) as client:
             handle = client.login_chatgpt_device_code() if args.device_code else client.login_chatgpt()

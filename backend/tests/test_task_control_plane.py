@@ -208,7 +208,7 @@ async def test_workflow_fixture_executes_through_the_worker(monkeypatch) -> None
 
 @pytest.mark.asyncio
 async def test_policy_revocation_during_a_turn_stops_the_writer_and_pauses(monkeypatch) -> None:
-    from app.services.codex_task_runtime import suspend_for_policy_revocation
+    from app.services.agent_task_runtime import suspend_for_policy_revocation
 
     monkeypatch.setattr(settings, "worker_heartbeat_interval_seconds", 0.05)
     writer_stopped = asyncio.Event()

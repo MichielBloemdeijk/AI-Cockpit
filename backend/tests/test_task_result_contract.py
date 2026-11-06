@@ -35,11 +35,11 @@ def test_generic_voice_catalog_advertises_only_its_publication_contract():
 
 
 def test_document_adapter_never_fabricates_a_completion_body():
-    from app.services.codex_task_runtime import _completion_text
+    from app.services.agent_task_runtime import _completion_text
     assert _completion_text(["Body"], require_document=True) == "Body"
     with pytest.raises(RuntimeError, match="without Document content"):
         _completion_text([], require_document=True)
-    assert _completion_text([]) == "Codex completed the requested work."
+    assert _completion_text([]) == "The agent completed the requested work."
 
 
 async def claim(worker, task_id):

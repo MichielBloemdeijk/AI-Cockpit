@@ -7,10 +7,10 @@ import pytest
 pytestmark = pytest.mark.provider
 
 from app.config import settings
-from app.services.codex_task_runtime import codex_task_runtime
+from app.services.agent_task_runtime import agent_task_runtime
 from app.services.tasks.service import task_service
 from app.services.tasks.worker import TaskWorker
-from test_codex_task_runtime_live import _live_directory
+from test_agent_task_runtime_live import _live_directory
 from test_reference_workflows import result_snapshot
 
 
@@ -29,7 +29,7 @@ async def test_general_codex_publication_update_and_answer_preserve_identity():
             created = await task_service.dispatch(goal="Return only the Markdown word READY. No tools or file changes are needed.",
                 origin_surface="test", idempotency_key="m5-live-initial", result_request={"mode": "new"})
             task_id = created.task.id
-            worker = TaskWorker(runtime=codex_task_runtime)
+            worker = TaskWorker(runtime=agent_task_runtime)
             assert await worker.activate(process_identity="m5-live-result")
 
             async def execute():
@@ -82,7 +82,7 @@ async def test_workflow_answer_uses_filtered_codex_inventory_without_republishin
         await task_service.continue_task(args.task_id,
             content="Answer-only follow-up: simply acknowledge with task_finish(status completed, summary ANSWER, operation_key answer). No research or publication is needed.",
             origin="test", idempotency_key="workflow-live-answer", result_request={"mode": "answer", "result_id": before["result_id"]})
-        worker = TaskWorker(runtime=codex_task_runtime)
+        worker = TaskWorker(runtime=agent_task_runtime)
         worker.worker_id = claimed_worker.worker_id
         outcome = await asyncio.wait_for(worker.run_once(), timeout=120)
         assert outcome.status == "completed", (await task_service.get_task(args.task_id)).task.terminal_summary

@@ -12,7 +12,7 @@ subscription ownership remain the same.
 
 ## Tool choices and authority
 
-The worker uses Codex's hosted web research. Jarvis no longer runs a separate
+The worker uses its harness's hosted web research. Jarvis no longer runs a separate
 research model or makes a local HTTP download a prerequisite for publication.
 An inaccessible source is a tool observation the worker can recover from by
 trying another source. Completed native web-search events and normal source

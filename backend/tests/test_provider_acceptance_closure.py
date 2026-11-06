@@ -89,9 +89,9 @@ async def test_shared_subscription_owner_cannot_transfer_until_exact_process_exi
     monkeypatch.setattr(settings, "openai_api_key", "isolated-test-key")
     monkeypatch.setattr("app.services.runtime_auth_routes.process_has_exited", lambda *_: False)
     first = await select_route(owner_kind="worker", owner_id="one", pid=100, stamp=1000,
-        api_profile=tmp_path / "api-one", contained=True)
+        api_profile=lambda _: tmp_path / "api-one", contained=True)
     second = await select_route(owner_kind="background", owner_id="two", pid=101, stamp=1001,
-        api_profile=tmp_path / "api-two", contained=True)
+        api_profile=lambda _: tmp_path / "api-two", contained=True)
     assert first.route == "subscription" and second.route == "api" and second.reason == "subscription_busy"
     monkeypatch.setattr("app.services.runtime_auth_routes.process_has_exited", lambda *_: False)
     assert not await release_stopped_owner(owner_kind="worker", owner_id="one")
@@ -102,7 +102,7 @@ async def test_shared_subscription_owner_cannot_transfer_until_exact_process_exi
     async with session_scope() as session:
         assert not (await session.execute(select(RuntimeCredentialLease))).scalars().all()
     assert (await select_route(owner_kind="background", owner_id="two", pid=101, stamp=1001,
-        api_profile=tmp_path / "api-two", contained=True)).route == "subscription"
+        api_profile=lambda _: tmp_path / "api-two", contained=True)).route == "subscription"
 
 
 @pytest.mark.asyncio
@@ -115,11 +115,11 @@ async def test_completed_subscription_owner_can_be_replaced_after_exact_exit(tmp
     monkeypatch.setattr(settings, "openai_api_key", "isolated-test-key")
     monkeypatch.setattr("app.services.runtime_auth_routes.process_has_exited", lambda *_: False)
     first = await select_route(owner_kind="worker", owner_id="completed", pid=100, stamp=1000,
-        api_profile=tmp_path / "api-one", contained=True)
+        api_profile=lambda _: tmp_path / "api-one", contained=True)
     assert first.route == "subscription"
     monkeypatch.setattr("app.services.runtime_auth_routes.process_has_exited", lambda *_: True)
     replacement = await select_route(owner_kind="background", owner_id="next", pid=101, stamp=1001,
-        api_profile=tmp_path / "api-two", contained=True)
+        api_profile=lambda _: tmp_path / "api-two", contained=True)
     assert replacement.route == "subscription"
     async with session_scope() as session:
         lease = (await session.execute(select(RuntimeCredentialLease))).scalar_one()
@@ -152,7 +152,9 @@ async def test_inflight_or_uncertain_project_command_blocks_new_keys_and_new_run
 @pytest.mark.parametrize("code,reason", [("unauthorized", "subscription_auth_denied"),
     ("usageLimitExceeded", "subscription_quota_exhausted"), ("rateLimitExceeded", "subscription_rate_limited")])
 async def test_structured_subscription_denial_selects_api_only_at_next_boundary(tmp_path, monkeypatch, code, reason):
-    from app.services.runtime_auth_routes import provider_denial, profile_revision, task_subscription_denial
+    from app.services.harness import harness
+    from app.services.harness.codex import provider_denial
+    from app.services.runtime_auth_routes import profile_revision, task_subscription_denials
     subscription = tmp_path / "subscription"
     subscription.mkdir()
     (subscription / "auth.json").write_text("{}")
@@ -164,13 +166,13 @@ async def test_structured_subscription_denial_selects_api_only_at_next_boundary(
     assert provider_denial({"codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": 401}}}) is None
     task = await task_service.dispatch(goal="Same durable task", origin_surface="test", idempotency_key=code)
     await task_service.record_event(task.task.id, event_type="task.auth.unavailable", idempotency_key="denied",
-        payload={"reason": reason, "profile_revision": profile_revision(), "automatic_replay": False})
-    denial = await task_subscription_denial(task.task.id)
-    assert denial == reason
+        payload={"reason": reason, "harness": "codex", "profile_revision": profile_revision(harness("codex")), "automatic_replay": False})
+    denial = await task_subscription_denials(task.task.id)
+    assert denial == {"codex": reason}
     selected = await select_route(owner_kind="background", owner_id="next", pid=123, stamp=456,
-        api_profile=tmp_path / "api", contained=True, unavailable_reason=denial)
+        api_profile=lambda _: tmp_path / "api", contained=True, unavailable=denial)
     assert selected.route == "api" and selected.reason == reason
     monkeypatch.setattr(settings, "openai_api_key", "")
     with pytest.raises(RuntimeError, match="No authorized API fallback"):
         await select_route(owner_kind="worker", owner_id="next", pid=123, stamp=456,
-            api_profile=tmp_path / "api", contained=True, unavailable_reason=denial)
+            api_profile=lambda _: tmp_path / "api", contained=True, unavailable=denial)

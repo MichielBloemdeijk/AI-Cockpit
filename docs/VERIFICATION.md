@@ -79,8 +79,9 @@ Layers are described in [self-testing](jarvis-tasks/self-testing.md).
 | `uv run python -m app.jarvis_tasks rollout-rehearsal --report <dir>` | Isolated restore, restart and disablement fixtures. | free |
 | `uv run --group codex-probe python -m app.jarvis_tasks probe-codex --report <file>` | The pinned Codex SDK/App Server contract (`--live` for session persistence). | free; paid with `--live` |
 
-Billed pytest suites run only with their flag set: `JARVIS_LIVE_CODEX=1`
-(`test_codex_task_runtime_live.py`, `test_result_platform_live.py`),
+Billed pytest suites run only with their flag set: `JARVIS_LIVE_CLAUDE=1`
+(`test_claude_harness_live.py`, on the Claude subscription), `JARVIS_LIVE_CODEX=1`
+(`test_agent_task_runtime_live.py`, `test_result_platform_live.py`),
 `JARVIS_LIVE_CODING=1` (`test_codex_coding_live.py`), `JARVIS_WORKFLOWS_LIVE=1`
 (`test_reference_workflows_live.py`), `JARVIS_SUBSCRIPTION_LIVE=1`
 (`test_subscription_provider_live.py`). All are marked `provider`.

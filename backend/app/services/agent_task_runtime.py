@@ -1,0 +1,402 @@
+"""The one task runtime; every harness runs under the same Jarvis rules."""
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+import sys
+from typing import Any
+
+from app.config import settings
+from app.services.agent_execution import (
+    AgentExecutionContext,
+    AgentExecutionResult,
+    AgentExecutionSink,
+    CancellationProbe,
+)
+from app.services.harness import execution_model, harness as harness_by_id
+from app.services.harness.types import (
+    ActionStarted,
+    AssistantText,
+    AuthUnavailable,
+    ItemCompleted,
+    QuotaReport,
+    Signal,
+    SubagentItem,
+    ToolServer,
+    TurnEnded,
+    UsageReport,
+    WorkerRequest,
+    WorkerSession,
+)
+from app.services.tasks.service import task_service, workflow_attempt_outcome
+from app.services.tasks.workflows import validate_pinned_workflow
+from app.services.tasks.capabilities import workflow_tools
+
+
+async def suspend_for_policy_revocation(context: AgentExecutionContext, revision: int) -> None:
+    """Stop the active turn and pause the task when its frozen tools are revoked."""
+    await task_service.control(context.task_id, action="suspend", requester="worker_policy",
+        reason="Worker tool policy revoked a tool this run uses.", parameters={"immediate": True},
+        idempotency_key=f"tool-policy-revoked:{context.execution_run_id}:{revision}")
+
+
+def _completion_text(messages: list[str], *, require_document: bool = False) -> str:
+    if messages:
+        return messages[-1]
+    if require_document:
+        raise RuntimeError("Publishing run ended without Document content")
+    return "The agent completed the requested work."
+
+
+def task_mcp_arguments(context: AgentExecutionContext, *, workflow: dict | None = None,
+                       local_broker: bool = False, answer_only: bool = False) -> list[str]:
+    """Production bridge arguments, also exercised by unpaid process acceptance.
+
+    A value that may be empty stays attached to its flag: spawning through the
+    Claude CLI drops empty arguments on Windows.
+    """
+    bridge = Path(__file__).resolve().parents[1] / "jarvis_tasks" / "task_mcp.py"
+    arguments = [str(bridge), "--database-url", settings.resolved_database_url,
+        "--task-id", context.task_id, "--run-id", context.execution_run_id,
+        "--attempt-id", context.attempt_id, "--claim-token", context.claim_token,
+        "--workspace", str(Path(context.workspace_path).resolve()),
+        f"--project-roots={settings.task_project_roots}",
+        "--apps-database-url", settings.resolved_apps_database_url, "--apps-dir", str(settings.apps_path)]
+    if local_broker:
+        arguments.append("--local-broker")
+    if workflow:
+        arguments.extend(("--workflow-schema", workflow["output_schema"],
+            "--workflow-capabilities", json.dumps(workflow["capabilities"]),
+            f"--workflow-allowlist={settings.task_workflow_allowlist}",
+            "--context-blobs-dir", str(settings.task_context_blobs_path)))
+        if answer_only:
+            arguments.append("--answer-only")
+    return arguments
+
+
+def worker_instructions(workflow: dict | None, *, local_broker: bool) -> str:
+    return (
+        "You are a Jarvis task worker. Use the configured native capabilities for substantive work. "
+        "Keep writes in the assigned writable folders; skills and subagents never expand permission. "
+        "Subagents belong to this same task and inherit the sandbox and narrower tool policy. "
+        "Jarvis lifecycle tools retain task history, frozen images and typed publication. "
+        + ("Setup selected trusted command execution. Native shell/edit tools are disabled; "
+           "use project_roots and project_list/read/write/command, passing the target_id from project_roots for "
+           "a leased project. File edits are path-constrained, "
+           "but commands inherit the Windows user's filesystem and network access. " if local_broker else "")
+        +
+        "After an interruption inspect native history, current files and test state before continuing. "
+        "A command or edit without a confirmed completion has an uncertain outcome; never blindly repeat it. "
+        "Use normal HTTP(S) citations for research. Use task_history after native research to obtain "
+        "completed webSearch event sequences. Provider research is not a local download proof. "
+        + ("Use publication, clarification or finish with a stable operation_key; a final message alone "
+           "does not complete this workflow. Stop tools after terminal success.\n\n" + workflow["instructions"]
+           if workflow else "Finish with a concise result grounded in observed work.")
+    )
+
+
+class AgentTaskRuntime:
+
+    async def _open_session(self, context: AgentExecutionContext, sink: AgentExecutionSink, *,
+                            build: Any, exclude: frozenset[str]) -> tuple[Any, Any, WorkerSession]:
+        """The first route that opens; a subscription that cannot opens the next before any turn."""
+        from app.services.runtime_auth_routes import worker_route
+        auth = await worker_route(context, exclude=exclude)
+        await sink.event("task.auth.selected", {"route": auth.route, "reason": auth.reason, "harness": auth.harness})
+        unavailable: dict[str, str] = {}
+        while True:
+            selected = harness_by_id(auth.harness)
+            selected.require_runtime()
+            auth.profile.mkdir(parents=True, exist_ok=True)
+            try:
+                return auth, selected, await selected.open_worker(build(auth))
+            except AuthUnavailable as denied:
+                unavailable[auth.harness] = denied.reason
+                auth = await worker_route(context, exclude=exclude, unavailable=unavailable)
+                await sink.event("task.auth.fallback", {"route": auth.route, "harness": auth.harness,
+                                                        "reason": auth.reason, "before_turn": True})
+
+    async def execute(
+        self,
+        context: AgentExecutionContext,
+        sink: AgentExecutionSink,
+        *,
+        cancellation_requested: CancellationProbe,
+    ) -> AgentExecutionResult:
+        if context.execution_kind not in {"agent", "workflow"}:
+            raise RuntimeError("Unsupported task execution kind")
+        workflow = (validate_pinned_workflow(context.execution_config)
+                    if context.execution_kind == "workflow" else None)
+        result_intent = context.execution_config.get("result")
+        answer_only = bool(result_intent and result_intent["mode"] == "answer")
+        from app.services.tasks.worker_tool_policy import freeze_tools, policy_digest
+        resolved = await freeze_tools(context)
+        selected_tools = set(resolved["tools"])
+        local_requested = "native.local" in selected_tools
+        local_enabled = local_requested and resolved["local_execution_mode"] == "native"
+        local_broker = local_requested and resolved["local_execution_mode"] == "trusted"
+        if workflow and "research.native@1" in workflow["capabilities"] and "native.research" not in selected_tools:
+            raise RuntimeError("This workflow requires native research, which the worker policy disables")
+        profile_mode = "native-worker.v1:" + policy_digest(resolved)
+        if workflow:
+            profile_mode += f":{workflow['id']}@{workflow['version']}:{workflow['digest']}"
+        if result_intent:
+            profile_mode += f":result:{result_intent['mode']}"
+        enabled_tools = workflow_tools(workflow) if workflow else ["task_history", "task_question", "task_finish"]
+        if local_broker:
+            from app.services.tasks.project_tools import project_tool_catalog
+            enabled_tools += [tool["name"] for tool in project_tool_catalog()]
+        if answer_only:
+            enabled_tools = [name for name in enabled_tools if name != "result_publish"]
+        if await cancellation_requested():
+            return AgentExecutionResult(status="control_requested", summary="Task control requested.")
+
+        from app.services.tasks.context import current_run_delta, portable_context
+        from app.services.tasks.semantic_compaction import ensure_semantic_compaction
+        from app.services.tasks.project_tools import authorized_roots
+        from types import SimpleNamespace
+
+        workspace = Path(context.workspace_path).resolve()
+        workspace.mkdir(parents=True, exist_ok=True)
+        scratch = workspace / ".jarvis-scratch"
+        scratch.mkdir(exist_ok=True)
+        roots = tuple((await authorized_roots(SimpleNamespace(task_id=context.task_id,
+            run_id=context.execution_run_id, attempt_id=context.attempt_id,
+            claim_token=context.claim_token, workspace=workspace))).values())
+        thread_id, turn_id = "", ""
+        workflow_terminal = False
+
+        async def record(**kwargs: Any) -> None:
+            nonlocal workflow_terminal
+            try:
+                await task_service.record_native_observation(context.task_id, attempt_id=context.attempt_id,
+                    execution_run_id=context.execution_run_id, claim_token=context.claim_token, **kwargs)
+            except ValueError:
+                # An immediate control revokes the attempt before the harness
+                # drains. Only that stop may drop a trailing observation.
+                if not await cancellation_requested():
+                    raise
+                return
+            if (workflow is not None and not workflow_terminal and kwargs["event_type"] == "agent.native.item"
+                    and (kwargs.get("payload", {}).get("item") or {}).get("type") == "mcpToolCall"):
+                detail = await task_service.get_task(context.task_id)
+                workflow_terminal = workflow_attempt_outcome(detail, context.execution_run_id, context.attempt_id) is not None
+
+        async def action_started(item: dict[str, Any], thread: str, turn: str) -> None:
+            await record(event_type="agent.native.action.started",
+                payload={"thread_id": thread, "turn_id": turn, "item": item,
+                    "recovery": "Inspect history and affected resources; do not blindly replay."},
+                idempotency_key=f"native-start:{context.task_id}:{thread}:{item['id']}")
+
+        def build(auth: Any) -> WorkerRequest:
+            return WorkerRequest(route=auth.route, profile=auth.profile, workspace=workspace, scratch=scratch,
+                server=ToolServer("jarvis_task", sys.executable, tuple(task_mcp_arguments(context, workflow=workflow,
+                    local_broker=local_broker, answer_only=answer_only)), tuple(enabled_tools)),
+                resolved=resolved, local_enabled=local_enabled, local_broker=local_broker, roots=roots,
+                on_action_started=action_started)
+
+        from app.services.harness import all_harnesses
+        needs_sandbox = frozenset(item.id for item in all_harnesses().values() if local_enabled and not item.native_sandbox)
+        auth, harness, session = await self._open_session(context, sink, build=build, exclude=needs_sandbox)
+        try:
+            await session.verify_boundary()
+            configured_model = execution_model(context.execution_config, harness)
+            effort = str(
+                context.execution_config.get("reasoning_effort")
+                or settings.task_reasoning_effort
+            )
+
+            async def summarize_older_turns(prompt: str) -> str:
+                return await session.summarize(prompt, model=configured_model)
+
+            await ensure_semantic_compaction(
+                context.task_id, run_id=context.execution_run_id,
+                attempt_id=context.attempt_id, claim_token=context.claim_token,
+                summarize=summarize_older_turns,
+            )
+            handoff = await portable_context(
+                context.task_id, run_id=context.execution_run_id,
+                attempt_id=context.attempt_id, claim_token=context.claim_token,
+            )
+            prior = await task_service.latest_native_binding(context.task_id)
+            compatibility = (prior.compatibility_json or {}) if prior else {}
+            resumed = bool(
+                prior and prior.native_thread_id and prior.runtime_version == harness.runtime_version
+                and compatibility.get("harness") == harness.id
+                and compatibility.get("profile_mode") == profile_mode
+                and prior.storage_reference == str(auth.profile)
+            )
+            thread_id = await session.open_thread(resume=prior.native_thread_id if resumed and prior else None,
+                instructions=worker_instructions(workflow, local_broker=local_broker),
+                model=configured_model, effort=effort)
+            enabled = await session.tool_inventory()
+            if enabled != sorted(f"jarvis_task.{name}" for name in enabled_tools):
+                raise RuntimeError(f"Harness lifecycle inventory failed closed: {enabled}")
+            await task_service.bind_native_thread(
+                context.task_id,
+                execution_run_id=context.execution_run_id,
+                native_thread_id=thread_id,
+                profile_id=context.task_id,
+                runtime_version=harness.runtime_version,
+                storage_reference=str(auth.profile),
+                compatibility={
+                    "harness": harness.id,
+                    "model": configured_model,
+                    "reasoning_effort": effort,
+                    "sandbox": "workspaceWrite" if local_enabled else "readOnly",
+                    "resolved_tools": resolved, "writable_roots": [str(root) for root in roots],
+                    "profile_mode": profile_mode,
+                    "auth_route": auth.route,
+                    "command_execution_mode": "native" if local_enabled else "trusted" if local_broker else "none",
+                    **harness.compatibility(),
+                },
+                attempt_id=context.attempt_id,
+                claim_token=context.claim_token,
+                replacement_reason=None if resumed else "new_or_incompatible_native_session",
+            )
+            await sink.progress("Agent execution started")
+            resource_changes = context.checkpoint.get("resource_changes_to_inspect") or []
+            prompt = context.goal
+            if result_intent:
+                prompt += "\n\nBackend-admitted result intent: " + json.dumps(result_intent, ensure_ascii=False)
+                if result_intent["mode"] == "update":
+                    prompt += ("\nThis request revises the user's existing result, a record in one of their apps. "
+                        "Start from maintained_result.current_content (or task_history), apply the requested changes "
+                        "and additions, and keep everything the user did not ask to change. The revision replaces the "
+                        "record, which keeps its link.")
+                if answer_only:
+                    prompt += "\nAnswer this question without publishing or editing a maintained result."
+                elif workflow is None:
+                    prompt += (
+                        "\nYour final assistant message becomes the canonical Markdown body of the maintained Document. "
+                        "Return the complete requested content, not an execution summary, file path, or 'updated' confirmation. "
+                        "For an update, return the complete replacement body. The backend publishes it automatically. "
+                        "Do not create or edit a surrogate document file unless the user explicitly requests a file."
+                    )
+            # Native history cannot contain user turns committed by Jarvis while
+            # the host was stopped. Supply the run input on resume as well.
+            prompt += (
+                "\n\nPortable task context from durable records (bounded index, not complete evidence). "
+                + "Verify uncertain or truncated details with jarvis_task.task_history before relying on them. "
+                + "Do not repeat an operation marked uncertain.\n" + handoff
+            )
+            if prior is not None and prior.execution_run_id == context.execution_run_id:
+                delta = await current_run_delta(
+                    context.task_id, run_id=context.execution_run_id,
+                    attempt_id=context.attempt_id, claim_token=context.claim_token,
+                    after_sequence=int(json.loads(handoff)["latest_event_sequence"]),
+                )
+                prompt += (
+                    "\n\nDurable updates within this execution run, including user clarification answers. "
+                    "Reconcile the durable action journal before any new side effect. "
+                    "Completed actions remain completed; uncertain actions cannot be retried or "
+                    "bypassed with a new operation key. Inspect omitted details with task history.\n"
+                    + delta
+                )
+            if resource_changes:
+                prompt += (
+                    "\n\nThe following shared targets changed while this task did not own their leases. "
+                    "Inspect their current state before relying on prior observations or making edits: "
+                    + json.dumps(resource_changes, ensure_ascii=False)
+                )
+            turn_id = await session.start_turn(prompt, effort=effort)
+            await task_service.attach_runtime_reference(
+                context.task_id,
+                f"{harness.id}:{thread_id}:{turn_id}",
+                attempt_id=context.attempt_id,
+                execution_run_id=context.execution_run_id,
+                claim_token=context.claim_token,
+            )
+
+            final_messages: list[str] = []
+            ended: TurnEnded | None = None
+            event_counter = 0
+            interrupted = False
+            policy_checked_at = 0.0
+            loop = asyncio.get_running_loop()
+
+            while ended is None:
+                if loop.time() - policy_checked_at >= 0.5 and not interrupted and not workflow_terminal:
+                    policy_checked_at = loop.time()
+                    from app.services.tasks.worker_tool_policy import read_policy
+                    revision, current_policy = await read_policy()
+                    revoked = selected_tools & set(current_policy["disabled"])
+                    revoked_network = resolved["command_network"] and not current_policy["command_network"]
+                    revoked_skills = set(resolved["approved_skills"]) - set(current_policy["approved_skills"])
+                    if revoked or revoked_network or revoked_skills:
+                        await suspend_for_policy_revocation(context, revision)
+                if await cancellation_requested() and not interrupted:
+                    interrupted = True
+                    await session.interrupt()
+                try:
+                    event = await asyncio.wait_for(session.events.get(), timeout=0.2)
+                except TimeoutError:
+                    continue
+                if isinstance(event, BaseException):
+                    raise event
+                if isinstance(event, TurnEnded):
+                    ended = event
+                elif isinstance(event, UsageReport):
+                    try:
+                        await task_service.record_attempt_usage(context.task_id,
+                            attempt_id=context.attempt_id, execution_run_id=context.execution_run_id,
+                            claim_token=context.claim_token, usage=event.usage | {"thread_id": thread_id, "turn_id": turn_id})
+                    except ValueError:
+                        if not interrupted:
+                            raise
+                elif isinstance(event, QuotaReport):
+                    if not interrupted:
+                        await sink.event("task.auth.quota", {"harness": harness.id, "status": event.status, "windows": event.windows})
+                elif isinstance(event, AssistantText):
+                    final_messages.append(event.text)
+                elif isinstance(event, ActionStarted):
+                    await action_started(event.item, thread_id, turn_id)
+                elif isinstance(event, ItemCompleted):
+                    native_item_id = str(event.item["id"])
+                    await record(native_item_id=native_item_id, event_type="agent.native.item",
+                        payload={"method": event.method, "thread_id": thread_id, "turn_id": turn_id, "item": event.item},
+                        idempotency_key=f"native-item:{context.task_id}:{thread_id}:{native_item_id}")
+                elif isinstance(event, SubagentItem):
+                    await record(event_type="agent.native.subagent.item",
+                        payload={"parent_thread_id": thread_id, "thread_id": event.thread_id,
+                                 "turn_id": event.turn_id, "item": event.item},
+                        idempotency_key=f"native-item:{context.task_id}:{event.thread_id}:{event.item['id']}")
+                elif isinstance(event, Signal):
+                    event_counter += 1
+                    await record(event_type="agent.native.event", payload={"method": event.method},
+                        idempotency_key=f"native-event:{context.attempt_id}:{turn_id}:{event_counter}:{event.method}")
+            if auth.route == "subscription" and ended.status == "failed" and ended.denial:
+                from app.services.runtime_auth_routes import profile_revision
+                await sink.event("task.auth.unavailable", {"reason": ended.denial, "harness": harness.id,
+                    "profile_revision": profile_revision(harness), "native_turn_id": turn_id,
+                    "resets_at": ended.resets_at, "next_boundary_only": True, "automatic_replay": False})
+            if workflow is not None:
+                detail = await task_service.get_task(context.task_id)
+                run = next((item for item in detail.runs
+                            if item.id == context.execution_run_id), None) if detail else None
+                outcome = workflow_attempt_outcome(detail, context.execution_run_id, context.attempt_id)
+                if outcome is not None:
+                    return AgentExecutionResult(status=outcome, summary=run.terminal_summary if run else None)
+                if ended.status == "completed":
+                    raise RuntimeError("Workflow turn ended without a typed result publication")
+            if workflow is None:
+                from app.services.tasks.service import execution_attempt_outcome
+                detail = await task_service.get_task(context.task_id)
+                outcome = execution_attempt_outcome(detail, context.execution_run_id, context.attempt_id)
+                if outcome is not None:
+                    return AgentExecutionResult(status=outcome, summary=detail.task.terminal_summary if detail else None)
+            if interrupted or ended.status == "interrupted":
+                return AgentExecutionResult(status="control_requested", summary="Task control requested.")
+            if ended.status != "completed":
+                raise RuntimeError(f"Agent turn ended with status {ended.status or 'unknown'}"
+                    + (f": {ended.error}" if ended.error else ""))
+            final_text = _completion_text(final_messages,
+                require_document=bool(result_intent and not answer_only))
+            await sink.complete(final_text.splitlines()[0][:240], final_text)
+            return AgentExecutionResult(status="completed", summary=final_text)
+        finally:
+            await session.close()
+
+
+agent_task_runtime = AgentTaskRuntime()

@@ -24,8 +24,10 @@ dependencies = [
     "aiosqlite>=0.20.0",
     "alembic>=1.14.0",
     "openai-codex==0.155.1",
+    "claude-agent-sdk==0.2.178",
     "tzdata>=2025.2",
     "qrcode==8.2",
+    "pywinpty>=2.0.15; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -101,7 +103,8 @@ include = [
     "app/services/conversations",
     "app/services/agent_execution.py",
     "app/services/codex_native.py",
-    "app/services/codex_task_runtime.py",
+    "app/services/agent_task_runtime.py",
+    "app/services/harness",
     "app/services/jarvis",
     "app/services/llm.py",
     "app/services/orchestration",

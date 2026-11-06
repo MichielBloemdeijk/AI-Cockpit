@@ -83,7 +83,7 @@ def candidate_identity(root: Path = ROOT) -> dict:
             digest.update(path.relative_to(root).as_posix().encode() + b"\0" + file_digest(source, "sha256").digest())
     revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
     configuration = {key: getattr(settings, key) for key in (
-        "jarvis_access_mode", "jarvis_public_url", "session_cookie_secure", "task_workflow_allowlist", "codex_task_model", "codex_task_reasoning_effort",
+        "jarvis_access_mode", "jarvis_public_url", "session_cookie_secure", "task_workflow_allowlist", "codex_task_model", "task_reasoning_effort", "task_harness_order", "claude_task_model", "claude_orchestration_model", "claude_subscription_enabled",
         "task_project_roots", "codex_subscription_enabled",
         "task_execution_model_allowlist", "codex_subscription_profile", "openai_live_base_url", "openai_live_model",
         "openai_live_responses_model", "openai_live_reasoning_effort",
@@ -93,7 +93,7 @@ def candidate_identity(root: Path = ROOT) -> dict:
         "task_orchestration_profile", "task_command_mode", "task_windows_sandbox",
         "codex_profiles_dir", "task_workspaces_dir", "task_context_blobs_dir", "conversation_workspaces_dir")}
     configuration["worker_tool_policy"] = worker_policy_identity()
-    sdk = version("openai-codex")
+    sdk = {name: version(name) for name in ("openai-codex", "claude-agent-sdk")}
     settings_digest = sha256(json.dumps(configuration, sort_keys=True).encode()).hexdigest()
     identity = {"revision": revision, "source_digest": digest.hexdigest(), "configuration_digest": settings_digest,
         "configuration": configuration, "sdk": sdk, "python": sys.version.split()[0], "platform": platform.platform(), "source_file_count": len(files)}

@@ -136,7 +136,7 @@ def service_environment(folder: Path, backend_port: int, *, real_worker: bool = 
         "OPENAI_LIVE_DIAGNOSTICS_DIR": str(folder / "diagnostics"), "OPENAI_LIVE_IDLE_TIMEOUT_SECONDS": "60",
         "CONVERSATION_WORKSPACES_DIR": str(folder / "conversations"), "TASK_WORKSPACES_DIR": str(folder / "tasks"),
         "TASK_CONTEXT_BLOBS_DIR": str(folder / "context"),
-        "CODEX_PROFILES_DIR": str(folder / "profiles"),
+        "CODEX_PROFILES_DIR": str(folder / "profiles"), "CLAUDE_PROFILES_DIR": str(folder / "claude-profiles"),
         "TASK_ORCHESTRATION_CONTEXT_DIR": str(folder / "background-context"),
         "TASK_ORCHESTRATION_PROFILE": str(folder / "background-profile"),
         "AI_COCKPIT_BACKEND_URL": f"http://127.0.0.1:{backend_port}",

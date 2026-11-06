@@ -15,7 +15,7 @@ pytestmark = pytest.mark.provider
 
 from app.config import settings
 from test_reference_workflows import result_snapshot
-from app.services.codex_task_runtime import codex_task_runtime
+from app.services.agent_task_runtime import agent_task_runtime
 from app.services.tasks.service import task_service
 from app.services.tasks.worker import TaskWorker
 from test_reference_workflows import admit
@@ -42,7 +42,7 @@ async def test_actual_native_research_publication(monkeypatch, tmp_path, definit
     args, _ = await admit(monkeypatch, definition, image_bytes=encoded.getvalue(), claim_task=False,
         goal=f"Use the dish named on the screen: give a useful source-backed vegetarian {subject} recipe." if definition.startswith("recipe") else
              "Give a concise sourced explanation of the dish named on this menu, its preparation and background.")
-    worker = TaskWorker(runtime=codex_task_runtime)
+    worker = TaskWorker(runtime=agent_task_runtime)
     assert await worker.activate(process_identity="m4-real-native")
     started = monotonic()
     finished = await worker.run_once()

@@ -41,9 +41,9 @@ class TaskWorker:
     ) -> None:
         self.coordinator = coordinator
         if runtime is None:
-            from app.services.codex_task_runtime import codex_task_runtime
+            from app.services.agent_task_runtime import agent_task_runtime
 
-            runtime = codex_task_runtime
+            runtime = agent_task_runtime
         self.runtime: TaskRuntime = runtime
         self.worker_id: str | None = None
         self.externally_supervised = externally_supervised
@@ -194,7 +194,7 @@ class TaskWorker:
                         except TimeoutError:
                             execution.cancel()
                             await asyncio.gather(execution, return_exceptions=True)
-                            logger.warning("Codex turn did not drain after task publication: %s", claim.task_id)
+                            logger.warning("Agent turn did not drain after task publication: %s", claim.task_id)
                         except Exception:
                             logger.exception("Task stream failed after durable result publication: %s", claim.task_id)
                         return WorkerRunResult(task_id=claim.task_id, status=outcome)
