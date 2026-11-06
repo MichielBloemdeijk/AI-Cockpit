@@ -232,6 +232,10 @@ class JarvisCaptureStatusRequest(BaseModel):
     generation: int | None = Field(default=None, gt=0)
 
 
+class JarvisDisplayStatusRequest(BaseModel):
+    status: Literal["opened", "notified"]
+
+
 class JarvisCaptureStatusView(BaseModel):
     capture_id: str
     activation_id: str

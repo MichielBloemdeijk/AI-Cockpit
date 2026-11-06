@@ -103,6 +103,22 @@ internal const val LIVE_EVENT_READ_TIMEOUT_SECONDS = 45L
 internal fun liveEventStreamClient(base: OkHttpClient): OkHttpClient =
     base.newBuilder().readTimeout(LIVE_EVENT_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
 
+/** A backend restart ends the stream cleanly, so a clean close must reconnect like a failure. */
+internal fun liveEventListener(listener: (JSONObject) -> Unit, onFailure: (Throwable) -> Unit,
+                               onOpen: () -> Unit): EventSourceListener = object : EventSourceListener() {
+    override fun onOpen(source: EventSource, response: Response) { onOpen() }
+    override fun onEvent(source: EventSource, id: String?, type: String?, data: String) {
+        if (type == "jarvis") runCatching { JSONObject(data) }.onSuccess(listener)
+    }
+    override fun onClosed(source: EventSource) {
+        onFailure(IllegalStateException("Jarvis event stream closed"))
+    }
+    override fun onFailure(source: EventSource, t: Throwable?, response: Response?) {
+        onFailure(if (response?.code == 401) CockpitRequestException(401, "Phone was unlinked")
+            else t ?: IllegalStateException("Jarvis event stream closed: ${response?.code}"))
+    }
+}
+
 class CockpitApi(private val store: CredentialStore, private val client: OkHttpClient = sharedCockpitHttpClient) {
     private val json = "application/json; charset=utf-8".toMediaType()
     private val streamClient by lazy { liveEventStreamClient(client) }
@@ -221,6 +237,11 @@ class CockpitApi(private val store: CredentialStore, private val client: OkHttpC
             .put(report.toString().toRequestBody(json)).build()).close()
     }
 
+    suspend fun reportDisplay(eventId: String, status: String) {
+        execute(authenticated("/api/jarvis/display/$eventId/status")
+            .post(JSONObject().put("status", status).toString().toRequestBody(json)).build()).close()
+    }
+
     suspend fun pendingContextRequests(): List<JSONObject> {
         val response = execute(authenticated("/api/jarvis/context-requests/pending").get().build())
         val array = JSONObject(response.body?.string().orEmpty()).getJSONArray("requests")
@@ -285,16 +306,7 @@ class CockpitApi(private val store: CredentialStore, private val client: OkHttpC
     suspend fun liveEvents(cursor: Long, listener: (JSONObject) -> Unit, onFailure: (Throwable) -> Unit,
                    onOpen: () -> Unit = {}): EventSource {
         val request = authenticated("/api/jarvis/live?cursor=$cursor").get().build()
-        return EventSources.createFactory(streamClient).newEventSource(request, object : EventSourceListener() {
-            override fun onOpen(source: EventSource, response: Response) { onOpen() }
-            override fun onEvent(source: EventSource, id: String?, type: String?, data: String) {
-                if (type == "jarvis") runCatching { JSONObject(data) }.onSuccess(listener)
-            }
-            override fun onFailure(source: EventSource, t: Throwable?, response: Response?) {
-                onFailure(if (response?.code == 401) CockpitRequestException(401, "Phone was unlinked")
-                    else t ?: IllegalStateException("Jarvis event stream closed: ${response?.code}"))
-            }
-        })
+        return EventSources.createFactory(streamClient).newEventSource(request, liveEventListener(listener, onFailure, onOpen))
     }
 
     /** The update channel needs no device credential: updates are signed and checksummed, and a phone that lost its link must still be able to update. */

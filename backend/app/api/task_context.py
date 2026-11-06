@@ -8,7 +8,8 @@ from pydantic import BaseModel
 
 from app.db.tables import JarvisDevice, TaskCaptureReport
 from app.db.session import session_scope
-from app.models.jarvis import JarvisCaptureStatusRequest, JarvisCaptureStatusView
+from app.models.jarvis import JarvisCaptureStatusRequest, JarvisCaptureStatusView, JarvisDisplayStatusRequest
+from app.services.jarvis import phone_display
 from app.services.jarvis.devices import require_paired_device
 from app.services.auth import require_auth
 from app.services.tasks.capture import task_capture_service
@@ -51,6 +52,17 @@ async def report_capture_status(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return JarvisCaptureStatusView.model_validate(row, from_attributes=True)
+
+
+@router.post("/display/{event_id}/status", status_code=204)
+async def report_display_status(
+    event_id: str, report: JarvisDisplayStatusRequest,
+    device: JarvisDevice = Depends(require_paired_device),
+) -> None:
+    try:
+        await phone_display.record_status(device_id=device.id, event_id=event_id, status=report.status)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Display request not found") from exc
 
 
 @router.get("/context-requests/pending")

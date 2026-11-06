@@ -54,6 +54,10 @@ into it.
   higher costs; major ones do. If a better model or service brings Jarvis
   significantly closer to the North Star, it is worth paying for. Otherwise,
   keep costs low. Weigh this case by case.
+- **Show, don't just tell.** What the owner asks for should reach them as
+  something to see and use, not only as speech, unless a quick answer is all
+  that's needed. Changing it should feel like working with someone at their
+  side: quick, and visible as it happens.
 - **Modular add-ons that Jarvis builds and maintains.** As much as possible,
   capabilities are add-ons on a shared platform that Jarvis itself can design,
   build, test, run, fix and reset, rather than hand-built parts of the core.

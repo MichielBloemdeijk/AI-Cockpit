@@ -125,8 +125,11 @@ def playback_support(fragments, reports):
         return {"supported": False, "reason": "invalid_fragment_interval"}
     usable = []
     for r in reports:
+        # A gap only counts with lost audio: the progression check below catches a
+        # stalled player, and a slow telemetry timer alone says nothing about playback.
         if (not r.get("mapping_supported") or r.get("paused") or r.get("muted")
-                or r.get("volume", 0) <= 0 or r.get("gap") or not r.get("track_live") or not r.get("received_audio")
+                or r.get("volume", 0) <= 0 or (r.get("gap") and r.get("concealed_fraction", 0) > 0)
+                or not r.get("track_live") or not r.get("received_audio")
                 or r.get("playback_end_ms", 0) <= r.get("playback_start_ms", 0)):
             continue
         duration = r["client_end_ms"] - r["client_start_ms"]

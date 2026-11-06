@@ -46,6 +46,9 @@ top of its design doc.
 | Android audio (Stop, notification) | JVM `AudioControlStateTest`; `android/scripts/verify-audio-controls.py` |
 | Android capture and assistant session | JVM `ScreenCaptureLeaseTest`; `verify-capture-feasibility.py`, `verify-phone-browser-capture.py` |
 
+Smoke checks of the running system dispatch their task with
+`origin_surface="diagnostic"`, so the owner is never told about them.
+
 ## Diagnosis
 
 | Command (from `backend/`) | Covers | Cost |

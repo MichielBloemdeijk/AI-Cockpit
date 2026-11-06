@@ -1363,8 +1363,9 @@ class TaskService:
                     and final_text is not None and publication_profile(producing_run) is not None):
                 # General runtimes return Markdown; this adapter supplies the
                 # generic Document shape, not a separate publication lifecycle.
-                # The summary is often the Markdown heading; the title is plain text.
-                title = normalized.lstrip("#").strip()[:200]
+                # The body's Markdown heading names the Document; the title is plain text.
+                first_line = final_text.strip().split("\n", 1)[0]
+                title = (first_line if first_line.startswith("#") else normalized).lstrip("#").strip()[:200]
                 workflow_result = {"title": title or "Document", "body": final_text}
                 workflow_operation_key = f"final:{sha256(idempotency_key.encode()).hexdigest()}"
                 workflow_base_revision = (producing_run.configuration_json or {}).get("result", {}).get("expected_revision")

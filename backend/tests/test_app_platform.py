@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 import shutil
@@ -188,7 +189,7 @@ async def _app_tool(tool_name: str, arguments: dict, **session) -> dict:
 @pytest.mark.asyncio
 async def test_jarvis_lists_reads_and_opens_installed_apps() -> None:
     from contextlib import aclosing
-    from tests.test_phone_display import _open_requests, _paired_live_phone
+    from tests.test_phone_display import _phone_reports, _paired_live_phone
 
     await app_platform.install_package(build())
     await app_platform.put_record("notes", "note", "a", {"text": "call the plumber", "pinned": True})
@@ -209,8 +210,8 @@ async def test_jarvis_lists_reads_and_opens_installed_apps() -> None:
     assert (await _app_tool("open_app", {"app": "notes"}))["url"] == "/apps/notes"
     device, _, live_session = await _paired_live_phone(ASGITransport(app=app))
     async with aclosing(device):
+        reporter = asyncio.create_task(_phone_reports(device, "opened"))
         opened = await _app_tool("open_app", {"app": "notes"}, session_id=live_session["id"],
                                  generation=live_session["generation"])
         assert opened["opened"] is True and opened["delivered_as"] == "screen"
-        [event] = await _open_requests(device)
-        assert event["payload"]["path"] == "/apps/notes"
+        assert (await reporter)["payload"]["path"] == "/apps/notes"

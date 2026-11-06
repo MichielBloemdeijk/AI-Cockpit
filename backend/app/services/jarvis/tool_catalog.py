@@ -251,11 +251,13 @@ def _canonical_tools() -> list[dict[str, Any]]:
             "description": (
                 "Switch the phone from whatever app it is in to Jarvis, opened on a task's result in its app (or "
                 "the task itself when it has no result yet). Call it when the user asks to show, open or see a result "
-                "or task, for example 'show me' or 'open the recipe'. Never open anything unasked."
+                "or task, for example 'show me' or 'open the recipe'. Never open anything unasked. With delivery "
+                "link it only sends a notification with the link, for when the user asks for a link."
             ),
             "parameters": {
                 "type": "object",
-                "properties": {"task_reference": task_reference},
+                "properties": {"task_reference": task_reference,
+                    "delivery": {"type": "string", "enum": ["open", "link"], "default": "open"}},
                 "required": ["task_reference"],
             },
         },

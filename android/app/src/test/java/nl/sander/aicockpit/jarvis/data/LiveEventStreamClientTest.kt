@@ -31,6 +31,38 @@ class LiveEventStreamClientTest {
     }
 
     @Test
+    fun aCleanlyEndedStreamReportsADisconnectSoThePhoneReconnects() {
+        val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+        thread(isDaemon = true) {
+            server.accept().use { socket ->
+                // Read the request: closing with unread input would reset the connection, not end it.
+                val requestLines = socket.getInputStream().bufferedReader()
+                while (requestLines.readLine().orEmpty().isNotEmpty()) Unit
+                socket.getOutputStream().apply {
+                    write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n").toByteArray())
+                    write("event: jarvis\ndata: {\"sequence\":1}\n\n".toByteArray())
+                    flush()
+                }
+                socket.shutdownOutput()
+            }
+        }
+        val received = AtomicInteger()
+        val failure = AtomicReference<Throwable?>()
+        val disconnected = CountDownLatch(1)
+        val request = Request.Builder().url("http://127.0.0.1:${server.localPort}/api/jarvis/live").build()
+        val source = EventSources.createFactory(OkHttpClient()).newEventSource(request,
+            liveEventListener({ received.incrementAndGet() }, { failure.set(it); disconnected.countDown() }, {}))
+        try {
+            assertTrue(disconnected.await(10, TimeUnit.SECONDS))
+            assertEquals(1, received.get())
+            assertEquals("Jarvis event stream closed", failure.get()?.message)
+        } finally {
+            source.cancel()
+            server.close()
+        }
+    }
+
+    @Test
     fun quietStreamStaysOnOneConnectionPastTheDefaultReadTimeout() {
         val connections = AtomicInteger()
         val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())

@@ -442,3 +442,11 @@ async def test_a_markdown_heading_summary_becomes_a_plain_title():
         idempotency_key="publish", **fence)
     result = await result_for(created.task.id)
     assert result.title == "Packing checklist" and (await record(result))["value"]["title"] == "Packing checklist"
+
+
+def test_a_result_summary_is_its_opening_text_not_its_heading() -> None:
+    from app.services.agent_task_runtime import result_summary
+    text = "# Arsenal XI\n\n> **Liverpool 0-1 Arsenal**\n\nI could not publish a web page.\n\n```\npitch\n```"
+    assert result_summary(text).startswith("Liverpool 0-1 Arsenal I could not publish a web page.")
+    assert result_summary("# Only a heading") == "Only a heading"
+    assert result_summary("READY") == "READY"

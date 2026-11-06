@@ -446,7 +446,8 @@ class RestrictedBrainGateway:
             await natural_task_resolver.touch(task.id)
             from app.services.jarvis.phone_display import show
             return BrainResult(output=await show(session_id=session_id, generation=generation,
-                request_identity=call_id, task_id=task.id, title=task_title(task)))
+                request_identity=call_id, task_id=task.id, title=task_title(task),
+                delivery=str(arguments.get("delivery") or "open")))
 
         if tool_name in {"list_tasks", "list_reminders"}:
             tasks = await task_service.list_tasks()

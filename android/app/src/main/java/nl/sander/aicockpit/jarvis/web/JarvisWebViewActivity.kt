@@ -157,8 +157,14 @@ open class JarvisWebViewActivity : ComponentActivity() {
         })
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
     override fun onResume() {
         super.onResume()
+        PhoneDisplay.resumed(intent.getStringExtra(EXTRA_DISPLAY_EVENT))
         nl.sander.aicockpit.jarvis.audio.JarvisAudioControls.resume(this)
         if (::webView.isInitialized) refreshSession()
     }
@@ -214,5 +220,8 @@ open class JarvisWebViewActivity : ComponentActivity() {
         catch (_: ActivityNotFoundException) { /* No browser installed. Keep the result. */ }
     }
 
-    companion object { const val EXTRA_PATH = "path" }
+    companion object {
+        const val EXTRA_PATH = "path"
+        const val EXTRA_DISPLAY_EVENT = "display_event"
+    }
 }

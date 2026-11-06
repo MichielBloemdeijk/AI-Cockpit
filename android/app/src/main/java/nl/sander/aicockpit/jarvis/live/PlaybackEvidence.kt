@@ -59,6 +59,10 @@ class PlaybackEvidence(private val context: Context, private val api: CockpitApi
                 val concealedFraction = if (receivedAudio) ((concealed - previousConcealed).toDouble() /
                     (received - previousReceived)).coerceIn(0.0, 1.0) else 1.0
                 if (previousAt != 0L) {
+                    val elapsed = at - previousAt
+                    // A slow polling timer is not a gap: the player head tells whether audio kept playing.
+                    val stalled = elapsed > 600 && kotlin.math.abs(
+                        (head - previousHead) * 1000.0 / track.sampleRate - elapsed) > elapsed / 2.0
                     val report = JSONObject().put("track_id", "android-$identity")
                         .put("client_start_ms", previousAt).put("client_end_ms", at)
                         .put("playback_start_ms", previousHead * 1000.0 / track.sampleRate)
@@ -73,7 +77,7 @@ class PlaybackEvidence(private val context: Context, private val api: CockpitApi
                         .put("input_source_id", if (inputMeasured) input.id else JSONObject.NULL)
                         .put("input_audio_energy", if (inputMeasured) inputEnergy - previousInputEnergy else JSONObject.NULL)
                         .put("input_audio_duration_ms", if (inputMeasured) (inputDuration - previousInputDuration) * 1000 else JSONObject.NULL)
-                        .put("gap", lost || at - previousAt > 600 || previousTrack != identity || head < previousHead)
+                        .put("gap", lost || stalled || previousTrack != identity || head < previousHead)
                     lost = runCatching { api.submitPlayback(call, ++sequence, report) }.isFailure
                 }
                 previousAt = at; previousHead = head; previousTrack = identity

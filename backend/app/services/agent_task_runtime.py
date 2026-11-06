@@ -49,6 +49,17 @@ def _completion_text(messages: list[str], *, require_document: bool = False) -> 
     return "The agent completed the requested work."
 
 
+SUMMARY_CHARACTERS = 500
+
+
+def result_summary(text: str) -> str:
+    """The opening of a result as plain text: Jarvis speaks from this, so a heading alone is not enough."""
+    lines = [line.strip().lstrip(">").strip().replace("**", "") for line in text.splitlines()]
+    prose = [line for line in lines if line and not line.startswith(("#", "```", "|"))]
+    return (" ".join(prose)[:SUMMARY_CHARACTERS].strip()
+            or next((line.lstrip("#").strip() for line in lines if line), "")[:SUMMARY_CHARACTERS])
+
+
 def task_mcp_arguments(context: AgentExecutionContext, *, workflow: dict | None = None,
                        local_broker: bool = False, answer_only: bool = False) -> list[str]:
     """Production bridge arguments, also exercised by unpaid process acceptance.
@@ -92,7 +103,8 @@ def worker_instructions(workflow: dict | None, *, local_broker: bool) -> str:
         "completed webSearch event sequences. Provider research is not a local download proof. "
         + ("Use publication, clarification or finish with a stable operation_key; a final message alone "
            "does not complete this workflow. Stop tools after terminal success.\n\n" + workflow["instructions"]
-           if workflow else "Finish with a concise result grounded in observed work.")
+           if workflow else "Finish with a concise result grounded in observed work. "
+           "If you could not do part of what was asked, say so at the very start of the result.")
     )
 
 
@@ -393,7 +405,7 @@ class AgentTaskRuntime:
                     + (f": {ended.error}" if ended.error else ""))
             final_text = _completion_text(final_messages,
                 require_document=bool(result_intent and not answer_only))
-            await sink.complete(final_text.splitlines()[0][:240], final_text)
+            await sink.complete(result_summary(final_text), final_text)
             return AgentExecutionResult(status="completed", summary=final_text)
         finally:
             await session.close()

@@ -48,6 +48,8 @@ PRESENTABLE_EVENT_TYPES = {
     "task.reminder.due": "reminder",
 }
 ATTENTION_STATES = {"pending", "handled", "superseded"}
+# Smoke checks of the running system: the owner never hears about them.
+DIAGNOSTIC_SURFACE = "diagnostic"
 UNFINISHED_PRESENTATION_STATES = {"pending"}
 DEFAULT_LEASE_SECONDS = 30
 MAX_APPEND_TOKENS = 500
@@ -272,7 +274,7 @@ class TaskPresentationService:
                 continue
 
             task = tasks.get(event.task_id)
-            if task is None:
+            if task is None or task.origin_surface == DIAGNOSTIC_SURFACE:
                 continue
             candidate_type = PRESENTABLE_EVENT_TYPES[event.event_type]
             existing = by_event.get(event.id)
@@ -626,6 +628,9 @@ class TaskPresentationService:
                         previous = json.loads(rp.get("submitted_transcript") or "{}")
                     except (ValueError, TypeError):
                         previous = {}
+                    # A notes refresh names the item too, but says nothing about announcing it.
+                    if "notification" not in previous:
+                        continue
                     if (previous.get("notification") or {}).get("intent") == "requested":
                         # One re-offer is allowed when the user may not have heard it.
                         unheard = ((fact.get("communication_assessment") or {}).get("classification") == "possibly_unheard"
@@ -847,7 +852,7 @@ class TaskPresentationService:
             notification = raw.get("notification") or {"intent":"discretionary","reason":"No notification preference recorded","revision":0,"recorded":False}
             return {"schema":"jarvis.task_update.v1","task_id":candidate.task_id,"event_type":raw.get("event_type"),
                 "goal":" ".join(str(raw.get("goal") or "").split())[:90],
-                "summary":" ".join(str(raw.get("summary") or "").split())[:180],"status":raw.get("status"),
+                "summary":" ".join(str(raw.get("summary") or "").split())[:500],"status":raw.get("status"),
                 "notification":notification,"presentation_id":candidate.id,"exposure_token":exposure_token,
                 "source_task_event_id":candidate.source_task_event_id,"completed_at":raw.get("completed_at") or candidate.created_at.isoformat(),
                 "delivery_state":candidate.state,

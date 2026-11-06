@@ -24,6 +24,12 @@ class OpenRequestTest {
             assertNull(path, OpenRequest.from(event(path)))
     }
 
+    @Test fun aLinkRequestOnlyNotifies() {
+        assertEquals(false, OpenRequest.from(event("/tasks/abc"))!!.linkOnly)
+        val link = event("/tasks/abc").apply { getJSONObject("payload").put("delivery", "link") }
+        assertEquals(true, OpenRequest.from(link)!!.linkOnly)
+    }
+
     @Test fun ignoresOtherEventsAndMalformedPayloads() {
         assertNull(OpenRequest.from(event("/tasks/x", type = "context.requested")))
         assertNull(OpenRequest.from(JSONObject().put("event_type", "display.open_requested").put("id", "e")))

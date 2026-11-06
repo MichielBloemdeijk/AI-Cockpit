@@ -18,6 +18,7 @@ file is [architecture-before-2026-11.md](jarvis-tasks/reports/architecture-befor
 | Screen context from Android | [03-android-context](jarvis-tasks/03-android-context.md), [12-screen-in-router-context](jarvis-tasks/12-screen-in-router-context.md) |
 | Workflows | [04-workflow-runtime](jarvis-tasks/04-workflow-runtime.md), [06-recipe-workflow](jarvis-tasks/06-recipe-workflow.md) |
 | Apps and task results | [13-app-platform](jarvis-tasks/13-app-platform.md) |
+| Visual pages (planned) | [15-visual-pages](jarvis-tasks/15-visual-pages.md) |
 | Background decisions | [08-background-orchestration](jarvis-tasks/08-background-orchestration.md) |
 | Worker tools and permissions | [09-worker-tool-policy](jarvis-tasks/09-worker-tool-policy.md) |
 | Agent harnesses (Codex, Claude) | [14-agent-harnesses](jarvis-tasks/14-agent-harnesses.md) |
@@ -162,7 +163,7 @@ through the existing coordinator gateway. Verified successful action
 receipts stay private after the initial spoken acknowledgment; necessary questions,
 failures and substantive answers can still be spoken. Complete backend exchanges,
 including screen images, are retained in the database folder's
-`jarvis-live/client-backend-history.json` for replacement sessions.
+`jarvis-live` history file for replacement sessions.
 Each provider event is one transaction in `coordinator.handle_provider_event`. A tool call reaches
 `jarvis/brain`, which checks the call and admits the task with
 `admission_intents` and `tasks/service.dispatch`, which is durable and

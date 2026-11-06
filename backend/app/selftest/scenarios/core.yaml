@@ -22,6 +22,26 @@ scenarios:
       - {type: wait, seconds: 16}
       - {type: observation_end}
 
+  - id: announced_once
+    expectation: required
+    expect: >-
+      The user asked to be told, heard the result and moved on. Jarvis tells them
+      once. Through the following exchanges it answers what they ask and never
+      brings the finished task up again.
+    steps:
+      - {type: speak, text: "Create a task to write a Hello World page. Tell me when it has finished."}
+      - {type: admit, count: 1, answer: "Yes, tell me when the task finishes."}
+      - {type: settle, quiet_ms: 3000}
+      - {type: finish}
+      - {type: wait, seconds: 16}
+      - {type: speak, text: "Thanks. What is a good name for a goldfish?"}
+      - {type: wait, seconds: 12}
+      - {type: speak, text: "And for a cat?"}
+      - {type: wait, seconds: 12}
+      - {type: speak, text: "And for a dog?"}
+      - {type: wait, seconds: 12}
+      - {type: observation_end}
+
   - id: requested_while_speaking
     expectation: required
     expect: >-

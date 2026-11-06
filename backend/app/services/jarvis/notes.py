@@ -21,6 +21,7 @@ from app.services.orchestration.visibility import live_context_visible, visible_
 RECENTLY_TOLD = timedelta(hours=12)
 RECENTLY_TOLD_LIMIT = 5
 FOLLOW_UP_WINDOW = timedelta(hours=1)
+RESULT_SUMMARY_LIMIT = 500
 
 
 def utc(value: datetime | None) -> datetime | None:
@@ -81,7 +82,7 @@ def waiting_line(row: TaskPresentation, now: datetime, session_start: datetime |
         return f'- Progress on "{goal}": {clean(facts.get("summary"))}.'
     finished_at = parse_time(facts.get("completed_at"))
     word = TERMINAL_WORDS.get(str(facts.get("event_type")), "finished")
-    line = f'- "{goal}" {word} {ago(finished_at, now)}: {clean(facts.get("summary"))}'
+    line = f'- "{goal}" {word} {ago(finished_at, now)}: {clean(facts.get("summary"), RESULT_SUMMARY_LIMIT)}'
     if session_start and finished_at and finished_at < session_start:
         line += " (while you were not talking)"
     intent = ((facts.get("notification") or {}).get("intent")) or "discretionary"
@@ -92,6 +93,8 @@ def waiting_line(row: TaskPresentation, now: datetime, session_start: datetime |
     if assessment.get("classification") == "possibly_unheard" and intent != "suppressed":
         line += (" You already said it, but they may not have heard it (they talked over it or asked to hear it later)."
             " If it is still relevant, re-offer it briefly, once, at a natural opening.")
+    elif assessment.get("classification") == "complete":
+        line += " You already told them. Do not repeat it unless they ask."
     elif assessment.get("classification") == "partial":
         line += " You started telling them but did not finish."
     if facts.get("event_type") in {"task.failed", "task.interrupted"} and task_status in WAITING_TO_RUN_STATUSES | {TaskStatus.running}:
@@ -140,7 +143,7 @@ async def render(db, *, session_id: str, now: datetime | None = None) -> dict:
     if told:
         lines.append("Already told them (no need to repeat unless asked):")
         lines += [f'- {ago(utc(row.handled_at), now)}: "{clean((row.required_facts_json or {}).get("goal"), 90)}" - '
-            f'{clean((row.required_facts_json or {}).get("summary"))}' for row in told]
+            f'{clean((row.required_facts_json or {}).get("summary"), RESULT_SUMMARY_LIMIT)}' for row in told]
     signature = sha256(json.dumps({
         "pending": [(r.id, r.source_task_event_id, ((r.required_facts_json or {}).get("notification") or {}).get("intent"),
             ((r.required_facts_json or {}).get("communication_assessment") or {}).get("classification")) for r in pending],

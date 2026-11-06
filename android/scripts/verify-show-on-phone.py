@@ -7,8 +7,10 @@ Settings in front. A fixture worker publishes a Document; the real show_on_phone
 brain call must then bring Jarvis to the front on that record in the Documents
 app over Settings, with no voice overlay showing; Back returns to Settings. On a
 locked phone the same call must post the result notification and leave the lock
-screen alone. The Live session row stands in for a connected call: no models or
-paid calls.
+screen alone, and a link request must do so on an unlocked phone. Every outcome
+comes from the phone's own report. A backend restart must not lose the phone: the
+next call is still confirmed. The Live session row stands in for a connected call:
+no models or paid calls.
 """
 from __future__ import annotations
 
@@ -141,11 +143,11 @@ def main() -> None:
                 return created.task.id, live.id, live.generation, present(result)["url"]
         task_id, session_id, generation, path = in_process(prepare)
 
-        def show(call_id: str) -> dict:
+        def show(call_id: str, **arguments) -> dict:
             async def call():
                 from app.services.jarvis.brain import restricted_brain_gateway
                 result = await restricted_brain_gateway.execute(tool_name="show_on_phone",
-                    arguments={"task_id": task_id}, call_id=call_id, conversation_id="show-on-phone",
+                    arguments={"task_id": task_id, **arguments}, call_id=call_id, conversation_id="show-on-phone",
                     origin_turn_id=None, session_id=session_id, generation=generation)
                 return result.output
             return in_process(call)
@@ -158,6 +160,7 @@ def main() -> None:
         screen.wait_for("Settings in front", lambda: SETTINGS in resumed(), seconds=20)
         screen.adb(serial, "logcat", "-c")
         output = show("acceptance-unlocked")
+        assert output["delivered_as"] == "screen", output
         screen.wait_for("Jarvis switched to the result", lambda: WEBVIEW in resumed(), seconds=20)
         log = screen.adb(serial, "logcat", "-d", "-s", "JarvisPhoneDisplay:*")
         assert f"opened {path}" in log, log
@@ -175,11 +178,33 @@ def main() -> None:
         screen.wait_for("screen off", lambda: "mWakefulness=Asleep" in screen.adb(serial, "shell", "dumpsys", "power")
             or "mWakefulness=Dozing" in screen.adb(serial, "shell", "dumpsys", "power"), seconds=20)
         output = show("acceptance-locked")
+        assert output["delivered_as"] == "notification", output
         screen.wait_for("result notification", lambda: "Tap to open what you asked Jarvis to show." in
             screen.adb(serial, "shell", "dumpsys", "notification", "--noredact"), seconds=20)
         assert WEBVIEW not in resumed(), resumed()
         report["checks"]["locked"] = {"tool_output": output, "resumed": resumed()}
         screen.adb(serial, "shell", "input", "keyevent", "224"); screen.adb(serial, "shell", "wm", "dismiss-keyguard")
+
+        # A link is only a notification, even when the page could open.
+        screen.adb(serial, "shell", "am", "start", "-W", "-a", "android.settings.SETTINGS")
+        screen.wait_for("Settings in front again", lambda: SETTINGS in resumed(), seconds=20)
+        output = show("acceptance-link", delivery="link")
+        assert output["delivered_as"] == "notification" and SETTINGS in resumed(), (output, resumed())
+        report["checks"]["link"] = {"tool_output": output, "resumed": resumed()}
+
+        # The phone reconnects on its own after a backend restart.
+        screen.stop_tree(backend)
+        backend = screen.start_service(["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
+            env, evidence / "server-restarted.log")
+        screen.wait_for("restarted backend", lambda: client.get("/api/health").status_code == 200)
+        def confirmed_after_restart():
+            try:
+                return show(f"acceptance-restart-{uuid4()}")
+            except ValueError:
+                return None
+        output = screen.wait_for("phone back on the stream", confirmed_after_restart, seconds=60)
+        assert output["delivered_as"] == "screen", output
+        report["checks"]["after_restart"] = {"tool_output": output, "resumed": resumed()}
         report["status"] = "passed"
     finally:
         (evidence / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")

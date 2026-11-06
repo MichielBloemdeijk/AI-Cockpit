@@ -18,6 +18,18 @@ from app.services.tasks.service import task_service
 
 
 @pytest.mark.asyncio
+async def test_a_diagnostic_task_is_never_presented() -> None:
+    from app.db.tables import TaskPresentation
+    task = await task_service.dispatch(goal="Reply with the single word READY.", origin_surface="diagnostic",
+        idempotency_key="diagnostic-smoke")
+    await task_service.complete(task.task.id, status="completed", summary="READY", idempotency_key="diagnostic-done")
+    await task_presentation_service.sync_candidates()
+    async with session_scope() as session:
+        rows = (await session.execute(select(TaskPresentation).where(TaskPresentation.task_id == task.task.id))).scalars().all()
+    assert not rows
+
+
+@pytest.mark.asyncio
 async def test_completion_between_sessions_retains_pending_facts_and_renews_exposure():
     accepted = await jarvis_coordinator.accept_text_turn("Begin", idempotency_key="between-first")
     first = await jarvis_coordinator.get_active_session()

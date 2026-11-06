@@ -111,13 +111,22 @@ def test_complete_citation_and_playback():
     assert validate_finding(e,finding())["supported"]
 
 
-@pytest.mark.parametrize("damage",["muted","paused","volume","gap","track_live","mapping_supported","origin_upper_ms","playback_end_ms"])
+@pytest.mark.parametrize("damage",["muted","paused","volume","concealed_fraction","track_live","mapping_supported","origin_upper_ms","playback_end_ms"])
 def test_bad_playback_never_handles(damage):
     e=evidence()
     for r in e["playback"]:
-        r[damage] = {"muted":True,"paused":True,"volume":0,"gap":True,"track_live":False,
+        r["gap"] = damage == "concealed_fraction"
+        r[damage] = {"muted":True,"paused":True,"volume":0,"concealed_fraction":.5,"track_live":False,
             "mapping_supported":False,"origin_upper_ms":5000,"playback_end_ms":r["playback_start_ms"]}[damage]
     assert not validate_finding(e,finding())["supported"]
+
+
+def test_a_slow_telemetry_report_is_not_lost_audio():
+    # From the 2026-11-06 session: one 620 ms report with the player head advancing
+    # 620 ms and nothing concealed blocked an announcement the owner answered.
+    e=evidence()
+    e["playback"][5].update({"gap":True,"concealed_fraction":0.0})
+    assert validate_finding(e,finding())["supported"]
 
 
 def test_gap_and_track_replacement_do_not_bridge_outcome():
@@ -277,6 +286,27 @@ async def test_reason_refresh_does_not_repeat_requested_commentary(monkeypatch,s
         result=await task_presentation_service.reserve_in_session(db,session_id=live.id,generation=live.generation,
             user_owns_floor=False,commentary=True)
         assert result and result.facts[0]["commentary"] is (not same_generation)
+
+
+@pytest.mark.asyncio
+async def test_a_notes_refresh_does_not_reopen_an_announced_outcome(monkeypatch):
+    # The 2026-11-06 loop: every second receipt was a notes refresh, and the guard
+    # stopped at it, so the same result was announced again and again.
+    live,task,item=await prepared(monkeypatch)
+    pid=item["presentation_id"]
+    async with session_scope() as db:
+        repo=JarvisDomainRepository(db)
+        await repo.append_session_event_once(session_id=live.id,event_type="provider.assistant_update_submitted",
+            payload_json={"presentation_ids":[pid],"generation":live.generation,
+                "submitted_transcript":__import__("json").dumps({"notification":{"intent":"requested","revision":1}})},
+            idempotency_key="announced")
+        await repo.append_session_event_once(session_id=live.id,event_type="provider.assistant_update_submitted",
+            payload_json={"presentation_ids":[pid],"generation":live.generation,
+                "submitted_transcript":__import__("json").dumps({"assistant_notes":"abc","presentation_ids":[pid]})},
+            idempotency_key="notes")
+        result=await task_presentation_service.reserve_in_session(db,session_id=live.id,generation=live.generation,
+            user_owns_floor=False,commentary=True)
+        assert result and result.facts[0]["commentary"] is False
 
 
 @pytest.mark.asyncio
