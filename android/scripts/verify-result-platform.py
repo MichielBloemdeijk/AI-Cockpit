@@ -198,7 +198,7 @@ def main():
             client.post("/api/auth/login", json={"password": PASSWORD}).raise_for_status()
             started = time.monotonic()
             created = client.post("/api/tasks", json={"goal": "Android result fixture", "idempotency_key": uuid4().hex,
-                "result": {"mode": "new"}})
+                "result": {"mode": "new", "format": "document"}})
             created.raise_for_status()
             task_id = created.json()["id"]
             assert created.json()["result_url"] is None  # a new result has no record until it is published

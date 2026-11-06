@@ -1,0 +1,14 @@
+{
+  "schema": "cockpit-app.v1",
+  "slug": "pages",
+  "title": "Pages",
+  "version": 2,
+  "description": "Visual pages Jarvis makes for the owner and changes on request.",
+  "ui": {"entry": "ui/index.html"},
+  "collections": {
+    "page": {"schema": "schemas/page.json", "result_type": true},
+    "page_version": {"schema": "schemas/page_version.json", "indexes": ["page", "revision"]},
+    "page_issue": {"schema": "schemas/page_issue.json"}
+  },
+  "jarvis": {"summary": "Visual pages Jarvis made for the owner: a title, a short summary and self-contained HTML. Use create_page and change_page, not write_app_data."}
+}

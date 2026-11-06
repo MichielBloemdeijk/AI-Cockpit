@@ -62,8 +62,8 @@ class PhoneDisplay(private val context: Context) {
     }
 
     private suspend fun open(request: OpenRequest): Boolean {
-        val resumed = CompletableDeferred<Unit>()
-        waiting[request.eventId] = resumed
+        val arrived = CompletableDeferred<Unit>()
+        waiting[request.eventId] = arrived
         try {
             // Its own document task per page: Back returns to the app the user was in, not to Jarvis's home screen.
             context.startActivity(Intent(context, JarvisWebViewActivity::class.java)
@@ -71,8 +71,8 @@ class PhoneDisplay(private val context: Context) {
                 .putExtra(JarvisWebViewActivity.EXTRA_PATH, request.path)
                 .putExtra(JarvisWebViewActivity.EXTRA_DISPLAY_EVENT, request.eventId)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT))
-            // Android can block a background start without an exception; only a resume proves it opened.
-            if (withTimeoutOrNull(RESUME_TIMEOUT_MS) { resumed.await() } == null) {
+            // Android can block a background start without an exception; only the activity arriving proves it opened.
+            if (withTimeoutOrNull(ARRIVAL_TIMEOUT_MS) { arrived.await() } == null) {
                 Log.w("JarvisPhoneDisplay", "${request.path} did not open in time")
                 return false
             }
@@ -96,9 +96,9 @@ class PhoneDisplay(private val context: Context) {
     }
 
     companion object {
-        private const val RESUME_TIMEOUT_MS = 2_000L
+        private const val ARRIVAL_TIMEOUT_MS = 3_000L
         private val waiting = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
 
-        fun resumed(eventId: String?) { eventId?.let { waiting[it]?.complete(Unit) } }
+        fun arrived(eventId: String?) { eventId?.let { waiting[it]?.complete(Unit) } }
     }
 }

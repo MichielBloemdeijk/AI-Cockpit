@@ -39,6 +39,8 @@ open class JarvisWebViewActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // First thing: a cold WebView start takes longer than the launch it proves.
+        PhoneDisplay.arrived(intent.getStringExtra(EXTRA_DISPLAY_EVENT))
         store = CredentialStore(this)
         if (store.serverUrl.isBlank() || store.credential() == null) { finish(); return }
         pendingState = savedInstanceState
@@ -164,7 +166,7 @@ open class JarvisWebViewActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        PhoneDisplay.resumed(intent.getStringExtra(EXTRA_DISPLAY_EVENT))
+        PhoneDisplay.arrived(intent.getStringExtra(EXTRA_DISPLAY_EVENT))
         nl.sander.aicockpit.jarvis.audio.JarvisAudioControls.resume(this)
         if (::webView.isInitialized) refreshSession()
     }

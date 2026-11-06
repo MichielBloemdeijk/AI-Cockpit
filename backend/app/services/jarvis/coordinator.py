@@ -898,6 +898,7 @@ class JarvisCoordinator:
                 candidate_sync_finished = time.monotonic()
                 async with session_scope() as session:
                     realtime = await self._require_current_generation(session, session_id, generation)
+                    conversation_id = realtime.conversation_id
                     floor = await self._floor_state(session, session_id)
                     adapter = get_voice_session_adapter(realtime.provider_adapter)
                     quiet_terminal_delivery = selected_reason == "task_update" and realtime.provider_adapter == "openai_live"
@@ -1117,6 +1118,10 @@ class JarvisCoordinator:
                 )
             if selected_reason == "task_update" and attention_item_fingerprints is not None:
                 self._attention_context_items[key] = attention_item_fingerprints
+            if facts:
+                from app.services.jarvis.phone_display import open_finished_pages
+                open_finished_pages(session_id=session_id, generation=generation,
+                                    conversation_id=conversation_id, facts=facts)
             self._trace_response_gate(
                 "response.arbiter.started",
                 session_id=session_id,

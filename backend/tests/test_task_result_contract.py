@@ -26,7 +26,7 @@ def test_generic_voice_catalog_advertises_only_its_publication_contract():
     for tool in get_jarvis_tool_definitions():
         if tool["name"] in {"dispatch_task", "continue_task"}:
             # The kind is not the model's choice: agents publish Documents, workflows their own output.
-            assert set(tool["parameters"]["properties"]["result"]["properties"]) == {"mode", "result_id", "expected_revision"}
+            assert set(tool["parameters"]["properties"]["result"]["properties"]) == {"mode", "format", "result_id", "expected_revision"}
         if tool["name"] == "continue_task":
             properties = tool["parameters"]["properties"]
             assert properties["screen_context_mode"]["default"] is None
@@ -76,7 +76,7 @@ async def test_general_admission_publish_update_answer_additional_result_and_rep
     worker = await worker_coordinator.activate(process_identity="generic-result-test")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as http:
         await http.post("/api/auth/login", json={"password": ""})
-        request = {"goal": "Write a report", "idempotency_key": "general-result", "result": {"mode": "new"}}
+        request = {"goal": "Write a report", "idempotency_key": "general-result", "result": {"mode": "new", "format": "document"}}
         admission = await http.post("/api/tasks", json=request)
         assert admission.status_code == 201, admission.text
         # A new result has no page until it is published.
@@ -117,7 +117,7 @@ async def test_general_admission_publish_update_answer_additional_result_and_rep
         assert replay.run.id == edit_fence["execution_run_id"]
         with pytest.raises(ValueError, match="stale"):
             await task_service.continue_task(task_id, content="Stale edit", origin="test", idempotency_key="stale", result_request=update)
-        await task_service.continue_task(task_id, content="Add a second report", origin="test", idempotency_key="second", result_request={"mode": "new"})
+        await task_service.continue_task(task_id, content="Add a second report", origin="test", idempotency_key="second", result_request={"mode": "new", "format": "document"})
         second_fence = await claim(worker, task_id)
         await finish(worker, task_id, second_fence, "Second body", "second-done")
         links = (await http.get(f"/api/tasks/{task_id}")).json()["results"]
@@ -129,9 +129,9 @@ async def test_general_admission_publish_update_answer_additional_result_and_rep
 @pytest.mark.asyncio
 async def test_queued_new_result_does_not_rebind_the_old_result():
     worker = await worker_coordinator.activate(process_identity="queued-result-test")
-    task = await task_service.dispatch(goal="First", origin_surface="test", idempotency_key="first", result_request={"mode": "new"})
+    task = await task_service.dispatch(goal="First", origin_surface="test", idempotency_key="first", result_request={"mode": "new", "format": "document"})
     first_fence = await claim(worker, task.task.id)
-    pending = await task_service.continue_task(task.task.id, content="Second", origin="test", idempotency_key="second", result_request={"mode": "new"})
+    pending = await task_service.continue_task(task.task.id, content="Second", origin="test", idempotency_key="second", result_request={"mode": "new", "format": "document"})
     assert pending.run.status == "pending"
     await finish(worker, task.task.id, first_fence)
     second_fence = await claim(worker, task.task.id)
@@ -179,7 +179,7 @@ async def test_workflow_answer_cannot_publish_and_does_not_mutate_existing_recor
 async def test_queued_edit_never_rebases_and_failed_update_retains_last_good_content():
     worker = await worker_coordinator.activate(process_identity="stale-edit-test")
     created = await task_service.dispatch(goal="First", origin_surface="test", idempotency_key="first",
-        result_request={"mode": "new"})
+        result_request={"mode": "new", "format": "document"})
     task_id = created.task.id
     await finish(worker, task_id, await claim(worker, task_id))
     result = await result_for(task_id)
@@ -201,7 +201,7 @@ async def test_queued_edit_never_rebases_and_failed_update_retains_last_good_con
 @pytest.mark.asyncio
 async def test_an_edit_in_the_app_fences_a_queued_update_and_a_deleted_record_is_not_revised():
     worker = await worker_coordinator.activate(process_identity="app-edit-test")
-    created = await task_service.dispatch(goal="Note", origin_surface="test", idempotency_key="note", result_request={"mode": "new"})
+    created = await task_service.dispatch(goal="Note", origin_surface="test", idempotency_key="note", result_request={"mode": "new", "format": "document"})
     task_id = created.task.id
     await finish(worker, task_id, await claim(worker, task_id), "Original")
     result = await result_for(task_id)
@@ -226,7 +226,7 @@ async def test_an_edit_in_the_app_fences_a_queued_update_and_a_deleted_record_is
 @pytest.mark.asyncio
 async def test_result_authority_owned_by_admission_and_fenced_at_publication():
     worker = await worker_coordinator.activate(process_identity="result-authority-test")
-    first = await task_service.dispatch(goal="First", origin_surface="test", idempotency_key="first", result_request={"mode": "new"})
+    first = await task_service.dispatch(goal="First", origin_surface="test", idempotency_key="first", result_request={"mode": "new", "format": "document"})
     with pytest.raises(ValueError, match="fence"):
         await task_service.complete(first.task.id, summary="Unclaimed", final_text="Body", idempotency_key="unclaimed")
     first_fence = await claim(worker, first.task.id)
@@ -258,7 +258,7 @@ async def test_publication_delivery_failure_rolls_back_task_writes_and_silent_st
     from app.services.updates import notifications as task_notifications
     worker = await worker_coordinator.activate(process_identity="atomic-result-test")
     task = await task_service.dispatch(goal="Document", origin_surface="test", idempotency_key="atomic",
-        presentation_policy=policy, result_request={"mode": "new"})
+        presentation_policy=policy, result_request={"mode": "new", "format": "document"})
     fence = await claim(worker, task.task.id)
     original = task_notifications.enqueue_task_notification
     async def broken(*args, **kwargs):
@@ -292,7 +292,7 @@ async def test_workflow_outcome_and_replay_survive_promotion_to_a_general_result
     detail = await task_service.get_task(args.task_id)
     initial_identity = detail.turns[0].request_identity
     pending = await task_service.continue_task(args.task_id, content="A separate Document", origin="test", idempotency_key="general-followup",
-        execution_kind="agent", result_request={"mode": "new"})
+        execution_kind="agent", result_request={"mode": "new", "format": "document"})
     assert pending.run.status == "pending"
     _, source = await researched(args)
     payload = content(args, source) | {"operation_key": "first"}
@@ -338,7 +338,7 @@ async def test_general_committed_outcome_wins_over_heartbeat_during_runtime_clea
                 raise RuntimeError("Cleanup transport failure")
             return AgentExecutionResult(status="completed", summary="Result")
     task = await task_service.dispatch(goal="Document", origin_surface="test", idempotency_key="heartbeat-race",
-        result_request={"mode": "new"})
+        result_request={"mode": "new", "format": "document"})
     worker = TaskWorker(runtime=Runtime(), coordinator=Coordinator())
     assert await worker.activate(process_identity="heartbeat-race")
     outcome = await asyncio.wait_for(worker.run_once(), 10)
@@ -353,7 +353,7 @@ async def test_plain_follow_up_revises_the_result_in_place_with_its_current_cont
     from app.services.jarvis.situation import jarvis_situation_projector
     worker = await worker_coordinator.activate(process_identity="implicit-edit-test")
     created = await task_service.dispatch(goal="Write a pudding recipe", origin_surface="test",
-        idempotency_key="pudding", result_request={"mode": "new"})
+        idempotency_key="pudding", result_request={"mode": "new", "format": "document"})
     task_id = created.task.id
     await finish(worker, task_id, await claim(worker, task_id), "Use 2 tbsp butter.", "first")
     result = await result_for(task_id)
@@ -399,7 +399,7 @@ async def test_plain_follow_up_revises_the_result_in_place_with_its_current_cont
     assert (await record(result))["revision"] == 3
 
     await task_service.continue_task(task_id, content="Also a sauce recipe", origin="test",
-        idempotency_key="sauce", result_request={"mode": "new"})
+        idempotency_key="sauce", result_request={"mode": "new", "format": "document"})
     await finish(worker, task_id, await claim(worker, task_id), "Sauce.", "sauce-done")
     with pytest.raises(ValueError, match="multiple results"):
         await task_service.continue_task(task_id, content="Change it", origin="test", idempotency_key="ambiguous")
@@ -427,7 +427,7 @@ async def test_a_document_needs_the_documents_app():
     with pytest.raises(ValueError, match="documents app is not installed"):
         worker = await worker_coordinator.activate(process_identity="no-documents")
         created = await task_service.dispatch(goal="Write", origin_surface="test", idempotency_key="no-app",
-            result_request={"mode": "new"})
+            result_request={"mode": "new", "format": "document"})
         await task_service.complete(created.task.id, summary="Title", final_text="Body", idempotency_key="publish",
             **await claim(worker, created.task.id))
 
@@ -436,7 +436,7 @@ async def test_a_document_needs_the_documents_app():
 async def test_a_markdown_heading_summary_becomes_a_plain_title():
     worker = await worker_coordinator.activate(process_identity="heading-title")
     created = await task_service.dispatch(goal="Write a checklist", origin_surface="test", idempotency_key="heading",
-        result_request={"mode": "new"})
+        result_request={"mode": "new", "format": "document"})
     fence = await claim(worker, created.task.id)
     await task_service.complete(created.task.id, summary="## Packing checklist", final_text="## Packing checklist\n\n- Socks",
         idempotency_key="publish", **fence)

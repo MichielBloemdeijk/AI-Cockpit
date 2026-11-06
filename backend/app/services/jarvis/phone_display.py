@@ -9,19 +9,22 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+import logging
 from time import monotonic
 
 from sqlalchemy import select
 
 from app.db.session import read_session_scope, session_scope
-from app.db.tables import JarvisLiveEvent, LiveSession, TaskResult
+from app.db.tables import JarvisLiveEvent, LiveSession, Task, TaskResult
 from app.services.results.records import present
 
 OPEN_REQUEST_TTL = timedelta(seconds=30)
-# The phone waits two seconds for its page before falling back to a notification.
-CONFIRM_SECONDS = 4.
+# The phone waits three seconds for its page before falling back to a notification.
+CONFIRM_SECONDS = 6.
 CONFIRM_POLL_SECONDS = .1
 NOT_CONFIRMED = "The phone did not confirm that it received this, so nothing was shown."
+log = logging.getLogger(__name__)
+_opening: set[asyncio.Task] = set()
 
 
 async def show(*, session_id: str, generation: int, request_identity: str, task_id: str, title: str,
@@ -70,6 +73,30 @@ async def open_path(*, session_id: str, generation: int, request_identity: str, 
     if delivery == "open":
         outcome["speak"] = "It could not open on screen, so a notification with the link went to the phone."
     return outcome
+
+
+def open_finished_pages(*, session_id: str, generation: int, conversation_id: str, facts: tuple[dict, ...]) -> None:
+    """A page the owner asked for in this conversation opens when its task reports back."""
+    for fact in facts:
+        if fact.get("commentary") and fact.get("event_type") == "task.completed":
+            job = asyncio.create_task(_open_finished_page(session_id, generation, conversation_id, fact))
+            _opening.add(job)
+            job.add_done_callback(_opening.discard)
+
+
+async def _open_finished_page(session_id: str, generation: int, conversation_id: str, fact: dict) -> None:
+    task_id = str(fact["task_id"])
+    async with session_scope() as session:
+        task = (await session.execute(select(Task).where(Task.id == task_id))).scalar_one_or_none()
+        result = (await session.execute(select(TaskResult).where(TaskResult.task_id == task_id, TaskResult.app_slug == "pages")
+            .order_by(TaskResult.updated_at.desc()).limit(1))).scalar_one_or_none()
+    if task is None or result is None or task.origin_conversation_id != conversation_id:
+        return
+    try:
+        await show(session_id=session_id, generation=generation, task_id=task_id, title=result.title,
+                   request_identity=f"finished:{fact.get('source_task_event_id')}")
+    except ValueError as exc:
+        log.info("Finished page was not shown: %s", exc)  # Its notification still carries the link.
 
 
 async def _confirmed(event_id: str) -> str | None:

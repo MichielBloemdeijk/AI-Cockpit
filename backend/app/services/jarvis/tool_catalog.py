@@ -20,11 +20,12 @@ def _canonical_tools() -> list[dict[str, Any]]:
     from app.services.tasks.execution_preferences import preferences_schema
     from app.services.results.contract import ResultRequest
     result_request_schema = ResultRequest.model_json_schema()
-    # General agents publish Documents (into the Documents app); a workflow's
-    # result kind comes from its pinned definition, never from here.
+    # General agents publish pages, or Documents when asked; a workflow's result
+    # kind comes from its pinned definition, never from here.
     result_request_schema["description"] = (
-        "Use answer for ordinary task completion, new for a Document kept in the Documents app, "
-        "or update to revise the task's existing result; result_id and expected_revision are optional."
+        "Use new for a result the user wants to see or keep: a visual page by default, or format document for a "
+        "written Document. Use answer for a quick answer, or update to revise the task's existing result; "
+        "result_id and expected_revision are optional."
     )
     execution_preferences = {"execution_preferences": preferences_schema(),
         "intent_id": {"type": "string", "minLength": 1, "maxLength": 128,
@@ -75,7 +76,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
         {
             "type": "function",
             "name": "dispatch_task",
-            "description": "After listening to the complete request, delegate substantial work to a durable background task and briefly confirm admission. Only goal and intent_id are required; omit optional fields unless the request needs them. When the user wants a written result to keep, request result mode new: the final Markdown is saved as a record in the Documents app. A quick answer needs no result; it stays in the task history. Never use it to change an existing result; continue that result's task instead.",
+            "description": "After listening to the complete request, delegate substantial work to a durable background task and briefly confirm admission. Only goal and intent_id are required; omit optional fields unless the request needs them. When the user wants to see or keep the result, request result mode new: it becomes a visual page that opens when it is ready (format document only when they ask for a document). A quick answer needs no result; it stays in the task history. Never use it to change an existing result; continue that result's task instead.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -261,6 +262,56 @@ def _canonical_tools() -> list[dict[str, Any]]:
                 "required": ["task_reference"],
             },
         },
+        {
+            "type": "function",
+            "name": "create_page",
+            "description": (
+                "Make a visual web page and open it on the phone, in seconds, without a task. Use it when the user "
+                "wants something to look at or keep (an overview, diagram, comparison, chart, schedule, plan or small "
+                "game) and everything it needs is in the conversation or is lasting general knowledge. Current facts "
+                "need dispatch_task with result mode new instead."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"brief": {"type": "string", "minLength": 1, "maxLength": 12000,
+                    "description": "What to show, with every fact the page needs. The page's maker sees nothing else."}},
+                "required": ["brief"],
+            },
+        },
+        {
+            "type": "function",
+            "name": "change_page",
+            "description": (
+                "Change a page while the user looks at it, in seconds. Omit page_reference for the page they have "
+                "open. Use it for any change that needs no new research; new facts need continue_task on its task."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"instruction": {"type": "string", "minLength": 1, "maxLength": 4000,
+                        "description": "The change, faithful and self-contained, with any facts it needs."},
+                    "page_reference": {"type": "string", "description": "The page's key or title, if not the open one."}},
+                "required": ["instruction"],
+            },
+        },
+        {
+            "type": "function",
+            "name": "show_page",
+            "description": (
+                "Open a page again, or send its link, without changing it. Omit page_reference for the last one. "
+                "With delivery link it only sends a notification with the link, for when the user asks for a link."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"page_reference": {"type": "string", "description": "The page's key or title."},
+                    "delivery": {"type": "string", "enum": ["open", "link"], "default": "open"}},
+            },
+        },
+        {
+            "type": "function",
+            "name": "undo_page_change",
+            "description": "Put a page back as it was before its last change, for 'undo that' or 'put it back'.",
+            "parameters": {"type": "object", "properties": {"page_reference": {"type": "string"}}},
+        },
         {"type": "function", "name": "end_voice_session", "description": (
             "End this voice conversation so Jarvis goes back to waiting for its wake word. Call it whenever the "
             "user asks to stop, end, close or hang up the session or conversation, says that's all or goodbye, "
@@ -290,7 +341,8 @@ def _canonical_tools() -> list[dict[str, Any]]:
             "example 'make me an app to track my plants' or 'add due dates to my notes'. The builder designs, "
             "tests and installs it; confirm briefly that it has started. Apps can show a UI, store data and files, "
             "and run code on request, on a schedule or when their data changes, with internet access to the "
-            "sites they declare."),
+            "sites they declare. Only for something that must save data or run on its own: a small game, calculator "
+            "or other one-off that needs neither is a create_page."),
             "parameters": {"type": "object", "properties": {
                 "request": {"type": "string", "description": "What the app should do or what should change, in the user's words with any details they gave."},
                 "app": {"type": "string", "description": "The installed app to change; omit for a new app."},

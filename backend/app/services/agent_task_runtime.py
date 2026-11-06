@@ -29,6 +29,7 @@ from app.services.harness.types import (
     WorkerRequest,
     WorkerSession,
 )
+from app.services.results.types import PAGE_OUTPUT
 from app.services.tasks.service import task_service, workflow_attempt_outcome
 from app.services.tasks.workflows import validate_pinned_workflow
 from app.services.tasks.capabilities import workflow_tools
@@ -58,6 +59,22 @@ def result_summary(text: str) -> str:
     prose = [line for line in lines if line and not line.startswith(("#", "```", "|"))]
     return (" ".join(prose)[:SUMMARY_CHARACTERS].strip()
             or next((line.lstrip("#").strip() for line in lines if line), "")[:SUMMARY_CHARACTERS])
+
+
+async def rendered_page(context: AgentExecutionContext, final_text: str, result_intent: dict | None,
+                        *, answer_only: bool) -> dict | None:
+    """The page content for a run that publishes one, made outside the publishing transaction."""
+    if answer_only or not result_intent or result_intent.get("kind") != PAGE_OUTPUT:
+        return None
+    from app.db.session import session_scope
+    from app.db.tables import TaskResult
+    from app.services.pages.service import render_task_result
+    record_key = None
+    if result_intent.get("result_id"):
+        async with session_scope() as session:
+            record_key = (await session.get(TaskResult, result_intent["result_id"])).record_key
+    title = final_text.strip().split("\n", 1)[0].lstrip("#").strip()[:200] or "Result"
+    return await render_task_result(context.goal, final_text, title=title, record_key=record_key)
 
 
 def task_mcp_arguments(context: AgentExecutionContext, *, workflow: dict | None = None,
@@ -279,6 +296,13 @@ class AgentTaskRuntime:
                         "record, which keeps its link.")
                 if answer_only:
                     prompt += "\nAnswer this question without publishing or editing a maintained result."
+                elif workflow is None and result_intent.get("kind") == PAGE_OUTPUT:
+                    prompt += (
+                        "\nYour final assistant message is turned into a visual web page for the user. Return the "
+                        "complete verified content and facts in Markdown, not an execution summary. Do not write HTML, "
+                        "files or text diagrams; list the facts and the backend designs the page. For an update, return what the page "
+                        "should now say, including what stays the same."
+                    )
                 elif workflow is None:
                     prompt += (
                         "\nYour final assistant message becomes the canonical Markdown body of the maintained Document. "
@@ -405,7 +429,8 @@ class AgentTaskRuntime:
                     + (f": {ended.error}" if ended.error else ""))
             final_text = _completion_text(final_messages,
                 require_document=bool(result_intent and not answer_only))
-            await sink.complete(result_summary(final_text), final_text)
+            await sink.complete(result_summary(final_text), final_text,
+                await rendered_page(context, final_text, result_intent, answer_only=answer_only))
             return AgentExecutionResult(status="completed", summary=final_text)
         finally:
             await session.close()

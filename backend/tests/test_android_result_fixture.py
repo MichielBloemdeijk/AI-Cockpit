@@ -23,7 +23,7 @@ async def test_emulator_fixture_controls_require_auth_and_use_real_publication(m
     async with AsyncClient(transport=ASGITransport(app=fixture.app), base_url="http://testserver") as client:
         assert (await client.post("/_fixture/publish/unknown")).status_code == 401
         assert (await client.post("/api/auth/login", json={"password": ""})).status_code == 200
-        created = await client.post("/api/tasks", json={"goal": "Emulator fixture", "idempotency_key": "m5-android-test", "result": {"mode": "new"}})
+        created = await client.post("/api/tasks", json={"goal": "Emulator fixture", "idempotency_key": "m5-android-test", "result": {"mode": "new", "format": "document"}})
         assert created.status_code == 201
         task_id = created.json()["id"]
         published = (await client.post(f"/_fixture/publish/{task_id}")).json()

@@ -39,7 +39,7 @@ class AgentExecutionSink(Protocol):
     async def checkpoint(self, value: dict[str, Any]) -> None: ...
     async def question(self, question: str) -> None: ...
     async def wait_until(self, resume_at: datetime, reason: str) -> None: ...
-    async def complete(self, summary: str, final_text: str) -> None: ...
+    async def complete(self, summary: str, final_text: str, rendered: dict[str, Any] | None = None) -> None: ...
     async def fail(self, error: str) -> None: ...
     async def cancelled(self) -> None: ...
 
@@ -112,12 +112,13 @@ class TaskExecutionSink:
             claim_token=self.context.claim_token,
         )
 
-    async def complete(self, summary: str, final_text: str) -> None:
+    async def complete(self, summary: str, final_text: str, rendered: dict[str, Any] | None = None) -> None:
         await task_service.complete(
             self.context.task_id,
             summary=summary or final_text,
             idempotency_key=self._key("task.completed"),
             final_text=final_text,
+            rendered_result=rendered,
             attempt_id=self.context.attempt_id,
             execution_run_id=self.context.execution_run_id,
             claim_token=self.context.claim_token,

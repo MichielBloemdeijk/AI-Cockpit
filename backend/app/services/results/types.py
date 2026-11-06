@@ -17,6 +17,8 @@ COLLECTION_PREFIX = "collection:"
 _COLLECTION_OUTPUT = re.compile(r"^collection:([a-z][a-z0-9-]{1,47})\.([a-z][a-z0-9_]{0,47})$")
 # What a general agent publishes when asked for a maintained result.
 DOCUMENT_OUTPUT = "collection:documents.document"
+PAGE_OUTPUT = "collection:pages.page"
+GENERAL_OUTPUTS = frozenset({DOCUMENT_OUTPUT, PAGE_OUTPUT})
 # Publication metadata the core keeps on the task, never in the app's record.
 SOURCE_EVENTS_FIELD = "source_event_sequences"
 _SOURCE_EVENTS_SCHEMA = {"type": "array", "items": {"type": "integer", "minimum": 1}, "maxItems": 64,

@@ -35,7 +35,7 @@ def package_copy(tmp_path: Path, slug: str, edit=None) -> Path:
 async def test_builtin_apps_install_once_enable_their_workflows_and_never_overwrite_newer_versions(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "task_research_enabled", True)
     # conftest installed them, as Cockpit does on start.
-    assert sorted(app.slug for app in await app_platform.list_apps()) == ["documents", "recipes"]
+    assert sorted(app.slug for app in await app_platform.list_apps()) == ["documents", "pages", "recipes"]
     assert await app_platform.install_builtin_apps() == []
     provided = app_platform.installed_workflows()
     assert {name: item.slug for name, item in provided.items()} == {

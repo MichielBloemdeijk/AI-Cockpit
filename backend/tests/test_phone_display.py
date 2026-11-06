@@ -73,7 +73,7 @@ async def test_show_on_phone_opens_the_result_in_its_app() -> None:
     device, _, live_session = await _paired_live_phone(ASGITransport(app=app))
     async with aclosing(device):
         created = await task_service.dispatch(goal="Write a short packing list", origin_surface="test",
-                                              idempotency_key="show-result-1", result_request={"mode": "new"})
+                                              idempotency_key="show-result-1", result_request={"mode": "new", "format": "document"})
         worker = await worker_coordinator.activate(process_identity="show-result")
         await finish(worker, created.task.id, await claim(worker, created.task.id), "Socks, charger.")
         async with session_scope() as session:

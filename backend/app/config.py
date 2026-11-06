@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     openai_live_model: str = "gpt-live-1"
     openai_live_voice: str = "marin"
     openai_live_responses_model: str = "gpt-5.6-luna"
+    pages_model: str = "gpt-6.1-terra"
+    pages_reasoning_effort: str = "low"
     openai_live_reasoning_effort: Literal["low", "medium", "high"] = "low"
     openai_live_diagnostics_dir: str = ""
     openai_live_reasoning_summary: bool = False

@@ -43,7 +43,7 @@ from app.services.tasks.update_policy import (
     normalize_task_update_policy,
 )
 from app.services.tasks.workflows import current_definition, resolve_workflow_config, validate_pinned_workflow, workflow_enabled
-from app.services.results.types import DOCUMENT_OUTPUT, collection_output, validate_result
+from app.services.results.types import GENERAL_OUTPUTS, PAGE_OUTPUT, collection_output, validate_result
 from app.services.tasks.capture import CaptureCollection
 from app.services.orchestration.authority import DecisionAuthority, begin_action
 from app.services.tasks.execution_preferences import normalize_agent_preferences
@@ -533,7 +533,7 @@ class TaskService:
                 if len(results) > 1:
                     raise ValueError("Task has multiple results; select an explicit result intent")
                 if results and await current_record(results[0]) is not None and (
-                        kind == "workflow" or f"collection:{results[0].app_slug}.{results[0].collection}" == DOCUMENT_OUTPUT):
+                        kind == "workflow" or f"collection:{results[0].app_slug}.{results[0].collection}" in GENERAL_OUTPUTS):
                     result_request = {"mode": "update"}
             if result_request is not None:
                 if existing:
@@ -1339,6 +1339,7 @@ class TaskService:
         idempotency_key: str,
         status: str = "completed",
         final_text: str | None = None,
+        rendered_result: dict[str, Any] | None = None,
         workflow_result: dict[str, Any] | None = None,
         workflow_operation_key: str | None = None,
         workflow_base_revision: int | None = None,
@@ -1366,7 +1367,13 @@ class TaskService:
                 # The body's Markdown heading names the Document; the title is plain text.
                 first_line = final_text.strip().split("\n", 1)[0]
                 title = (first_line if first_line.startswith("#") else normalized).lstrip("#").strip()[:200]
-                workflow_result = {"title": title or "Document", "body": final_text}
+                workflow_result = rendered_result
+                if workflow_result is None:
+                    workflow_result = {"title": title or "Document", "body": final_text}
+                    if publication_profile(producing_run)["output_schema"] == PAGE_OUTPUT:
+                        from app.services.pages.generator import plain_page
+                        draft = plain_page(title or "Result", final_text)
+                        workflow_result = {"title": draft.title, "html": draft.html}
                 workflow_operation_key = f"final:{sha256(idempotency_key.encode()).hexdigest()}"
                 workflow_base_revision = (producing_run.configuration_json or {}).get("result", {}).get("expected_revision")
                 final_text = None

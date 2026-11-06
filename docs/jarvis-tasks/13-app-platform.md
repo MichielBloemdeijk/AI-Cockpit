@@ -12,6 +12,9 @@ maintains" and "simple first, migrate when needed".
 - Tests (`backend/tests/`): `test_app_platform.py`, `test_app_builder.py`, `test_builtin_apps.py`, `test_task_result_contract.py`, `test_app_workflows.py`, `test_app_functions.py`
 - Emulator: `android/scripts/verify-result-platform.py`, `verify-show-on-phone.py`
 
+General results are visual pages in the Pages app by default; see
+[15-visual-pages](15-visual-pages.md).
+
 ## Goal
 
 I ask for an app, Jarvis builds it, and I or Jarvis can use it. Jarvis can

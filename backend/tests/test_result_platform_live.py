@@ -27,7 +27,7 @@ async def test_general_codex_publication_update_and_answer_preserve_identity():
             settings.codex_profiles_dir = str(directory / "profiles")
             settings.task_workspaces_dir = str(directory / "workspaces")
             created = await task_service.dispatch(goal="Return only the Markdown word READY. No tools or file changes are needed.",
-                origin_surface="test", idempotency_key="m5-live-initial", result_request={"mode": "new"})
+                origin_surface="test", idempotency_key="m5-live-initial", result_request={"mode": "new", "format": "document"})
             task_id = created.task.id
             worker = TaskWorker(runtime=agent_task_runtime)
             assert await worker.activate(process_identity="m5-live-result")

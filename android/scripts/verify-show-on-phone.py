@@ -123,7 +123,7 @@ def main() -> None:
             from app.services.tasks.worker_coordinator import worker_coordinator
             from sqlalchemy import select
             created = await task_service.dispatch(goal="Write a short packing list", origin_surface="test",
-                idempotency_key="show-on-phone-acceptance", result_request={"mode": "new"})
+                idempotency_key="show-on-phone-acceptance", result_request={"mode": "new", "format": "document"})
             # A fixture worker publishes the Document the way a real run does.
             worker = await worker_coordinator.activate(process_identity="show-on-phone-fixture-worker")
             claim = (await worker_coordinator.claim_next(worker.worker_id)).task

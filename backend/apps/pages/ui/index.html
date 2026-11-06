@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pages</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; line-height: 1.5; }
+    html, body { height: 100%; }
+    body { margin: 0; background: #09090b; color: #e4e4e7; }
+    #list-view { box-sizing: border-box; max-width: 760px; margin: 0 auto; padding: 16px; }
+    h1 { font-size: 1.6rem; margin: 0 0 12px; color: #fafafa; }
+    input[type=search] { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid #3f3f46; background: #18181b; color: inherit; font: inherit; }
+    ul { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 8px; }
+    ul button { width: 100%; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid #27272a;
+      background: #18181b; color: inherit; font: inherit; cursor: pointer; }
+    ul button:hover { border-color: #52525b; }
+    .card-title { display: block; font-weight: 600; color: #fafafa; }
+    .summary { color: #a1a1aa; }
+    #page-view { display: flex; flex-direction: column; height: 100%; }
+    #page-view[hidden], #list-view[hidden] { display: none; }
+    .bar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; flex: none; border-bottom: 1px solid #27272a; }
+    #title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #fafafa; }
+    .quiet { background: transparent; border: 0; color: #a1a1aa; font: inherit; padding: 6px 0; cursor: pointer; }
+    .quiet:hover { color: #e4e4e7; }
+    .danger:hover { color: #f87171; }
+    #stage { position: relative; flex: 1; min-height: 0; }
+    #stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #09090b; }
+    #stage iframe.incoming { visibility: hidden; }
+  </style>
+</head>
+<body>
+  <main id="list-view" hidden>
+    <h1>Pages</h1>
+    <input id="search" type="search" placeholder="Search pages" aria-label="Search pages">
+    <p id="status" class="summary"></p>
+    <ul id="pages"></ul>
+  </main>
+  <section id="page-view" hidden>
+    <div class="bar">
+      <button id="back" class="quiet" type="button">Pages</button>
+      <span id="title"></span>
+      <button id="delete" class="quiet danger" type="button">Delete</button>
+    </div>
+    <div id="stage"></div>
+  </section>
+  <script src="/api/app-host/_sdk/cockpit-app.js"></script>
+  <script>
+    const COLLECTION = "page";
+    const POLL_MS = 1000;
+    const $ = (id) => document.getElementById(id);
+    let pages = [];
+    let current = null;
+    let active = null;    // the frame on screen
+    let scrollY = 0;
+
+    // Runs inside the generated page: it reports errors and keeps its place across a revision.
+    const REPORTER = `<script>(function () {
+      function post(message) { parent.postMessage(Object.assign({ jarvisPage: true }, message), "*"); }
+      addEventListener("error", function (event) { post({ error: String(event.message) }); });
+      addEventListener("unhandledrejection", function (event) { post({ error: String(event.reason) }); });
+      addEventListener("scroll", function () { post({ scroll: scrollY }); }, { passive: true });
+      // Outside links leave the page instead of replacing it in its frame.
+      addEventListener("click", function (event) {
+        var link = event.target.closest && event.target.closest("a[href^='http']");
+        if (link) link.target = "_blank";
+      }, true);
+      addEventListener("message", function (event) {
+        if (event.data && typeof event.data.scrollTo === "number") scrollTo(0, event.data.scrollTo);
+      });
+    })();<\/script>`;
+
+    function withReporter(html) {
+      const head = html.match(/<head[^>]*>/i);
+      if (!head) return REPORTER + html;
+      const end = head.index + head[0].length;
+      return html.slice(0, end) + REPORTER + html.slice(end);
+    }
+
+    function render(record) {
+      const next = document.createElement("iframe");
+      next.title = record.value.title;
+      next.className = "incoming";
+      next.setAttribute("sandbox", "allow-scripts allow-forms allow-modals allow-popups");
+      next.dataset.revision = record.revision;
+      // The new revision loads behind the old one, so a change never flashes.
+      next.addEventListener("load", () => {
+        next.contentWindow.postMessage({ scrollTo: scrollY }, "*");
+        next.classList.remove("incoming");
+        if (active) active.remove();
+        active = next;
+      }, { once: true });
+      next.srcdoc = withReporter(record.value.html);
+      $("stage").append(next);
+      $("title").textContent = record.value.title;
+    }
+
+    function show(view) {
+      $("list-view").hidden = view !== "list";
+      $("page-view").hidden = view !== "page";
+    }
+
+    function renderList() {
+      const query = $("search").value.trim().toLowerCase();
+      const items = pages.filter(({ value }) =>
+        `${value.title} ${value.summary || ""}`.toLowerCase().includes(query));
+      $("pages").replaceChildren(...items.map((record) => {
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        const title = document.createElement("span");
+        title.className = "card-title";
+        title.textContent = record.value.title;
+        const summary = document.createElement("span");
+        summary.className = "summary";
+        summary.textContent = record.value.summary || "";
+        button.append(title, summary);
+        button.onclick = () => open(record.key);
+        item.append(button);
+        return item;
+      }));
+      if (!items.length) $("status").textContent = pages.length ? "No matching pages." : "No pages yet. Ask Jarvis for one.";
+      else $("status").textContent = "";
+    }
+
+    async function showList() {
+      current = null;
+      if (active) active.remove();
+      active = null;
+      $("stage").replaceChildren();
+      pages = await cockpit.data.query(COLLECTION, { order: "-updated_at", limit: 200 });
+      renderList();
+      show("list");
+    }
+
+    async function open(key) {
+      const record = await cockpit.data.get(COLLECTION, key);
+      if (!record) {
+        await showList();
+        $("status").textContent = "That page was deleted.";
+        return;
+      }
+      current = record;
+      scrollY = 0;
+      show("page");
+      render(record);
+      cockpit.viewing(COLLECTION, key);
+    }
+
+    async function refresh() {
+      if (!current || document.hidden) return;
+      const record = await cockpit.data.get(COLLECTION, current.key);
+      if (!current) return;
+      if (!record) { await showList(); return; }
+      if (record.revision === current.revision) return;
+      current = record;
+      render(record);
+    }
+
+    window.addEventListener("message", (event) => {
+      const message = event.data;
+      if (!message || !message.jarvisPage || !current) return;
+      if (typeof message.scroll === "number" && event.source === (active && active.contentWindow)) scrollY = message.scroll;
+      // Kept for the next change to fix. An app error would start a repair of Pages itself.
+      if (message.error) cockpit.data.put("page_issue", current.key,
+        { revision: current.revision, message: message.error.slice(0, 500) }).catch(() => undefined);
+    });
+
+    async function openTarget(target) {
+      if (target && target.collection === COLLECTION && target.key) await open(target.key);
+      else await showList();
+    }
+
+    $("search").addEventListener("input", renderList);
+    $("back").onclick = () => showList();
+    $("delete").onclick = async () => {
+      if (!current || !confirm(`Delete "${current.value.title}"?`)) return;
+      await cockpit.data.delete(COLLECTION, current.key);
+      await showList();
+    };
+    setInterval(() => refresh().catch(() => undefined), POLL_MS);
+    cockpit.onTarget((target) => openTarget(target));
+    cockpit.ready.then(({ target }) => openTarget(target));
+  </script>
+</body>
+</html>

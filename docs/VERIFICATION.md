@@ -37,7 +37,7 @@ top of its design doc.
 | Area | Focused checks |
 |---|---|
 | Task lifecycle, control and retry | `test_task_lifecycle.py`, `test_task_service.py`, `test_task_control_prerequisites.py`, `test_worker_coordinator.py`; `frontend/app/(app)/tasks/[taskId]/page.test.tsx` |
-| Results, apps and workflows | `test_task_result_contract.py`, `test_builtin_apps.py`, `test_app_platform.py`, `test_task_workflows.py`; `android/scripts/verify-result-platform.py` |
+| Results, pages, apps and workflows | `test_pages.py`, `android/scripts/verify-pages.py`, `test_task_result_contract.py`, `test_builtin_apps.py`, `test_app_platform.py`, `test_task_workflows.py`; `android/scripts/verify-result-platform.py` |
 | Voice routing and admission | `test_jarvis_coordinator.py`, `test_openai_live_adapter.py`, `test_live_admission_intents.py` |
 | What the user heard, updates, notifications | `test_conversation_observer.py`, `test_assistant_notes.py`, `test_task_attention.py`, `test_notifications.py` |
 | Background orchestration | `test_task_orchestration.py`, `test_orchestration_recovery.py` |

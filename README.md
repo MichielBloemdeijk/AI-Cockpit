@@ -178,7 +178,7 @@ in [docs/JARVIS_WAKE_MODEL.md](docs/JARVIS_WAKE_MODEL.md).
 Ask Jarvis for an app or a change to one. It builds, tests and installs the app
 as a package on the [app platform](docs/jarvis-tasks/13-app-platform.md).
 Installed apps are listed at `/workspace/apps` and open at `/apps/<slug>`.
-Recipes and Documents are built-in packages (`backend/apps/`); task results are
+Recipes, Documents and Pages are built-in packages (`backend/apps/`); task results are
 records in those apps.
 
 ## Android companion

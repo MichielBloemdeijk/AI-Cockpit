@@ -1,0 +1,12 @@
+{
+  "type": "object",
+  "properties": {
+    "page": {"type": "string", "minLength": 1, "maxLength": 128},
+    "revision": {"type": "integer", "minimum": 1},
+    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+    "summary": {"type": "string", "maxLength": 500},
+    "html": {"type": "string", "minLength": 1, "maxLength": 200000}
+  },
+  "required": ["page", "revision", "title", "html"],
+  "additionalProperties": false
+}

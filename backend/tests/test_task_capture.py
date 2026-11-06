@@ -268,7 +268,7 @@ async def test_captured_workflow_admission_waits_for_upload_and_targets_event(mo
         # A later additional result must not change the original call's URL
         # or make its task-scoped capture/result lookups ambiguous.
         await task_service.continue_task(admitted.output["internal_task_id"], content="An additional Document",
-            origin="test", idempotency_key="screen-additional", execution_kind="agent", result_request={"mode": "new"})
+            origin="test", idempotency_key="screen-additional", execution_kind="agent", result_request={"mode": "new", "format": "document"})
         replayed_again = await restricted_brain_gateway.execute(
             tool_name="start_workflow", arguments=args, call_id="screen-call-1",
             conversation_id=live_session["conversation_id"], origin_turn_id=None,
@@ -278,7 +278,7 @@ async def test_captured_workflow_admission_waits_for_upload_and_targets_event(mo
         pending_followup = await task_service.continue_task(admitted.output["internal_task_id"],
             content="Use this capture in a later screen workflow", origin="test", idempotency_key="pending-screen-failure",
             execution_kind="workflow", execution_config={"definition": "screen_document@1"}, capture_binding=CaptureCollection((("invocation", binding),), missing_roles=("latest",)),
-            result_request={"mode": "new"})
+            result_request={"mode": "new", "format": "document"})
         async with session_scope() as session:
             pending_request = (await session.execute(select(TaskContextRequest).where(
                 TaskContextRequest.execution_run_id == pending_followup.run.id))).scalar_one()

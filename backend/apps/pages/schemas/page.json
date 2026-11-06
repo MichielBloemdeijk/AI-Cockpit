@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "properties": {
+    "title": {"type": "string", "minLength": 1, "maxLength": 200},
+    "summary": {"type": "string", "maxLength": 500},
+    "html": {"type": "string", "minLength": 1, "maxLength": 200000,
+      "description": "A complete, self-contained HTML document."}
+  },
+  "required": ["title", "html"],
+  "additionalProperties": false
+}

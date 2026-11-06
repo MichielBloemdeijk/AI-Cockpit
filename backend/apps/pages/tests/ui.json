@@ -1,0 +1,36 @@
+{
+  "tests": [
+    {
+      "name": "lists and searches pages",
+      "records": {
+        "page": [
+          {"key": "lineup", "value": {"title": "Arsenal lineup", "summary": "The starting eleven.", "html": "<!doctype html><title>Lineup</title><p>Raya</p>"}},
+          {"key": "trip", "value": {"title": "Trip plan", "summary": "Three days in Rome.", "html": "<!doctype html><title>Trip</title><p>Rome</p>"}}
+        ]
+      },
+      "steps": [
+        {"expect_count": "#pages li", "count": 2},
+        {"fill": "#search", "value": "rome"},
+        {"expect_count": "#pages li", "count": 1},
+        {"click": "#pages button"},
+        {"expect_text": "Trip plan", "selector": "#title"},
+        {"expect_count": "#stage iframe", "count": 1}
+      ]
+    },
+    {
+      "name": "opens a page from a link and deletes it",
+      "open": {"collection": "page", "key": "lineup"},
+      "records": {
+        "page": [
+          {"key": "lineup", "value": {"title": "Arsenal lineup", "html": "<!doctype html><html><head><title>Lineup</title></head><body><p>Raya</p><script>document.body.dataset.ran = 'yes';</script></body></html>"}}
+        ]
+      },
+      "steps": [
+        {"expect_text": "Arsenal lineup", "selector": "#title"},
+        {"expect_count": "#stage iframe", "count": 1},
+        {"click": "#delete"},
+        {"expect_text": "No pages yet", "selector": "#status"}
+      ]
+    }
+  ]
+}

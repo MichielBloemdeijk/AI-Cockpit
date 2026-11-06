@@ -51,6 +51,11 @@ FINISH_TOOL = {"type": "function", "name": "finish_delegation", "strict": True,
         "task_ids": {"type": "array", "items": {"type": "string"}}},
         "required": ["kind", "text", "task_ids"]}}
 
+# Making a page is one model call inside the tool, not a queued task.
+TOOL_TIMEOUT_SECONDS = 30
+PAGE_TOOL_TIMEOUT_SECONDS = 170
+PAGE_TOOLS = frozenset({"create_page", "change_page"})
+
 READ_TOOLS = frozenset({"list_tasks", "get_task", "list_reminders", "get_attention_checklist",
     "history_grep", "look_at_screen", "list_apps", "query_app_data", "app_status"})
 
@@ -320,7 +325,7 @@ class ClientDelegation:
             # result. Their confirmed close is the end of this backend job.
             if session.closing:
                 raise asyncio.CancelledError
-            return await asyncio.wait_for(future, 30)
+            return await asyncio.wait_for(future, PAGE_TOOL_TIMEOUT_SECONDS if name in PAGE_TOOLS else TOOL_TIMEOUT_SECONDS)
         finally:
             self.pending_results.pop(key, None)
 

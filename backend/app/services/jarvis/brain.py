@@ -42,6 +42,10 @@ ALLOWED_SHELL_TOOLS = frozenset(
         "set_jarvis_voice",
         "start_new_jarvis_log",
         "show_on_phone",
+        "create_page",
+        "change_page",
+        "show_page",
+        "undo_page_change",
         "end_voice_session",
         "list_apps",
         "open_app",
@@ -56,6 +60,7 @@ ALLOWED_SHELL_TOOLS = frozenset(
 )
 APP_TOOLS = frozenset({"list_apps", "open_app", "query_app_data", "app_status", "build_app", "fix_app", "manage_app",
                        "call_app_function", "write_app_data"})
+PAGE_TOOLS = frozenset({"create_page", "change_page", "show_page", "undo_page_change"})
 BUILD_WORKFLOW = "build_app@1"
 
 
@@ -167,6 +172,31 @@ class RestrictedBrainGateway:
         except app_platform.RecordError as exc:
             return {"done": False, "error": str(exc), "collections": sorted(app.collections)}
         return {"done": True, "collection": collection, "key": stored["key"], "value": stored["value"]}
+
+    async def _page_tool(self, tool_name: str, arguments: dict[str, Any], *, call_id: str,
+                         session_id: str | None, generation: int | None) -> dict[str, Any]:
+        """Make or change a page, then put it in front of the owner (docs/jarvis-tasks/15-visual-pages.md)."""
+        from app.services.jarvis.phone_display import open_path
+        from app.services.pages import service as pages
+        reference = arguments.get("page_reference")
+        if tool_name == "create_page":
+            page = await pages.create_page(str(arguments.get("brief") or ""))
+        elif tool_name == "change_page":
+            page = await pages.change_page(str(arguments.get("instruction") or ""), reference)
+        elif tool_name == "show_page":
+            page = pages.view(await pages.find_page(reference))
+        else:
+            page = await pages.undo_page_change(reference)
+        output = {"page": page.key, "title": page.title, "summary": page.summary, "url": page.url}
+        if session_id is None or generation is None:
+            return {**output, "opened": False}
+        try:
+            return {**output, "opened": True, **await open_path(session_id=session_id, generation=generation,
+                request_identity=call_id, path=page.url, title=page.title,
+                delivery=str(arguments.get("delivery") or "open"))}
+        except ValueError:
+            return {**output, "opened": False,
+                    "speak": "The page is ready in the Pages app, but the phone did not confirm that it opened."}
 
     async def _app_tool(self, tool_name: str, arguments: dict[str, Any], *, call_id: str,
                         session_id: str | None, generation: int | None,
@@ -438,6 +468,10 @@ class RestrictedBrainGateway:
             return BrainResult(output=await self._app_tool(tool_name, arguments, call_id=call_id,
                 session_id=session_id, generation=generation,
                 conversation_id=conversation_id, origin_turn_id=origin_turn_id))
+
+        if tool_name in PAGE_TOOLS:
+            return BrainResult(output=await self._page_tool(tool_name, arguments, call_id=call_id,
+                                                            session_id=session_id, generation=generation))
 
         if tool_name == "show_on_phone":
             if session_id is None or generation is None:

@@ -1,14 +1,14 @@
 # Visual pages: results Jarvis shows and changes with the owner
 
-Status: **Phase 0 implemented**, Pages not built. Follows the [vision](../VISION.md) principles "show,
+Status: **implemented** 2026-11-06. Follows the [vision](../VISION.md) principles "show,
 don't just tell", "modular add-ons that Jarvis builds and maintains" and "simple
 first, migrate when needed". Builds on the [app platform](13-app-platform.md).
 
 ## Owners
 
-- Code (planned): `backend/apps/pages/`, `backend/app/services/pages/`, `backend/app/services/jarvis/phone_display.py`, `backend/app/services/jarvis/tool_catalog.py`, `backend/app/services/results/`
+- Code: `backend/apps/pages/`, `backend/app/services/pages/`, `backend/app/services/jarvis/phone_display.py`, `backend/app/services/jarvis/tool_catalog.py`, `backend/app/services/results/`
 - Android: `android/app/src/main/java/nl/sander/aicockpit/jarvis/web/PhoneDisplay.kt`, `android/app/src/main/java/nl/sander/aicockpit/jarvis/data/CockpitApi.kt`
-- Tests (planned): `backend/tests/test_pages.py`, `backend/tests/test_phone_display.py`, `android/scripts/verify-show-on-phone.py`
+- Tests: `backend/tests/test_pages.py`, `backend/tests/test_phone_display.py`, `android/scripts/verify-show-on-phone.py`, `android/scripts/verify-pages.py`
 
 ## Goal
 
@@ -59,11 +59,11 @@ are the first part of this plan.
 
 - The phone confirms what happened with a new status call:
   `POST /api/jarvis/display/{event_id}/status` with `opened` or `notified`.
-  `opened` comes from `JarvisWebViewActivity` when it actually resumes, because
+  `opened` comes from `JarvisWebViewActivity` when it actually starts, because
   `startActivity` can be blocked without an exception.
-- `PhoneDisplay` posts the notification when the activity has not resumed after
-  2 seconds, and reports `notified`.
-- `open_path` waits up to 4 seconds for that status, which also covers a phone
+- `PhoneDisplay` posts the notification when the activity has not arrived after
+  3 seconds, and reports `notified`.
+- `open_path` waits up to 6 seconds for that status, which also covers a phone
   whose stream is down. Without it the tool fails. `client_delegation` already
   refuses a receipt after a failed operation, so the router must then speak the
   failure.
@@ -103,15 +103,18 @@ Recipes and Documents stay as structured formats for results with a fixed shape.
 A page with no storage works for interactive things like a small game. A page
 that needs saved data or background work is promoted to an app with `build_app`.
 
-**Direct generation.** A page is made by one call to a fast model through
-`services/pages/`, not by a queued agent task, because `build_app` and the task
-worker are too slow to feel like a conversation.
+**Direct generation.** A page is made by one call to a fast model (`PAGES_MODEL`)
+through `services/pages/`, not by a queued agent task, because `build_app` and the
+task worker are too slow to feel like a conversation. The call runs inside the
+voice tool. Delegations run one at a time, so a change said straight after a request
+applies to the finished page. The cost is that other requests wait for it.
 
 - `create_page(brief)` writes a page from what the conversation already knows.
-- `change_page(instruction, page_reference?)` targets the page on screen by
-  default (`last_opened_result`). The model returns search-and-replace edits.
-  If one doesn't match, it regenerates the page once. Changes to one page run in
-  order.
+- `change_page(instruction, page_reference?)` targets the page last opened by
+  default. The model returns search-and-replace edits. If any doesn't match
+  exactly once, it rewrites the page once. Changes to one page run in order.
+- `show_page(page_reference?, delivery?)` opens a page again or sends its link,
+  because a page from `create_page` has no task for `show_on_phone` to use.
 - The system prompt carries a small shared style kit, for a consistent look and
   less output.
 - Every revision is kept in a `page_version` collection, so "undo that" works.
@@ -119,10 +122,10 @@ worker are too slow to feel like a conversation.
 **When research is needed.** `dispatch_task` runs as today, with a new
 `format: page | document` on the result request, defaulting to `page`. The worker
 gathers the facts and ends with its result text. Publishing then calls the same
-generator inside the idempotent `task.result.publish@1` operation, so a retry
-cannot create a second page. If generation fails, the result is published as a
-Document and the summary says so. A follow-up that needs new information goes
-through `continue_task`; one that doesn't uses `change_page`.
+generator before the publishing transaction, in the worker's own run. If generation
+fails, the result is published as a plain readable page, so a task's result kind
+never changes partway. A follow-up that needs new information goes through
+`continue_task`; one that doesn't uses `change_page`.
 
 **Seeing changes live.** While visible, the Pages UI checks the record's revision
 every second. A new revision renders in a second frame and swaps in, keeping the
@@ -132,12 +135,15 @@ delay matters.
 **Choosing a page or speech.** Router policy: speak when a sentence or two is
 enough; use a page when there is something to look at or keep, or when the owner
 asks to see it. Jarvis opens the page when the owner asked for it in this
-conversation and the phone is unlocked. Otherwise it sends the link. Success is
-quiet: the page is the answer. Failure is always spoken.
+conversation and the phone is unlocked. Otherwise it sends the link. A task's page
+opens when its result is reported in the conversation that asked for it
+(`open_finished_pages`). Success is quiet: the page is the answer. Failure is always
+spoken.
 
-**Errors.** The page frame reports console errors to the Pages UI, which records
-them as app errors. A page that throws on load gets one automatic regeneration.
-The full headless check is too slow for edits, so generated pages skip it.
+**Errors.** The page frame reports script errors to the Pages UI, which stores them
+as a `page_issue` for the next change to fix. They are not app errors, because those
+start an automatic paid repair of the Pages app itself. The full headless check is
+too slow for edits, so generated pages skip it.
 
 ### Decisions and limits
 
@@ -148,31 +154,43 @@ The full headless check is too slow for edits, so generated pages skip it.
   app. Add that when a real page needs it.
 - Storage inside a page (`localStorage`) is unavailable in the sandbox.
 
+## Model pilot (2026-11-06)
+
+Five fixed requests (formation, comparison, chart, schedule, memory game), each with
+one follow-up edit, on three models. All 15 pages and 15 changes rendered in Chromium
+at 390 px under the app CSP with no console errors, sideways scrolling or external
+resources.
+
+| Model | Create, average | Edit, average | Output tokens per create / edit |
+|---|---|---|---|
+| `gpt-5.6-luna` | 9.8 s | 4.1 s | 2182 / 539 |
+| `gpt-6-luna` | 7.8 s | 3.0 s | 2183 / 609 |
+| `gpt-6.1-terra` | 10.4 s | 2.7 s | 1532 / 258 |
+
+`gpt-6.1-terra` is the default. On the formation edit it changed all eleven players
+consistently, where `gpt-6-luna` changed two and left them covering their neighbours,
+and `gpt-5.6-luna` let names spill out of their circles. Prices were not compared.
+Edits to the game needed the rewrite on all three models, at 8 to 11 seconds.
+
 ## Build order
 
-Each step ends in something usable and tested.
+All steps are done.
 
 1. **Phase 0.** Fixes 0.1 to 0.4 and a new APK.
-2. **Model pilot.** Local first: the prompt, the edit format and a mocked
-   generator. Then a small paid pilot of two or three fast models on five fixed
-   requests (a formation diagram, a comparison, a chart, a schedule, a small
-   game), each with one follow-up edit. Measure time to page, edit time, cost
-   and whether it renders without errors. The owner picks from screenshots.
+2. **Model pilot.** Above.
 3. **Pages app and generator.** The package, `services/pages/`, `create_page`,
-   `change_page` and undo. Test: a mocked model creates, edits and undoes a page,
-   and a failed edit falls back once.
+   `change_page`, `show_page` and undo.
 4. **Live changes and delivery.** Revision polling, the frame swap and the opening
-   rule. Test: an emulator script (`verify-pages.py`) opens a page, changes it
-   without reloading the app, and sends a link.
+   rule, accepted by `verify-pages.py`.
 5. **Default to pages.** Router policy, `format` on results and publishing through
-   the generator. Test: the quiet-success self-test scenarios still pass, and a
-   small live pilot replays the Arsenal request end to end.
-6. **Recipes and Documents check.** Confirm the router still picks them when the
-   shape fits, and update the app platform doc.
+   the generator.
+6. **Recipes and Documents check.** A routing check of real phrases on the real
+   router sends recipes to their workflow, documents to `format: document`, an app
+   with saved data to `build_app`, a game or overview to `create_page`, current
+   facts to `dispatch_task` and a plain question to speech.
 
 ## Open questions
 
-- Which model, from the pilot in step 2.
 - Whether a page should open first and fill in while it generates. Add this if
   the measured time to page feels too long.
 - Whether Documents should eventually become a page template rather than a
