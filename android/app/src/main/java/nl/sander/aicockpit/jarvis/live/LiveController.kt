@@ -273,6 +273,7 @@ class LiveController(
                         val stateResult = runCatching { transport.state() }
                         if (stateResult.isFailure) {
                             val cause = stateResult.exceptionOrNull()
+                            if (cause is CancellationException) throw cause
                             record("backend_readiness_failed", JSONObject().put("message", cause?.message))
                             readiness?.fail(cause?.message ?: "GPT-Live backend readiness check failed")
                             break
@@ -298,11 +299,21 @@ class LiveController(
                 firstAudioAttempt = attempt
                 try {
                     withTimeout(15_000) {
+                        var connectedAt: Long? = null
                         while (true) {
                             ensureCurrent()
                             val snapshot = readiness?.current() ?: error("GPT-Live readiness was not initialized")
                             snapshot.failure?.let { error(it) }
                             if (snapshot.ready) break
+                            if (snapshot.connected) {
+                                val now = android.os.SystemClock.elapsedRealtime()
+                                val since = connectedAt ?: now.also { connectedAt = it }
+                                // A missed session.started must not strand the call.
+                                if (now - since >= SESSION_START_GRACE_MS) {
+                                    record("session_start_not_seen")
+                                    break
+                                }
+                            }
                             delay(20)
                         }
                     }
@@ -453,6 +464,9 @@ class LiveController(
         }
     }
 }
+
+/** How long a fully connected startup waits for GPT-Live's session.started before releasing speech anyway. */
+private const val SESSION_START_GRACE_MS = 1_000L
 
 /** Peak above about -40 dBFS in 16-bit little-endian PCM: speech, not decoded silence or comfort noise. */
 internal fun isAudible(pcm16: ByteArray, threshold: Int = 328): Boolean {

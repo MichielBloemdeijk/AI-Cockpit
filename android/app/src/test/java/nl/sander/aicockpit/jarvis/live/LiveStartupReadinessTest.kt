@@ -11,16 +11,19 @@ class LiveStartupReadinessTest {
     private fun readyState(id: String = "session-1", generation: Int = 1) =
         LiveSessionState(id, generation, "ready")
 
-    @Test fun backendMayBecomeReadyBeforeTransportWithoutBrowserStarted() {
+    @Test fun backendMayBecomeReadyBeforeTransportButReleaseWaitsForSessionStarted() {
         val readiness = LiveStartupReadiness("session-1", 1)
         readiness.observeBackend(readyState())
         readiness.markSdpApplied()
         readiness.observePeer("CONNECTED")
-        assertFalse(readiness.current().ready)
+        assertFalse(readiness.current().connected)
         readiness.observeDataChannel("OPEN")
 
+        assertTrue(readiness.current().connected)
+        assertFalse(readiness.current().ready)
+        assertEquals(listOf("session.started"), readiness.current().missing())
+        readiness.markBrowserSessionStarted()
         assertTrue(readiness.current().ready)
-        assertFalse(readiness.current().browserSessionStarted)
     }
 
     @Test fun backendMayBecomeReadyAfterTransport() {
@@ -41,7 +44,7 @@ class LiveStartupReadinessTest {
         readiness.markSdpApplied()
         readiness.observeBackend(readyState())
 
-        assertEquals(listOf("WebRTC connected", "oai-events open"), readiness.current().missing())
+        assertEquals(listOf("WebRTC connected", "oai-events open", "session.started"), readiness.current().missing())
         assertFalse(readiness.current().ready)
     }
 
@@ -56,6 +59,7 @@ class LiveStartupReadinessTest {
         readiness.markSdpApplied()
         readiness.observePeer("CONNECTED")
         readiness.observeDataChannel("OPEN")
+        readiness.markBrowserSessionStarted()
         readiness.observeBackend(readyState())
         assertTrue(readiness.current().ready)
 

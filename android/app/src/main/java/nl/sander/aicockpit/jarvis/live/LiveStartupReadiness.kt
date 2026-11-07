@@ -10,14 +10,20 @@ internal data class LiveStartupSnapshot(
     val browserSessionStarted: Boolean,
     val failure: String?,
 ) {
-    val ready: Boolean
+    /** Everything the phone and the backend control is ready. */
+    val connected: Boolean
         get() = failure == null && sdpApplied && transportConnected && dataChannelOpen && backendReady
+
+    /** Speech sent before GPT-Live's session.started loses its beginning, so release waits for it too. */
+    val ready: Boolean
+        get() = connected && browserSessionStarted
 
     fun missing(): List<String> = buildList {
         if (!sdpApplied) add("SDP answer application")
         if (!transportConnected) add("WebRTC connected")
         if (!dataChannelOpen) add("oai-events open")
         if (!backendReady) add("backend sideband ready")
+        if (!browserSessionStarted) add("session.started")
     }
 }
 
