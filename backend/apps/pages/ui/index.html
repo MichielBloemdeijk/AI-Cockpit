@@ -22,6 +22,9 @@
     #page-view[hidden], #list-view[hidden] { display: none; }
     .bar { display: flex; align-items: center; gap: 12px; padding: 6px 12px; flex: none; border-bottom: 1px solid #27272a; }
     #title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: #fafafa; }
+    #busy { flex: none; color: #5b9dff; animation: pulse 1.2s ease-in-out infinite; }
+    #busy[hidden] { display: none; }
+    @keyframes pulse { 50% { opacity: .45; } }
     .quiet { background: transparent; border: 0; color: #a1a1aa; font: inherit; padding: 6px 0; cursor: pointer; }
     .quiet:hover { color: #e4e4e7; }
     .danger:hover { color: #f87171; }
@@ -41,6 +44,7 @@
     <div class="bar">
       <button id="back" class="quiet" type="button">Pages</button>
       <span id="title"></span>
+      <span id="busy" role="status" hidden></span>
       <button id="delete" class="quiet danger" type="button">Delete</button>
     </div>
     <div id="stage"></div>
@@ -48,12 +52,16 @@
   <script src="/api/app-host/_sdk/cockpit-app.js"></script>
   <script>
     const COLLECTION = "page";
-    const POLL_MS = 1000;
+    const STATUS = "page_status";
+    const WATCH_SECONDS = 2;
+    const STALE_STATUS_MS = 120000;
     const $ = (id) => document.getElementById(id);
     let pages = [];
     let current = null;
     let active = null;    // the frame on screen
     let scrollY = 0;
+    let watchRun = 0;     // a newer run stops the older watchers
+    let statusTimer = null;
 
     // Runs inside the generated page: it reports errors and keeps its place across a revision.
     const REPORTER = `<script>(function () {
@@ -78,6 +86,254 @@
       return html.slice(0, end) + REPORTER + html.slice(end);
     }
 
+    const TEXT_STYLE = `
+      :root { color-scheme: dark; font-family: system-ui, sans-serif; line-height: 1.6; }
+      body { margin: 0; padding: 20px 16px 48px; background: #0b0d12; color: #e8eaf0; overflow-wrap: anywhere; }
+      main { max-width: 760px; margin: 0 auto; }
+      h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 8px; }
+      h2, h3, h4 { line-height: 1.3; margin: 28px 0 8px; }
+      h2 { font-size: 1.3rem; } h3 { font-size: 1.1rem; } h4 { font-size: 1rem; }
+      a { color: #5b9dff; }
+      pre { background: #151922; border-radius: 10px; padding: 12px; overflow-x: auto; }
+      code { font-family: ui-monospace, monospace; font-size: .9em; }
+      :not(pre) > code { background: #151922; padding: 1px 5px; border-radius: 4px; }
+      blockquote { margin: 12px 0; padding-left: 12px; border-left: 3px solid #5b9dff; color: #9aa3b2; }
+      hr { border: 0; border-top: 1px solid #2a3140; margin: 24px 0; }
+      .summary { color: #9aa3b2; }
+      .table { overflow-x: auto; margin: 16px 0; border-radius: 10px; background: #151922; }
+      table { border-collapse: collapse; min-width: 100%; }
+      th, td { padding: 8px 12px; text-align: left; vertical-align: top; overflow-wrap: normal; min-width: 72px; }
+      th { color: #9aa3b2; font-weight: 600; border-bottom: 1px solid #2a3140; }
+      tr + tr td { border-top: 1px solid #1f2531; }
+      .block { position: relative; margin: 20px 0; max-width: 100%; overflow-x: auto; }
+      .block svg, .block img { max-width: 100%; height: auto; }
+    `;
+
+    // A text page is built in a document that is never shown, then opened in the page
+    // frame. Text only ever becomes text nodes; a page-html block runs in that frame.
+    let ink = null;
+
+    function element(tag, text, className) {
+      const node = ink.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    }
+
+    function safeUrl(value) {
+      try {
+        const url = new URL(value);
+        return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password ? url.href : null;
+      } catch { return null; }
+    }
+
+    function link(text, href) {
+      const url = safeUrl(href);
+      if (!url) return null;
+      const node = ink.createElement("a");
+      node.href = url;
+      node.target = "_blank";
+      node.rel = "noopener noreferrer";
+      node.append(inline(text));
+      return node;
+    }
+
+    const INLINE = [
+      { pattern: /`([^`]+)`/, make: (m) => element("code", m[1]) },
+      { pattern: /\[([^\]]+)\]\((\S+?)(?:\s+"[^"]*")?\)/, make: (m) => link(m[1], m[2]) || ink.createTextNode(m[1]) },
+      { pattern: /\*\*(.+?)\*\*|__(.+?)__/, make: (m) => wrap("strong", m[1] ?? m[2]) },
+      { pattern: /\*([^*\s](?:[^*]*[^*\s])?)\*|(?<![\w])_([^_\s](?:[^_]*[^_\s])?)_(?![\w])/, make: (m) => wrap("em", m[1] ?? m[2]) },
+      { pattern: /<?(https?:\/\/[^\s<>()]+[^\s<>().,;:!?])>?/, make: (m) => link(m[1], m[1]) || ink.createTextNode(m[0]) },
+    ];
+
+    function wrap(tag, text) {
+      const node = ink.createElement(tag);
+      node.append(inline(text));
+      return node;
+    }
+
+    function inline(text) {
+      const fragment = ink.createDocumentFragment();
+      let rest = text;
+      while (rest) {
+        let best = null;
+        for (const rule of INLINE) {
+          const match = rule.pattern.exec(rest);
+          if (match && (!best || match.index < best.match.index)) best = { rule, match };
+        }
+        if (!best) { fragment.append(rest); break; }
+        if (best.match.index) fragment.append(rest.slice(0, best.match.index));
+        fragment.append(best.rule.make(best.match));
+        rest = rest.slice(best.match.index + best.match[0].length);
+      }
+      return fragment;
+    }
+
+    const LIST_ITEM = /^(\s*)(?:([-*+])|(\d+)[.)])\s+(.*)$/;
+    const TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+    function cells(line) {
+      return line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "").split(/(?<!\\)\|/)
+        .map((cell) => cell.trim().replaceAll("\\|", "|"));
+    }
+
+    function isTableStart(lines, index) {
+      return lines[index].includes("|") && index + 1 < lines.length && TABLE_DIVIDER.test(lines[index + 1]);
+    }
+
+    function list(lines, start) {
+      const first = lines[start].match(LIST_ITEM);
+      const ordered = !first[2];
+      const indent = first[1].length;
+      const node = element(ordered ? "ol" : "ul");
+      if (ordered && first[3] !== "1") node.start = Number(first[3]);
+      let index = start;
+      let item = null;
+      while (index < lines.length) {
+        // A blank line between items keeps the list going.
+        if (!lines[index].trim()) {
+          const next = index + 1 < lines.length ? lines[index + 1].match(LIST_ITEM) : null;
+          if (next && next[1].length >= indent && !next[2] === ordered) { index++; continue; }
+          break;
+        }
+        const match = lines[index].match(LIST_ITEM);
+        if (match && match[1].length > indent && item) {
+          const [child, next] = list(lines, index);
+          item.append(child);
+          index = next;
+        } else if (match) {
+          if (match[1].length < indent || !match[2] !== ordered) break;
+          item = wrap("li", match[4]);
+          node.append(item);
+          index++;
+        } else if (item && /^\s+/.test(lines[index])) {
+          item.append(" ", inline(lines[index++].trim()));
+        } else break;
+      }
+      return [node, index];
+    }
+
+    function table(lines, start) {
+      const align = cells(lines[start + 1]).map((cell) => cell.endsWith(":") ? (cell.startsWith(":") ? "center" : "right") : "");
+      const row = (line, tag) => {
+        const node = element("tr");
+        cells(line).forEach((cell, column) => {
+          const box = wrap(tag, cell);
+          if (align[column]) box.style.textAlign = align[column];
+          node.append(box);
+        });
+        return node;
+      };
+      const head = element("thead");
+      head.append(row(lines[start], "th"));
+      const body = element("tbody");
+      let index = start + 2;
+      while (index < lines.length && lines[index].includes("|") && lines[index].trim()) body.append(row(lines[index++], "td"));
+      const node = element("table");
+      node.append(head, body);
+      const scroller = element("div", undefined, "table");
+      scroller.append(node);
+      return [scroller, index];
+    }
+
+    function markdown(source) {
+      const lines = source.replace(/\r\n?/g, "\n").split("\n");
+      const fragment = ink.createDocumentFragment();
+      let index = 0;
+      while (index < lines.length) {
+        const line = lines[index];
+        if (!line.trim()) { index++; continue; }
+        const fence = line.match(/^\s*(```|~~~)\s*([\w-]*)/);
+        if (fence) {
+          const code = [];
+          index++;
+          while (index < lines.length && !lines[index].trim().startsWith(fence[1])) code.push(lines[index++]);
+          index++;
+          if (fence[2] === "page-html") {
+            const block = element("div", undefined, "block");
+            block.innerHTML = code.join("\n");
+            fragment.append(block);
+          } else {
+            const pre = element("pre");
+            pre.append(element("code", code.join("\n")));
+            fragment.append(pre);
+          }
+          continue;
+        }
+        const heading = line.match(/^\s*(#{1,6})\s+(.*?)\s*#*\s*$/);
+        if (heading) {
+          fragment.append(wrap(`h${Math.min(heading[1].length + 1, 4)}`, heading[2]));
+          index++;
+          continue;
+        }
+        if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { fragment.append(element("hr")); index++; continue; }
+        if (/^\s*>/.test(line)) {
+          const quoted = [];
+          while (index < lines.length && /^\s*>/.test(lines[index])) quoted.push(lines[index++].replace(/^\s*>\s?/, ""));
+          const quote = element("blockquote");
+          quote.append(markdown(quoted.join("\n")));
+          fragment.append(quote);
+          continue;
+        }
+        if (isTableStart(lines, index)) {
+          const [node, next] = table(lines, index);
+          fragment.append(node);
+          index = next;
+          continue;
+        }
+        if (LIST_ITEM.test(line)) {
+          const [node, next] = list(lines, index);
+          fragment.append(node);
+          index = next;
+          continue;
+        }
+        const paragraph = [];
+        while (index < lines.length && lines[index].trim() && !LIST_ITEM.test(lines[index]) && !isTableStart(lines, index)
+               && !/^\s*(#{1,6}\s|>|```|~~~)/.test(lines[index])) paragraph.push(lines[index++].trim());
+        fragment.append(wrap("p", paragraph.join(" ")));
+      }
+      return fragment;
+    }
+
+    // A body that opens with the page's own title as a heading would show it twice.
+    function withoutRepeatedTitle(body, title) {
+      const plain = (text) => text.replace(/^#+\s*/, "").trim().toLowerCase();
+      const lines = body.split("\n");
+      const first = lines.findIndex((line) => line.trim());
+      if (first >= 0 && /^\s*#{1,6}\s/.test(lines[first]) && plain(lines[first].trim()) === plain(title)) {
+        lines.splice(first, 1);
+      }
+      return lines.join("\n");
+    }
+
+    function textPage(value) {
+      ink = document.implementation.createHTMLDocument(value.title);
+      const meta = ink.createElement("meta");
+      meta.name = "viewport";
+      meta.content = "width=device-width, initial-scale=1";
+      ink.head.append(meta, element("style", TEXT_STYLE));
+      const main = element("main");
+      main.append(element("h1", value.title));
+      // A summary taken from the opening of the body would only repeat it.
+      const summary = value.summary || "";
+      if (summary && !value.body.replaceAll("**", "").includes(summary.slice(0, 40))) main.append(element("p", summary, "summary"));
+      main.append(markdown(withoutRepeatedTitle(value.body, value.title)));
+      const sources = value.sources || [];
+      if (sources.length) {
+        main.append(element("h2", "Sources"));
+        const items = element("ul");
+        items.id = "sources";
+        for (const source of sources) {
+          const item = element("li");
+          item.append(link(source.label, source.url) || source.label);
+          items.append(item);
+        }
+        main.append(items);
+      }
+      ink.body.append(main);
+      return `<!doctype html>${ink.documentElement.outerHTML}`;
+    }
+
     function render(record) {
       const next = document.createElement("iframe");
       next.title = record.value.title;
@@ -91,7 +347,7 @@
         if (active) active.remove();
         active = next;
       }, { once: true });
-      next.srcdoc = withReporter(record.value.html);
+      next.srcdoc = withReporter(record.value.html ?? textPage(record.value));
       $("stage").append(next);
       $("title").textContent = record.value.title;
     }
@@ -123,7 +379,47 @@
       else $("status").textContent = "";
     }
 
+    const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    // The server holds each check until the record changes, so a change shows the moment it is saved.
+    async function follow(run, collection, key, revision, apply) {
+      while (run === watchRun) {
+        if (document.hidden) { await delay(500); continue; }
+        try {
+          const record = await cockpit.data.get(collection, key, { unlessRevision: revision, waitSeconds: WATCH_SECONDS });
+          if (run !== watchRun) return;
+          if (!record || record.revision !== revision) {
+            revision = record ? record.revision : 0;
+            await apply(record);
+          }
+        } catch {
+          await delay(1000);
+        }
+        await delay(100);
+      }
+    }
+
+    function showStatus(record) {
+      clearTimeout(statusTimer);
+      $("busy").hidden = !record;
+      $("busy").textContent = record ? record.value.message : "";
+      // A backend that stopped mid-change leaves its status behind.
+      if (record) statusTimer = setTimeout(() => showStatus(null), STALE_STATUS_MS);
+    }
+
+    function watch(record) {
+      const run = ++watchRun;
+      follow(run, COLLECTION, record.key, record.revision, async (changed) => {
+        if (!changed) { await showList(); return; }
+        current = changed;
+        render(changed);
+      });
+      follow(run, STATUS, record.key, 0, async (status) => showStatus(status));
+    }
+
     async function showList() {
+      watchRun++;
+      showStatus(null);
       current = null;
       if (active) active.remove();
       active = null;
@@ -144,17 +440,8 @@
       scrollY = 0;
       show("page");
       render(record);
+      watch(record);
       cockpit.viewing(COLLECTION, key);
-    }
-
-    async function refresh() {
-      if (!current || document.hidden) return;
-      const record = await cockpit.data.get(COLLECTION, current.key);
-      if (!current) return;
-      if (!record) { await showList(); return; }
-      if (record.revision === current.revision) return;
-      current = record;
-      render(record);
     }
 
     window.addEventListener("message", (event) => {
@@ -178,7 +465,6 @@
       await cockpit.data.delete(COLLECTION, current.key);
       await showList();
     };
-    setInterval(() => refresh().catch(() => undefined), POLL_MS);
     cockpit.onTarget((target) => openTarget(target));
     cockpit.ready.then(({ target }) => openTarget(target));
   </script>

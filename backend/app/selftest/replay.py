@@ -34,8 +34,8 @@ def prepare(source: Path, destination: Path) -> Path:
             facts.pop("communication_assessment", None)
             db.execute("UPDATE task_presentations SET state='pending', handled_at=NULL, handled_by=NULL, "
                 "handled_event_id=NULL, required_facts_json=? WHERE id=?", (json.dumps(facts), presentation_id))
-        db.execute("UPDATE task_presentations SET required_facts_json=json_remove(required_facts_json, '$.communication_assessment') "
-            "WHERE state='pending'")
+        db.execute("UPDATE task_presentations SET required_facts_json=json_remove(required_facts_json, '$.communication_assessment'), "
+            "said_at=NULL, acknowledged_at=NULL, reoffered_at=NULL WHERE state='pending'")
     return database
 
 

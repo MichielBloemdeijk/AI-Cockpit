@@ -27,9 +27,9 @@ async def test_emulator_fixture_controls_require_auth_and_use_real_publication(m
         assert created.status_code == 201
         task_id = created.json()["id"]
         published = (await client.post(f"/_fixture/publish/{task_id}")).json()
-        assert published["revision"] == 1 and published["url"].startswith("/apps/documents?collection=document&key=")
+        assert published["revision"] == 1 and published["url"].startswith("/apps/pages?collection=page&key=")
         key = published["url"].rsplit("=", 1)[1]
-        record = (await client.get(f"/api/app-platform/data/documents/document/{key}")).json()
+        record = (await client.get(f"/api/app-platform/data/pages/page/{key}")).json()
         assert "RESULT-NATIVE-DOCUMENT-READY" in record["value"]["body"]
         assert "http://10.0.2.2:12345/source" in record["value"]["body"]
         task = (await client.get(f"/api/tasks/{task_id}")).json()

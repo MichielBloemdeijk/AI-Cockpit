@@ -762,16 +762,16 @@ async def test_empty_attention_refresh_does_not_inject_live_context(monkeypatch)
     assert submitted.payload["submission_ack"] == "no_context_to_append"
     assert submitted.payload["presentation_ids"] == []
     assert "submitted_transcript" not in submitted.payload
-    # An empty checklist after a handled update must still refresh the notes.
-    # A tombstone is a real change, unlike an empty startup update.
+    # A handled update changes the notes; only that refreshes them.
+    changed = {"text": notes["text"] + " Already told them", "signature": "n2"}
     await adapter.create_response(
         session_id="s", generation=4, request_id="handled-1",
         response_kind="task_update", presentation_ids=(), facts=(),
         context={"attention_context": {"items": [], "total_pending": 0,
-            "deltas": [{"presentation_id": "old-update", "state": "handled"}]}, "assistant_notes": notes},
+            "deltas": [{"presentation_id": "old-update", "state": "handled"}]}, "assistant_notes": changed},
     )
     assert socket.sent[-1]["type"] == "session.thinking.append"
-    assert notes["text"] in socket.sent[-1]["content"]
+    assert changed["text"] in socket.sent[-1]["content"]
     assert "old-update" not in socket.sent[-1]["content"]
     assert "jarvis-live-update:handled-1:0" in adapter._sessions[("s", 4)].pending_commentary
     await adapter.close(session_id="s", generation=4, reason="test", emit_event=False)

@@ -1,6 +1,6 @@
 """Task results that are records in an installed app's result collection.
 
-A workflow (or a general agent asked for a maintained Document) publishes its
+A workflow (or a general agent asked for a maintained result) publishes its
 result as a record, for example a recipe in the Recipes app. The core keeps only
 the link from the task to that record; the app owns and shows the content, and
 the user may edit or delete it there. A follow-up on the task revises the same

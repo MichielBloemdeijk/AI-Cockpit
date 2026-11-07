@@ -94,7 +94,11 @@ function hostPage(test) {
     const expected = params.expectedRevision;
     if ((method === "data.put" || method === "data.delete") && (readOnly.includes(params.collection)
         || String(params.collection).startsWith("system."))) fail(403, params.collection + " is read-only for this app; it needs grants.write");
-    if (method === "data.get") return current ? structuredClone(current) : null;
+    if (method === "data.get") {
+      if (typeof params.unlessRevision === "number" && params.unlessRevision === (current ? current.revision : 0))
+        return { key: params.key, revision: params.unlessRevision, unchanged: true };
+      return current ? structuredClone(current) : null;
+    }
     if (method === "data.put") {
       if (expected !== undefined && expected !== null && expected !== (current ? current.revision : 0))
         fail(409, "Expected revision " + expected + ", found " + (current ? current.revision : 0));
@@ -189,8 +193,9 @@ async function runStep(page, frame, step) {
       return found.length === count || `found ${found.length}: ${JSON.stringify(found.slice(0, 10))}`;
     }, `Expected ${count} files starting with ${JSON.stringify(prefix)}`);
   }
+  const inside = step.within ? frame.frameLocator(step.within) : frame;
   if ("expect_text" in step) {
-    const scope = frame.locator(step.selector || "body").first();
+    const scope = inside.locator(step.selector || "body").first();
     return poll(async () => {
       const text = await scope.innerText({ timeout: 500 }).catch(() => "");
       return text.includes(step.expect_text) || `found: ${JSON.stringify(text.slice(0, 300))}`;
@@ -198,7 +203,7 @@ async function runStep(page, frame, step) {
   }
   if ("expect_count" in step) {
     return poll(async () => {
-      const count = await frame.locator(step.expect_count).count();
+      const count = await inside.locator(step.expect_count).count();
       return count === step.count || `found ${count}`;
     }, `Expected ${step.count} elements matching ${step.expect_count}`);
   }

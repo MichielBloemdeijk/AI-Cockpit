@@ -4,8 +4,25 @@
     "title": {"type": "string", "minLength": 1, "maxLength": 200},
     "summary": {"type": "string", "maxLength": 500},
     "html": {"type": "string", "minLength": 1, "maxLength": 200000,
-      "description": "A complete, self-contained HTML document."}
+      "description": "A visual page: a complete, self-contained HTML document, made by Jarvis. Workflows publish body instead."},
+    "body": {"type": "string", "minLength": 1, "maxLength": 200000,
+      "description": "A text page, shown exactly as written. Markdown: headings, paragraphs, lists, emphasis, code, quotes, tables and http(s) links. A fenced page-html block holds self-contained HTML or SVG for a chart or diagram."},
+    "sources": {
+      "type": "array", "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "url": {"type": "string", "minLength": 1, "maxLength": 2000},
+          "label": {"type": "string", "minLength": 1, "maxLength": 200},
+          "source_event_sequence": {"type": "integer", "minimum": 1,
+            "description": "The task_history event of the research that found this source."}
+        },
+        "required": ["url", "label"],
+        "additionalProperties": false
+      }
+    }
   },
-  "required": ["title", "html"],
+  "required": ["title"],
+  "oneOf": [{"required": ["html"]}, {"required": ["body"]}],
   "additionalProperties": false
 }

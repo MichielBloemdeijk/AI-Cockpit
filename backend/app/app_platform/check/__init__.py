@@ -110,11 +110,13 @@ class Upload(_Step):
 class ExpectText(_Step):
     expect_text: StrictStr = Field(min_length=1, max_length=500)
     selector: Selector | None = None
+    within: Selector | None = None  # a frame inside the app
 
 
 class ExpectCount(_Step):
     expect_count: Selector
     count: StrictInt = Field(ge=0)
+    within: Selector | None = None
 
 
 class RecordExpectation(_Step):

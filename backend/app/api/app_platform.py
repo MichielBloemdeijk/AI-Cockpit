@@ -134,9 +134,16 @@ async def query_app_records(
 
 
 @router.get("/data/{slug}/{collection}/{key}", dependencies=[Depends(app_data_access)])
-async def get_app_record(slug: str, collection: str, key: str) -> dict[str, Any]:
+async def get_app_record(
+    slug: str,
+    collection: str,
+    key: str,
+    unless_revision: int | None = Query(default=None, ge=0, description="Answer `unchanged` while the record has this revision"),
+    wait_seconds: float = Query(default=0, ge=0, le=5, description="How long to hold an `unchanged` answer"),
+) -> dict[str, Any]:
     try:
-        record = await app_platform.get_record(slug, collection, key)
+        record = (await app_platform.get_record(slug, collection, key) if unless_revision is None
+                  else await app_platform.watch_record(slug, collection, key, revision=unless_revision, wait_seconds=wait_seconds))
     except app_platform.AppNotFound as exc:
         raise _not_found(exc) from exc
     except app_platform.RecordError as exc:

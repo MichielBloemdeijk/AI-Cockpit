@@ -55,7 +55,7 @@ describe("global task api", () => {
 
   it("sends explicit result intent independently of execution preferences", async () => {
     vi.stubGlobal("crypto", { randomUUID: () => "followup-key" });
-    const fetchMock = vi.fn(async (..._args: unknown[]) => jsonResponse({ result_url: "/apps/documents?collection=document&key=run-1" }));
+    const fetchMock = vi.fn(async (..._args: unknown[]) => jsonResponse({ result_url: "/apps/pages?collection=page&key=run-1" }));
     vi.stubGlobal("fetch", fetchMock);
     await dispatchTask({ idempotency_key: "test-dispatch", goal: "Report", result: { mode: "new" } });
     expect(JSON.parse(String((fetchMock.mock.calls[0][1] as RequestInit).body)).result).toEqual({ mode: "new" });

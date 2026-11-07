@@ -71,7 +71,7 @@ is inferred from code:
   },
   "workflows": ["workflows/recipe_from_screen"],
   "grants": {
-    "read": ["system.tasks", "documents.document"],
+    "read": ["system.tasks", "pages.page"],
     "write": [],
     "network": ["*.example.org"],
     "secrets": []
@@ -384,7 +384,8 @@ Deliberate simplifications to revisit:
   app's workflow. Installing an app enables its workflows; the allowlist stays
   for core workflows only. A follow-up on a task whose app workflow changed
   since continues with the workflow's current version.
-- **Built-in apps** live in `backend/apps/` (Recipes, Documents) and are
+- **Built-in apps** live in `backend/apps/` (Recipes and Documents then; Documents
+  has since moved into Pages, see [15-visual-pages](15-visual-pages.md)) and are
   installed on start when their version is newer than every installed one, so
   a version Jarvis built is never overwritten. Each has a list with search, a
   record view (Documents renders Markdown itself, without network or a build

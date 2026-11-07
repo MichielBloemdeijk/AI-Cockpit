@@ -12,9 +12,8 @@ conflicting subjects that the request does not resolve, or genuinely unreadable
 required context; do not ask the user to transcribe a readable screen title.
 Otherwise use native web search for one focused retrieval batch. One adequate
 provider-backed source may suffice; further research is conditional on a material gap.
-Publish a document record (it is saved in the Documents app) with title, concise
-summary, safe Markdown body including
-clickable source links, and source_event_sequences from task_history.native_research.
+Publish a page (it is saved in the Pages app) with title, concise summary, a safe
+Markdown body including clickable source links, sources, and source_event_sequences from task_history.native_research.
 Use a stable operation_key. Never represent discovery snippets as independently downloaded proof.
 If no adequate source is available, task_finish with a truthful failed status.
 

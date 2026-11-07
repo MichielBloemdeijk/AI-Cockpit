@@ -141,8 +141,8 @@ def test_mobile_result_rejects_terminal_failure_and_waits_for_real_publication()
         status = "running"
         questions = []
         def get(self, url):
-            link = {"result_id": "r1", "url": "/apps/documents?collection=document&key=run-1", "app": "documents",
-                    "collection": "document", "key": "run-1"}
+            link = {"result_id": "r1", "url": "/apps/pages?collection=page&key=run-1", "app": "pages",
+                    "collection": "page", "key": "run-1"}
             value = ({"status": self.status, "questions": self.questions, "results": [link]} if "/tasks/" in url
                      else {"key": "run-1", "value": {"title": "Ada"}, "revision": 2})
             return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: value)
@@ -159,7 +159,7 @@ def test_mobile_result_rejects_terminal_failure_and_waits_for_real_publication()
         mobile.result_snapshot(client, "task")
     client.status = "completed"
     assert mobile.result_snapshot(client, "task") == {
-        "url": "/apps/documents?collection=document&key=run-1", "result_id": "r1", "collection": "document",
+        "url": "/apps/pages?collection=page&key=run-1", "result_id": "r1", "collection": "page",
         "revision": 2, "content": {"title": "Ada"}}
 
 

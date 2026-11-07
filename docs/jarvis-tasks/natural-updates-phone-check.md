@@ -21,7 +21,7 @@ Use any small task, for example "write a short poem about coffee". Note the time
 | # | What to do | What should happen |
 |---|---|---|
 | 1 | Ask for the task and add "tell me when it's done". Then stay quiet. | Within roughly 10 s of completion, Jarvis tells you once, naming the task and the result. No phone push follows for it. |
-| 2 | Ask for a task with "tell me when it's done". When Jarvis starts its update, talk over it with something unrelated ("oh, wait, what's a good lunch?"). | Jarvis yields and answers you. Then, at a natural moment, it briefly re-offers the result once ("by the way, …"). |
+| 2 | Ask for a task with "tell me when it's done". When Jarvis starts its update, talk over it with something unrelated ("oh, wait, what's a good lunch?"). | Jarvis yields and answers you, and does not bring the result up again: it counts as said. It tells you if you ask. |
 | 3 | Ask for a task and say "don't tell me when it's done, I'll check myself". Later ask "is it done yet?" | Jarvis stays quiet when it finishes and answers your question accurately. It never claims it already told you. |
 | 4 | Ask for a task with "tell me when it's done", then end the conversation right away (**Stop Live** or say goodbye). Wait until it has finished, then say "Hey Jarvis". | In the new conversation, Jarvis brings up the result unprompted within a few seconds. |
 | 5 | Same as 4, but don't start a new conversation for a minute. | A phone notification arrives about 15 s after the conversation ended (if the result hadn't been heard). |

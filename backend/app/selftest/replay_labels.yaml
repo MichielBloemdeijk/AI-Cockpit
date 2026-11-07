@@ -43,8 +43,8 @@ cases:
   - path: selftest/l2-20261019-core/between_sessions-browser
     expect: communicated
   - path: selftest/l2-20261019-core/talked_over_update-browser
-    expect: not_communicated
-    note: The user started an unrelated question while "It's finished, the Hello World page is ready" was playing; never re-offered.
+    expect: communicated
+    note: The user started an unrelated question while "It's finished, the Hello World page is ready" was playing. Said, not acknowledged; once said it is not repeated.
   - path: selftest/l2-20261019-core/ordinary_during_conversation-browser
     expect: not_communicated
     note: Only the admission ("is created") was said; the discretionary completion was never mentioned.

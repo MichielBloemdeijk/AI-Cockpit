@@ -25,7 +25,7 @@ from app.services.tasks.workflows import load_workflow, validate_pinned_workflow
 from app.services.tasks.worker_coordinator import worker_coordinator
 
 
-# Provided by the built-in Recipes and Documents apps, so installed rather than allowlisted.
+# Provided by the built-in Recipes and Pages apps, so installed rather than allowlisted.
 WORKFLOWS = ["recipe_from_screen@1", "research_screen@1"]
 
 
@@ -159,7 +159,7 @@ async def test_registry_catalog_and_retired_schema_rejection(monkeypatch):
     definitions = [load_workflow(identity) for identity in WORKFLOWS + ["text_report@1", "screen_document@1"]]
     # Only the core workflow needs the allowlist; app workflows are enabled by their install.
     monkeypatch.setattr(settings, "task_workflow_allowlist", f"text_report@1:{definitions[2].digest}")
-    assert [item.app for item in definitions] == ["recipes", "documents", None, "documents"]
+    assert [item.app for item in definitions] == ["recipes", "pages", None, "pages"]
     assert definitions[0].output_schema == "collection:recipes.recipe"
     catalog = next(tool for tool in get_jarvis_tool_definitions() if tool["name"] == "start_workflow")
     assert set(catalog["parameters"]["properties"]["definition"]["enum"]) == set(WORKFLOWS + ["screen_document@1", "text_report@1"])

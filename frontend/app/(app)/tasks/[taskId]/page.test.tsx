@@ -167,15 +167,15 @@ it("links an app build result to the installed app", async () => {
 
 it.each(["answer", "update", "new"] as const)("submits explicit %s association without guessing a result identity", async (mode) => {
   api.getTask.mockResolvedValue({ ...retainedTask, results: [
-    { result_id: "result-1", url: "/apps/documents?collection=document&key=a", title: "First" },
-    { result_id: "result-2", url: "/apps/documents?collection=document&key=b", title: "Second" },
+    { result_id: "result-1", url: "/apps/pages?collection=page&key=a", title: "First" },
+    { result_id: "result-2", url: "/apps/pages?collection=page&key=b", title: "Second" },
   ] });
   api.continueTask.mockResolvedValue({});
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   await act(async () => { root.render(<Suspense fallback={null}><TaskDetailPage params={Promise.resolve({ taskId: "task-1" })} /></Suspense>); });
-  expect(container.querySelector('a[href="/apps/documents?collection=document&key=b"]')).not.toBeNull();
+  expect(container.querySelector('a[href="/apps/pages?collection=page&key=b"]')).not.toBeNull();
   const result = container.querySelector<HTMLSelectElement>('select[aria-label="Selected result"]')!;
   await act(async () => { result.value = "result-2"; result.dispatchEvent(new Event("change", { bubbles: true })); });
   const intent = container.querySelector<HTMLSelectElement>('select[aria-label="Follow-up result intent"]')!;
@@ -220,7 +220,7 @@ it("does not offer answer-only completion when the run cannot finish with an ans
   api.getTask.mockResolvedValue({ ...retainedTask,
     follow_up_answer_supported: false,
     runs: [{ id: "run-1", execution_kind: "workflow", configuration: { workflow: { capabilities: ["task.result.publish@1"] } } }],
-    results: [{ result_id: "result-1", title: "First", url: "/apps/documents?collection=document&key=a" }],
+    results: [{ result_id: "result-1", title: "First", url: "/apps/pages?collection=page&key=a" }],
   });
   const container = document.createElement("div");
   document.body.appendChild(container);

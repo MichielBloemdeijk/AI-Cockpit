@@ -68,8 +68,8 @@ async def test_an_app_reads_and_writes_others_data_only_through_its_grants() -> 
     assert (await app_platform.get_record("meal-planner", "recipes.recipe", "r1"))["revision"] == 1
     with pytest.raises(app_platform.RecordError, match="no write grant for recipes.recipe"):
         await app_platform.put_record("meal-planner", "recipes.recipe", "r2", SOUP)
-    with pytest.raises(app_platform.RecordError, match="no read grant for documents.document"):
-        await app_platform.query_records("meal-planner", "documents.document")
+    with pytest.raises(app_platform.RecordError, match="no read grant for pages.page"):
+        await app_platform.query_records("meal-planner", "pages.page")
     with pytest.raises(app_platform.RecordError, match="no read grant"):
         await app_platform.query_records("recipes", "meal-planner.meal")
 

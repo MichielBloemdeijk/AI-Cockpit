@@ -275,6 +275,7 @@ def _wake_gate_payload(
     }
 
 
+OPENING_SILENCE = timedelta(seconds=8)
 _RESPONSE_PRIORITY = {
     "tool_continuation": 0,
     "user_turn": 1,
@@ -646,6 +647,10 @@ class JarvisCoordinator:
                         from app.services.jarvis import notes as assistant_notes
                         async with session_scope() as session:
                             fingerprint += ":" + (await assistant_notes.render(session, session_id=active.id))["signature"]
+                            # Held-back old news gets its moment once an opening appears.
+                            if (await self._conversation_moments(session, active.id, floor))[2] and any(
+                                    task_presentation_service.awaits_opening(item, active.created_at) for item in pending):
+                                fingerprint += ":opening"
                         attention_key = (active.id, active.generation)
                         previous_fingerprint = self._attention_context_fingerprints.get(attention_key)
                         if fingerprint != previous_fingerprint:
@@ -983,32 +988,15 @@ class JarvisCoordinator:
                         context["assistant_notes"] = await assistant_notes.render(session, session_id=session_id)
                     reservation_started = situation_finished
                     if selected_reason == "task_update":
-                        # Live's voice activity treats a mid-sentence pause as the end of the
-                        # user's turn. Like a person, wait until they have been quiet briefly.
-                        last_user_words = await session.scalar(select(LiveSessionEvent.created_at).where(
-                            LiveSessionEvent.session_id == session_id,
-                            LiveSessionEvent.event_type == "provider.user_transcript_delta")
-                            .order_by(LiveSessionEvent.sequence.desc()).limit(1))
-                        if last_user_words is not None and last_user_words.tzinfo is None:
-                            last_user_words = last_user_words.replace(tzinfo=timezone.utc)
-                        # created_at has one-second resolution: count from its upper bound.
-                        user_recently_spoke = floor == "listening" and last_user_words is not None and (
-                            utc_now() - (last_user_words + timedelta(seconds=1))) < timedelta(seconds=1.5)
-                        # Nobody has spoken for a while: an optional result may be mentioned.
-                        last_words = await session.scalar(select(LiveSessionEvent.created_at).where(
-                            LiveSessionEvent.session_id == session_id,
-                            LiveSessionEvent.event_type.in_(["provider.user_transcript_delta", "provider.assistant_transcript_delta"]))
-                            .order_by(LiveSessionEvent.sequence.desc()).limit(1))
-                        if last_words is not None and last_words.tzinfo is None:
-                            last_words = last_words.replace(tzinfo=timezone.utc)
-                        conversation_idle = floor == "listening" and (last_words is None
-                            or utc_now() - last_words >= timedelta(seconds=4))
+                        user_recently_spoke, conversation_idle, conversation_opening = (
+                            await self._conversation_moments(session, session_id, floor))
                         reservation = await task_presentation_service.reserve_in_session(
                             session,
                             session_id=session_id,
                             generation=generation,
                             user_owns_floor=floor == "user_speaking" or user_recently_spoke,
                             conversation_idle=conversation_idle,
+                            conversation_opening=conversation_opening,
                             limit=3,
                             commentary=True,
                             terminal_only=quiet_terminal_delivery and floor != "listening",
@@ -2037,6 +2025,34 @@ class JarvisCoordinator:
                 origin_timeline=call.origin_timeline,
                 provider_event_id=call.provider_event_id,
             )
+
+    @staticmethod
+    async def _conversation_moments(session, session_id: str, floor: str) -> tuple[bool, bool, bool]:
+        """Whether the user just spoke, the conversation is idle, and there is an opening for old news."""
+        # Live's voice activity treats a mid-sentence pause as the end of the
+        # user's turn. Like a person, wait until they have been quiet briefly.
+        last_user_words = await session.scalar(select(LiveSessionEvent.created_at).where(
+            LiveSessionEvent.session_id == session_id,
+            LiveSessionEvent.event_type == "provider.user_transcript_delta")
+            .order_by(LiveSessionEvent.sequence.desc()).limit(1))
+        if last_user_words is not None and last_user_words.tzinfo is None:
+            last_user_words = last_user_words.replace(tzinfo=timezone.utc)
+        # created_at has one-second resolution: count from its upper bound.
+        user_recently_spoke = floor == "listening" and last_user_words is not None and (
+            utc_now() - (last_user_words + timedelta(seconds=1))) < timedelta(seconds=1.5)
+        last_words = await session.scalar(select(LiveSessionEvent.created_at).where(
+            LiveSessionEvent.session_id == session_id,
+            LiveSessionEvent.event_type.in_(["provider.user_transcript_delta", "provider.assistant_transcript_delta"]))
+            .order_by(LiveSessionEvent.sequence.desc()).limit(1))
+        if last_words is not None and last_words.tzinfo is None:
+            last_words = last_words.replace(tzinfo=timezone.utc)
+        silence = None if last_words is None else utc_now() - last_words
+        # Nobody has spoken for a while: an optional result may be mentioned.
+        conversation_idle = floor == "listening" and (silence is None or silence >= timedelta(seconds=4))
+        # A person who called has their say first; old news follows in the first real pause.
+        conversation_opening = (floor == "listening" and last_user_words is not None
+            and silence is not None and silence >= OPENING_SILENCE)
+        return user_recently_spoke, conversation_idle, conversation_opening
 
     async def _queue_unappended_updates(self, session_id: str, generation: int, provider_adapter: str) -> None:
         """Request another task-update response while pending attention has not reached this session."""

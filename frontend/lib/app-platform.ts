@@ -44,6 +44,8 @@ type BridgeRequest = {
     key?: unknown;
     value?: unknown;
     expectedRevision?: unknown;
+    unlessRevision?: unknown;
+    waitSeconds?: unknown;
     where?: unknown;
     order?: unknown;
     limit?: unknown;
@@ -127,8 +129,13 @@ export function bridgeHttpRequest(slug: string, request: BridgeRequest): BridgeH
   }
   const base = `${BASE}/api/app-platform/data/${app}/${segment(params.collection, "collection")}`;
   switch (request.method) {
-    case "data.get":
-      return json(`${base}/${segment(params.key, "key")}`, { method: "GET" }, whole, true);
+    case "data.get": {
+      const search = new URLSearchParams();
+      if (typeof params.unlessRevision === "number") search.set("unless_revision", String(params.unlessRevision));
+      if (typeof params.waitSeconds === "number") search.set("wait_seconds", String(params.waitSeconds));
+      const query = search.toString();
+      return json(`${base}/${segment(params.key, "key")}${query ? `?${query}` : ""}`, { method: "GET" }, whole, true);
+    }
     case "data.put":
       return json(`${base}/${segment(params.key, "key")}`, {
         method: "PUT",

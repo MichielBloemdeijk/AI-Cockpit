@@ -27,7 +27,7 @@ CLIPPINGS = Path(app_platform.__file__).parent / "samples" / "clippings"
 
 @pytest_asyncio.fixture(autouse=True)
 async def without_builtin_apps():
-    for slug in ("documents", "recipes"):
+    for slug in ("pages", "recipes"):
         await app_platform.uninstall(slug)
 
 

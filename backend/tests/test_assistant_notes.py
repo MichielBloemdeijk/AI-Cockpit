@@ -7,16 +7,20 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.db.session import session_scope
-from app.db.tables import AssistantPromise, ConversationObservation, LiveSession, TaskPresentation
+from app.db.tables import AssistantPromise, ConversationObservation, LiveSession, LiveSessionEvent, TaskPresentation
 from app.db.repositories.jarvis import JarvisDomainRepository
 from app.services.jarvis import notes as assistant_notes
 from app.services.jarvis.observer import conversation_observer
 from app.services.jarvis.coordinator import jarvis_coordinator
-from app.services.jarvis.task_updates import announcement_text
+from app.services.jarvis.task_updates import NATURAL_UPDATE_PROMPT, announcement_text
 from app.services.jarvis.openai_live_adapter import OpenAILiveAdapter
 from app.services.updates.presentations import task_presentation_service
 from app.services.tasks.service import task_service
 from tests.test_openai_live_adapter import FakeLiveSocket, wait_for_sideband
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
 
 
 async def requested_outcome(monkeypatch, *, assessment=None):
@@ -55,7 +59,7 @@ async def test_possibly_unheard_adds_a_single_reoffer_hint_and_changes_the_signa
         row.required_facts_json = {**row.required_facts_json, "communication_assessment": {"classification": "possibly_unheard"}}
     async with session_scope() as db:
         after = await assistant_notes.render(db, session_id=live.id)
-    assert "may not have heard it" in after["text"] and "once" in after["text"]
+    assert "asked to hear it again or later" in after["text"] and "once" in after["text"]
     assert before["signature"] != after["signature"]
 
 
@@ -121,19 +125,101 @@ async def test_observer_records_and_resolves_promises(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("previous,now,speaks", [(None, "possibly_unheard", True),
-    ("possibly_unheard", "possibly_unheard", False), (None, None, False)])
-async def test_requested_outcome_gets_one_reoffer_when_possibly_unheard(monkeypatch, previous, now, speaks):
-    live, task, pid = await requested_outcome(monkeypatch, assessment=now)
-    submitted = {"notification": {"intent": "requested", "revision": 1},
-        "communication_assessment": {"classification": previous} if previous else None}
+@pytest.mark.parametrize("assessment,reoffered,speaks", [("possibly_unheard", False, True), ("partial", False, True),
+    ("possibly_unheard", True, False), (None, False, False), ("complete", False, False)])
+async def test_a_raised_outcome_only_comes_back_once_and_only_when_owed(monkeypatch, assessment, reoffered, speaks):
+    live, task, pid = await requested_outcome(monkeypatch, assessment=assessment)
     async with session_scope() as db:
-        await JarvisDomainRepository(db).append_session_event_once(session_id=live.id,
-            event_type="provider.assistant_update_submitted", payload_json={"presentation_ids": [pid],
-                "generation": live.generation, "submitted_transcript": json.dumps(submitted)}, idempotency_key="receipt")
+        row = await db.get(TaskPresentation, pid)
+        row.commentary_attempted_at = utc_now()
+        row.reoffered_at = utc_now() if reoffered else None
+    async with session_scope() as db:
         result = await task_presentation_service.reserve_in_session(db, session_id=live.id, generation=live.generation,
             user_owns_floor=False, commentary=True)
         assert result.facts[0]["commentary"] is speaks
+    async with session_scope() as db:
+        assert ((await db.get(TaskPresentation, pid)).reoffered_at is not None) is (speaks or reoffered)
+
+
+@pytest.mark.asyncio
+async def test_a_prompted_outcome_is_not_prompted_again_in_a_new_session(monkeypatch):
+    live, task, pid = await requested_outcome(monkeypatch)
+    async with session_scope() as db:
+        assert (await task_presentation_service.reserve_in_session(db, session_id=live.id, generation=live.generation,
+            user_owns_floor=False, commentary=True)).facts[0]["commentary"] is True
+    async with session_scope() as db:
+        row = await db.get(TaskPresentation, pid)
+        row.lease_token = row.reserved_session_id = row.reserved_generation = row.reserved_at = None
+        (await db.get(LiveSession, live.id)).generation += 1
+    async with session_scope() as db:
+        result = await task_presentation_service.reserve_in_session(db, session_id=live.id, generation=live.generation + 1,
+            user_owns_floor=False, commentary=True)
+        assert result.facts[0]["commentary"] is False
+        notes = await assistant_notes.render(db, session_id=live.id)
+    assert "Waiting for the user:\n- Nothing." in notes["text"] and "do not bring it up again" in notes["text"]
+
+
+async def carried_over(monkeypatch, *, intent="requested", importance="normal", event_type=None):
+    """A result from before this conversation."""
+    live, task, pid = await requested_outcome(monkeypatch)
+    async with session_scope() as db:
+        row = await db.get(TaskPresentation, pid)
+        row.created_at = utc_now() - timedelta(hours=3)
+        row.importance = importance
+        row.required_facts_json = {**row.required_facts_json, "notification": {"intent": intent, "revision": 1},
+            "completed_at": row.created_at.isoformat(), **({"event_type": event_type} if event_type else {})}
+    return live, pid
+
+
+@pytest.mark.asyncio
+async def test_old_news_waits_until_the_user_has_had_their_say(monkeypatch):
+    live, pid = await carried_over(monkeypatch)
+    async with session_scope() as db:
+        assert await task_presentation_service.reserve_in_session(db, session_id=live.id, generation=live.generation,
+            user_owns_floor=False, commentary=True, conversation_opening=False) is None
+        notes = await assistant_notes.render(db, session_id=live.id)
+    assert "Let them say what they came for first" in notes["text"]
+    async with session_scope() as db:
+        assert (await db.get(TaskPresentation, pid)).commentary_attempted_at is None
+        result = await task_presentation_service.reserve_in_session(db, session_id=live.id, generation=live.generation,
+            user_owns_floor=False, commentary=True, conversation_opening=True)
+        assert result.facts[0]["commentary"] is True
+
+
+@pytest.mark.asyncio
+async def test_an_urgent_failure_does_not_wait_for_an_opening(monkeypatch):
+    live, pid = await carried_over(monkeypatch, importance="high", event_type="task.failed")
+    async with session_scope() as db:
+        result = await task_presentation_service.reserve_in_session(db, session_id=live.id, generation=live.generation,
+            user_owns_floor=False, commentary=True, conversation_opening=False)
+        assert result.facts[0]["commentary"] is True
+
+
+@pytest.mark.asyncio
+async def test_an_urgent_outcome_is_repeated_once_only_while_unacknowledged(monkeypatch):
+    live, pid = await carried_over(monkeypatch, importance="high", event_type="task.failed")
+    async with session_scope() as db:
+        row = await db.get(TaskPresentation, pid)
+        row.commentary_attempted_at = row.said_at = utc_now()
+        assert task_presentation_service.reoffer_due(row)
+        row.acknowledged_at = utc_now()
+        assert not task_presentation_service.reoffer_due(row)
+
+
+@pytest.mark.asyncio
+async def test_unrequested_old_news_stays_in_the_notes_until_it_is_relevant(monkeypatch):
+    live, pid = await carried_over(monkeypatch, intent="discretionary")
+    async with session_scope() as db:
+        result = await task_presentation_service.reserve_in_session(db, session_id=live.id, generation=live.generation,
+            user_owns_floor=False, commentary=True, conversation_idle=True, conversation_opening=True)
+        assert result.facts[0]["commentary"] is False
+        notes = await assistant_notes.render(db, session_id=live.id)
+    assert "bring it up only if it bears on what they are doing now" in notes["text"]
+
+
+def test_jarvis_is_told_to_listen_first_and_say_things_once():
+    assert "the user speaks first" in NATURAL_UPDATE_PROMPT
+    assert "Once you have said something it is said" in NATURAL_UPDATE_PROMPT
 
 
 def test_announcement_text_names_task_and_result_without_identifiers():
@@ -141,7 +227,7 @@ def test_announcement_text_names_task_and_result_without_identifiers():
         "presentation_id": "p-123", "task_id": "t-456", "communication_assessment": {"classification": "possibly_unheard"}}
     text = announcement_text(fact)
     assert '"Write a Hello World page" finished' in text and "The page is ready." in text
-    assert "p-123" not in text and "t-456" not in text and "may not have heard" in text
+    assert "p-123" not in text and "t-456" not in text and "asked to hear it again or later" in text
 
 
 @pytest.mark.asyncio
@@ -284,3 +370,43 @@ def test_spoken_prompts_match_the_kind_of_update():
     reminder = announcement_text({"event_type": "task.reminder.due", "goal": "Remind me: Stretch", "summary": "Stretch"})
     assert reminder.startswith("A reminder is due now: Stretch")
     assert "finished" not in reminder
+
+
+@pytest.mark.asyncio
+async def test_unchanged_notes_are_not_sent_to_live_again():
+    adapter, sent = OpenAILiveAdapter(), []
+    class Provider:
+        notes_signature = "same"
+        pending_commentary: dict = {}
+    provider, emitted = Provider(), []
+    async def send(_, event): sent.append(event)
+    async def emit(_, kind, payload, event_id=None): emitted.append((kind, payload))
+    adapter._send, adapter._emit = send, emit
+    await adapter._send_notes_update(provider, request_id="r", facts=({"presentation_id": "p1"},),
+        notes={"text": "notes", "signature": "same"})
+    assert sent == [] and emitted[0][1]["presentation_ids"] == ["p1"]
+    await adapter._send_notes_update(provider, request_id="r2", facts=(), notes={"text": "new", "signature": "other"})
+    assert [event["type"] for event in sent] == ["session.thinking.append"]
+
+
+@pytest.mark.asyncio
+async def test_an_opening_needs_the_user_to_have_spoken_and_a_real_pause():
+    await jarvis_coordinator.accept_text_turn("Begin", idempotency_key="opening-start")
+    live = await jarvis_coordinator.get_active_session()
+    long_ago = utc_now() - timedelta(seconds=30)
+    moments = jarvis_coordinator._conversation_moments
+    async with session_scope() as db:
+        await JarvisDomainRepository(db).append_session_event_once(session_id=live.id,
+            event_type="provider.assistant_transcript_delta", payload_json={"delta": "Hello"}, idempotency_key="said")
+        for row in (await db.execute(select(LiveSessionEvent).where(LiveSessionEvent.session_id == live.id))).scalars().all():
+            row.created_at = long_ago
+    async with session_scope() as db:
+        assert (await moments(db, live.id, "listening"))[2] is False  # Jarvis alone never opens the floor
+        await JarvisDomainRepository(db).append_session_event_once(session_id=live.id,
+            event_type="provider.user_transcript_delta", payload_json={"delta": "Do something"}, idempotency_key="asked")
+        assert (await moments(db, live.id, "listening"))[2] is False  # they just finished speaking
+        for row in (await db.execute(select(LiveSessionEvent).where(LiveSessionEvent.session_id == live.id))).scalars().all():
+            row.created_at = long_ago
+    async with session_scope() as db:
+        assert (await moments(db, live.id, "listening"))[2] is True
+        assert (await moments(db, live.id, "thinking"))[2] is False

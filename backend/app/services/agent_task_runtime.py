@@ -29,6 +29,7 @@ from app.services.harness.types import (
     WorkerRequest,
     WorkerSession,
 )
+from app.services.pages.generator import VISUAL_BLOCK
 from app.services.results.types import PAGE_OUTPUT
 from app.services.tasks.service import task_service, workflow_attempt_outcome
 from app.services.tasks.workflows import validate_pinned_workflow
@@ -74,7 +75,8 @@ async def rendered_page(context: AgentExecutionContext, final_text: str, result_
         async with session_scope() as session:
             record_key = (await session.get(TaskResult, result_intent["result_id"])).record_key
     title = final_text.strip().split("\n", 1)[0].lstrip("#").strip()[:200] or "Result"
-    return await render_task_result(context.goal, final_text, title=title, record_key=record_key)
+    return await render_task_result(context.goal, final_text, title=title, summary=result_summary(final_text),
+                                    record_key=record_key, exact=result_intent.get("format") == "document")
 
 
 def task_mcp_arguments(context: AgentExecutionContext, *, workflow: dict | None = None,
@@ -296,7 +298,7 @@ class AgentTaskRuntime:
                         "record, which keeps its link.")
                 if answer_only:
                     prompt += "\nAnswer this question without publishing or editing a maintained result."
-                elif workflow is None and result_intent.get("kind") == PAGE_OUTPUT:
+                elif workflow is None and result_intent.get("format") != "document":
                     prompt += (
                         "\nYour final assistant message is turned into a visual web page for the user. Return the "
                         "complete verified content and facts in Markdown, not an execution summary. Do not write HTML, "
@@ -305,10 +307,11 @@ class AgentTaskRuntime:
                     )
                 elif workflow is None:
                     prompt += (
-                        "\nYour final assistant message becomes the canonical Markdown body of the maintained Document. "
+                        "\nYour final assistant message is shown to the user exactly as written, as a Markdown document. "
                         "Return the complete requested content, not an execution summary, file path, or 'updated' confirmation. "
                         "For an update, return the complete replacement body. The backend publishes it automatically. "
-                        "Do not create or edit a surrogate document file unless the user explicitly requests a file."
+                        "Do not create or edit a surrogate document file unless the user explicitly requests a file. "
+                        + VISUAL_BLOCK.replace("\n", " ")
                     )
             # Native history cannot contain user turns committed by Jarvis while
             # the host was stopped. Supply the run input on resume as well.

@@ -1,6 +1,7 @@
 # Visual pages: results Jarvis shows and changes with the owner
 
-Status: **implemented** 2026-11-06. Follows the [vision](../VISION.md) principles "show,
+Status: **implemented** 2026-11-06, extended 2026-11-07 with text pages, which replaced
+the Documents app (see [Text pages](#text-pages-and-change-speed-2026-11-07)). Follows the [vision](../VISION.md) principles "show,
 don't just tell", "modular add-ons that Jarvis builds and maintains" and "simple
 first, migrate when needed". Builds on the [app platform](13-app-platform.md).
 
@@ -99,8 +100,7 @@ are the first part of this plan.
 the existing `/apps/pages?collection=page&key=…` form. Its UI shows the HTML in a
 nested `srcdoc` frame with scripts allowed, inside the existing sandbox.
 
-Recipes and Documents stay as structured formats for results with a fixed shape.
-A page with no storage works for interactive things like a small game. A page
+Recipes stay a structured format for results with a fixed shape. A page with no storage works for interactive things like a small game. A page
 that needs saved data or background work is promoted to an app with `build_app`.
 
 **Direct generation.** A page is made by one call to a fast model (`PAGES_MODEL`)
@@ -122,15 +122,17 @@ applies to the finished page. The cost is that other requests wait for it.
 **When research is needed.** `dispatch_task` runs as today, with a new
 `format: page | document` on the result request, defaulting to `page`. The worker
 gathers the facts and ends with its result text. Publishing then calls the same
-generator before the publishing transaction, in the worker's own run. If generation
-fails, the result is published as a plain readable page, so a task's result kind
-never changes partway. A follow-up that needs new information goes through
+generator before the publishing transaction, in the worker's own run. `document`,
+a result over 12,000 characters, an update to a text page and a failed generation
+all publish a text page, so a task's result kind never changes partway. A follow-up that needs new information goes through
 `continue_task`; one that doesn't uses `change_page`.
 
-**Seeing changes live.** While visible, the Pages UI checks the record's revision
-every second. A new revision renders in a second frame and swaps in, keeping the
-scroll position. This needs no new SDK. A push channel can replace it if the
-delay matters.
+**Seeing changes live.** While visible, the Pages UI keeps a request waiting on the
+server (`cockpit.data.get` with `unlessRevision` and `waitSeconds`), which answers the
+moment the record is saved. A new revision renders in a second frame and swaps in,
+keeping the scroll position. A write from the task worker's process ends no wait, so
+it shows within two seconds, when the UI asks again. `page_status` shows "Changing…"
+while a change runs.
 
 **Choosing a page or speech.** Router policy: speak when a sentence or two is
 enough; use a page when there is something to look at or keep, or when the owner
@@ -172,6 +174,68 @@ consistently, where `gpt-6-luna` changed two and left them covering their neighb
 and `gpt-5.6-luna` let names spill out of their circles. Prices were not compared.
 Edits to the game needed the rewrite on all three models, at 8 to 11 seconds.
 
+## Text pages and change speed (2026-11-07)
+
+The owner's priorities: first how fast a page changes on request, then flexibility.
+Documents was little used and overlapped with Pages, so it became a kind of page.
+
+**Two kinds of page, one app.** A page holds `html` (a visual page, as above) or a
+Markdown `body` with optional `sources` (a text page, shown exactly as written, with
+no model call). A fenced `page-html` block in a body holds HTML or SVG, so a text page
+can contain a chart. The Pages UI renders the Markdown into a document that is never
+shown, then opens it in the same frame as a visual page. `research_screen` and
+`screen_document` moved here and publish text pages.
+
+**Changing a page**, from fast to slow:
+
+1. Small edits, without reasoning effort. A find may ignore whitespace differences and
+   may apply to every match.
+2. On a text page, one edit can replace a whole section by its heading, so the model
+   writes only the new section. An edit that misses is tried once more, with the reason.
+3. A new design of a short page: a rewrite, while the owner waits.
+4. A new design of a page over 16,000 characters runs in the background, because
+   a conversation should not wait longer than about 30 seconds. A text page goes
+   section by section, four at a time, and fills in as it goes, with each section
+   given a share of the room left on the page. A section over 12,000 characters, and
+   the opening under the title, stay as text. Undo stops it and returns to the
+   page as it was. It is not durable: a restart leaves the sections finished so far.
+
+### Measurements
+
+Real `gpt-6.1-terra` calls, model time only, except the display row.
+
+| Change | Before | After |
+|---|---|---|
+| Small edit, 13,000-character visual page | 2.5 to 5.3 s | 1.9 to 2.6 s |
+| Page shows the saved change | Up to 1 s more | Under 0.2 s |
+| Small edit, text page of 15,000 to 180,000 characters | Not possible | 1.7 to 2.6 s |
+| One section rewritten | Often a full rewrite | 3.1 s |
+| Chart added to a text page | Not possible | 6.5 s |
+| Redesign of a 30,000-character page, 44 sections | Failed | 115 s, 160,000 characters |
+
+Removing the title and summary from edit replies and turning off reasoning made the
+difference. The formation edit that separated the models in the pilot stayed correct
+at no reasoning effort: all players moved consistently.
+
+Designing a whole result took 17 s at 6,000 characters, 36 s at 12,000 and 64 s at
+25,000. At 25,000 the page came out shorter than the text, so the model was condensing.
+That is why 12,000 is the limit for designing a result.
+
+Without a size budget a section grew about eightfold and the same redesign came to
+252,000 characters, over the limit. Blocks scroll inside themselves, so one too wide
+for the phone cannot push the page sideways.
+
+### Limits
+
+| Limit | Value |
+|---|---|
+| Page size, either kind | 200,000 characters |
+| Whole new design while the owner waits | 16,000 characters |
+| Result designed by the model | 12,000 characters |
+| Section designed in a redesign | 12,000 characters |
+| One model reply | 16,000 tokens, 80 s |
+| Earlier versions kept | 20 per page |
+
 ## Build order
 
 All steps are done.
@@ -193,5 +257,3 @@ All steps are done.
 
 - Whether a page should open first and fill in while it generates. Add this if
   the measured time to page feels too long.
-- Whether Documents should eventually become a page template rather than a
-  separate app.

@@ -11,6 +11,8 @@ are validated against the owning app's schema and trigger its event functions.
 """
 from __future__ import annotations
 
+import asyncio
+from collections import defaultdict
 import json
 import re
 from typing import Any
@@ -36,6 +38,14 @@ class RecordError(ValueError):
 
 class RevisionConflict(RecordError):
     pass
+
+
+_watchers: defaultdict[tuple[str, str, str], set[asyncio.Event]] = defaultdict(set)
+
+
+def _announce(slug: str, collection: str, key: str) -> None:
+    for watcher in _watchers.get((slug, collection, key), ()):
+        watcher.set()
 
 
 def _record_view(row: AppRecord) -> dict[str, Any]:
@@ -94,6 +104,34 @@ async def get_record(slug: str, collection: str, key: str) -> dict[str, Any] | N
         return _record_view(row) if row else None
 
 
+async def watch_record(slug: str, collection: str, key: str, *, revision: int,
+                       wait_seconds: float) -> dict[str, Any] | None:
+    """The record as soon as it differs from `revision` (0 means no record), None if it is gone.
+
+    Returns `unchanged` when the wait ends first, so a page can show a change the
+    moment it is saved without downloading the record over and over. Only writes in
+    this process end a wait early; a client sees others when it asks again.
+    """
+    app, name = await _resolve(slug, collection, write=False)
+    _check_key(key)
+    watcher = asyncio.Event()
+    watched = (app.slug if app else "system", name, key)
+    _watchers[watched].add(watcher)
+    try:
+        record = await get_record(slug, collection, key)
+        if (record.get("revision", 0) if record else 0) != revision:
+            return record
+        try:
+            await asyncio.wait_for(watcher.wait(), wait_seconds)
+        except TimeoutError:
+            return {"key": key, "revision": revision, "unchanged": True}
+        return await get_record(slug, collection, key)
+    finally:
+        _watchers[watched].discard(watcher)
+        if not _watchers[watched]:
+            del _watchers[watched]
+
+
 async def put_record(slug: str, collection: str, key: str, value: Any, *,
                      expected_revision: int | None = None) -> dict[str, Any]:
     app, name = await _resolve(slug, collection, write=True)
@@ -107,10 +145,12 @@ async def put_record(slug: str, collection: str, key: str, value: Any, *,
     if len(json.dumps(value, separators=(",", ":")).encode()) > RECORD_LIMIT_BYTES:
         raise RecordError("Record is larger than 256 KiB")
     try:
-        return await _write(app, name, key, value, expected_revision)
+        stored = await _write(app, name, key, value, expected_revision)
     except IntegrityError:
         # Another writer created the key between our read and insert; decide again against it.
-        return await _write(app, name, key, value, expected_revision)
+        stored = await _write(app, name, key, value, expected_revision)
+    _announce(app.slug, name, key)
+    return stored
 
 
 async def _write(app: ActiveApp, collection: str, key: str, value: Any, expected_revision: int | None) -> dict[str, Any]:
@@ -148,7 +188,8 @@ async def delete_record(slug: str, collection: str, key: str, *, expected_revisi
         await session.delete(row)
         await queue_change(session, app, {"event": "record_changed", "collection": name, "key": key,
                                           "change": "delete"})
-        return True
+    _announce(app.slug, name, key)
+    return True
 
 
 async def query_records(slug: str, collection: str, *, where: dict[str, Any] | None = None,

@@ -30,7 +30,7 @@ async def test_workflow_loader_rejects_duplicate_keys_and_escape(tmp_path: Path)
     definition = load_workflow("text_report@1")
     assert definition.output_schema == "text-report.v1"
     screen = load_workflow("screen_document@1")
-    assert screen.output_schema == "collection:documents.document" and screen.app == "documents"
+    assert screen.output_schema == "collection:pages.page" and screen.app == "pages"
     assert "task.context.images@2" in screen.capabilities
     assert len(definition.digest) == 64
     with pytest.raises(ValueError, match="not installed"):
@@ -38,7 +38,7 @@ async def test_workflow_loader_rejects_duplicate_keys_and_escape(tmp_path: Path)
     with pytest.raises(ValueError, match="does not match"):
         await validate_result("text-report.v1", {"title": "Only a title"})
     with pytest.raises(ValueError, match="invalid at body"):
-        await validate_result("collection:documents.document", {"title": "Doc", "body": 3})
+        await validate_result("collection:pages.page", {"title": "Doc", "body": 3})
 
 
 @pytest.mark.asyncio

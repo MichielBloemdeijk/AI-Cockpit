@@ -187,7 +187,8 @@ class RestrictedBrainGateway:
             page = pages.view(await pages.find_page(reference))
         else:
             page = await pages.undo_page_change(reference)
-        output = {"page": page.key, "title": page.title, "summary": page.summary, "url": page.url}
+        output = {"page": page.key, "title": page.title, "summary": page.summary, "url": page.url,
+                  **({"speak": page.note} if page.note else {})}
         if session_id is None or generation is None:
             return {**output, "opened": False}
         try:

@@ -59,7 +59,7 @@ async def diagnose(db, *, now: datetime | None = None, observer=None, live: bool
         TaskPresentation.candidate_type == "terminal_result"))).scalars().all()
     for row in pending:
         facts = row.required_facts_json or {}
-        if ((facts.get("notification") or {}).get("intent")) != "requested":
+        if ((facts.get("notification") or {}).get("intent")) != "requested" or row.said_at is not None:
             continue
         age = now - _utc(row.created_at)
         if age < UNDELIVERED_REQUEST:

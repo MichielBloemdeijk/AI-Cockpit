@@ -17,6 +17,7 @@ PAGE = "<!doctype html><html><head><title>Lineup</title></head><body><h1>4-3-3</
 
 @pytest_asyncio.fixture
 async def installed():
+    service._locks.clear()  # a lock belongs to one event loop
     await install_builtin_apps()
 
 
@@ -44,9 +45,9 @@ def test_edits_apply_only_when_each_matches_one_place() -> None:
     assert generator.apply_edits("a", [{"find": "", "replace": "c"}]) is None
 
 
-def test_a_plain_page_escapes_the_text() -> None:
-    draft = generator.plain_page("Lineup <b>", "First <script>\n\nSecond")
-    assert "<script>" not in draft.html and "&lt;script&gt;" in draft.html and "<p>Second</p>" in draft.html
+def test_edits_can_change_every_match_and_tolerate_whitespace() -> None:
+    assert generator.apply_edits("a b a", [{"find": "a", "replace": "c", "all": True}]) == "c b c"
+    assert generator.apply_edits("<p>one\n  two</p>", [{"find": "one two", "replace": "three"}]) == "<p>three</p>"
 
 
 @pytest.mark.asyncio
@@ -78,6 +79,28 @@ async def test_a_change_that_does_not_apply_rewrites_the_page_once(monkeypatch, 
 
 
 @pytest.mark.asyncio
+async def test_an_edit_keeps_the_title_unless_it_names_a_new_one(monkeypatch, installed) -> None:
+    replies(monkeypatch, {"title": "", "summary": "", "edits": [{"find": "Raya", "replace": "Seaman"}]})
+    draft = await generator.change(Draft("Lineup", "The eleven.", PAGE), "Replace the keeper")
+    assert (draft.title, draft.summary) == ("Lineup", "The eleven.") and "Seaman" in draft.html
+
+
+@pytest.mark.asyncio
+async def test_the_open_page_shows_a_change_is_under_way(monkeypatch, installed) -> None:
+    seen = []
+    async def respond(instructions, content, name, schema):
+        if name == "page_edits":
+            seen.append(await app_platform.get_record("pages", "page_status", created.key))
+            return {"title": "", "summary": "", "edits": [{"find": "Raya", "replace": "Seaman"}]}
+        return page()
+    monkeypatch.setattr(generator, "_respond", respond)
+    created = await service.create_page("Show the lineup")
+    await service.change_page("Replace the keeper", created.key)
+    assert seen[0]["value"]["message"] == "Changing…"
+    assert await app_platform.get_record("pages", "page_status", created.key) is None
+
+
+@pytest.mark.asyncio
 async def test_this_page_is_the_one_last_opened(monkeypatch, installed) -> None:
     replies(monkeypatch, page(title="First"), page(title="Second"),
             {"title": "First", "summary": "", "edits": [{"find": "Raya", "replace": "Seaman"}]})
@@ -102,7 +125,201 @@ async def test_a_stored_script_error_goes_along_with_the_next_change(monkeypatch
 async def test_a_task_result_survives_a_failed_render(monkeypatch, installed) -> None:
     replies(monkeypatch, PageError("no"))
     content = await service.render_task_result("Find the lineup", "Raya in goal.", title="Lineup")
-    assert content["title"] == "Lineup" and "Raya in goal." in content["html"]
+    assert content == {"title": "Lineup", "body": "Raya in goal."}
+
+
+@pytest.mark.asyncio
+async def test_exact_and_long_results_become_text_pages_without_the_model(monkeypatch, installed) -> None:
+    calls = replies(monkeypatch)
+    assert (await service.render_task_result("Goal", "Short.", title="T", exact=True))["body"] == "Short."
+    long = "| a | b |\n" + "| 1 | 2 |\n" * 2000
+    assert (await service.render_task_result("Goal", long, title="T", summary="Numbers."))["body"] == long
+    tall = await service.render_task_result("Goal", "x" * 250_000, title="T")
+    assert len(tall["body"]) == 200_000 and tall["body"].endswith(service.CUT_NOTE)
+    assert not calls
+
+
+@pytest.mark.asyncio
+async def test_a_task_update_to_a_text_page_keeps_it_exact(monkeypatch, installed) -> None:
+    calls = replies(monkeypatch)
+    source = [{"url": "https://example.com", "label": "Example"}]
+    await app_platform.put_record("pages", "page", "doc", {"title": "Doc", "body": "Old.", "sources": source})
+    content = await service.render_task_result("Goal", "New.", title="Doc", record_key="doc")
+    assert content == {"title": "Doc", "body": "New.", "sources": source} and not calls
+    assert (await app_platform.get_record("pages", "page_version", "doc.1"))["value"]["body"] == "Old."
+
+
+TEXT = "# Report\n\n## Prices\n\n| Item | Price |\n|---|---|\n| Tea | 3 |\n\n## Notes\n\nKeep this.\n"
+
+
+def edits(*items):
+    return {"title": "", "summary": "", "edits": [{"all": False, "section": False, **item} for item in items]}
+
+
+@pytest.mark.asyncio
+async def test_a_text_page_is_changed_in_its_markdown_and_undone(monkeypatch, installed) -> None:
+    source = [{"url": "https://example.com", "label": "Example"}]
+    await app_platform.put_record("pages", "page", "doc", {"title": "Report", "body": TEXT, "sources": source})
+    calls = replies(monkeypatch, edits({"find": "| Tea | 3 |", "replace": "| Tea | 4 |"}))
+    await service.change_page("Tea is 4", "doc")
+    record = await app_platform.get_record("pages", "page", "doc")
+    assert "| Tea | 4 |" in record["value"]["body"] and record["value"]["sources"] == source
+    assert [name for name, _ in calls] == ["page_edits"] and "Tea is 4" in calls[0][1]
+    await service.undo_page_change("doc")
+    assert (await app_platform.get_record("pages", "page", "doc"))["value"] == {"title": "Report", "body": TEXT, "sources": source}
+
+
+def test_a_whole_section_is_replaced_without_copying_it() -> None:
+    changed = generator.apply_text_edits(TEXT, [{"find": "## Prices", "replace": "## Prices\n\nGone.", "section": True}])
+    assert changed == "# Report\n\n## Prices\n\nGone.\n\n## Notes\n\nKeep this.\n"
+    assert generator.apply_text_edits(TEXT, [{"find": "## Absent", "replace": "x", "section": True}]) is None
+    assert generator.apply_text_edits(TEXT, [{"find": "## Notes", "replace": "## Notes\n\nNew.", "section": True}]).endswith("New.\n")
+
+
+@pytest.mark.asyncio
+async def test_a_text_edit_that_misses_is_tried_again_then_refused(monkeypatch, installed) -> None:
+    await app_platform.put_record("pages", "page", "doc", {"title": "Report", "body": TEXT})
+    calls = replies(monkeypatch, edits({"find": "absent", "replace": "x"}), edits({"find": "Keep this", "replace": "Changed"}))
+    await service.change_page("Change the note", "doc")
+    assert "absent" in calls[1][1] and "Changed" in (await app_platform.get_record("pages", "page", "doc"))["value"]["body"]
+    replies(monkeypatch, edits({"find": "absent", "replace": "x"}), edits({"find": "absent", "replace": "x"}))
+    with pytest.raises(PageError, match="could not be applied"):
+        await service.change_page("Change the note", "doc")
+
+
+@pytest.mark.asyncio
+async def test_a_short_text_page_can_become_a_visual_page(monkeypatch, installed) -> None:
+    await app_platform.put_record("pages", "page", "doc", {"title": "Report", "body": TEXT})
+    calls = replies(monkeypatch, edits(), page(title="Report"))
+    await service.change_page("Make this a visual page", "doc")
+    value = (await app_platform.get_record("pages", "page", "doc"))["value"]
+    assert [name for name, _ in calls] == ["page_edits", "page"] and "html" in value and "body" not in value
+    await service.undo_page_change("doc")
+    assert (await app_platform.get_record("pages", "page", "doc"))["value"]["body"] == TEXT
+
+
+@pytest.mark.asyncio
+async def test_a_page_holds_exactly_one_kind_of_content(installed) -> None:
+    for value in ({"title": "T"}, {"title": "T", "html": "<p>", "body": "x"}):
+        with pytest.raises(app_platform.RecordError):
+            await app_platform.put_record("pages", "page", "bad", value)
+
+
+LONG = "# Report\n\nOpening words.\n\n" + "".join(f"## Part {n}\n\n" + "Some text here. " * 300 + "\n\n" for n in range(1, 5))
+
+
+async def finished_redesign(key: str) -> None:
+    await asyncio.gather(*[task for name, task in service._redesigns.items() if name == key])
+
+
+@pytest.mark.asyncio
+async def test_a_long_page_is_redesigned_in_the_background_and_undone(monkeypatch, installed) -> None:
+    await app_platform.put_record("pages", "page", "doc", {"title": "Report", "body": LONG})
+    release = asyncio.Event()
+    async def respond(instructions, content, name, schema):
+        if name == "page_edits":
+            return edits()
+        await release.wait()
+        part = content.split("## Part ")[1][0] if "## Part " in content else "opening"
+        return {"html": f"<div class='p{part}'>Designed {part}</div>"}
+    monkeypatch.setattr(generator, "_respond", respond)
+    changed = await service.change_page("Make it visual", "doc")
+    assert changed.note == service.BACKGROUND_NOTE and "doc" in service._redesigns
+    with pytest.raises(PageError, match="still being redesigned"):
+        await service.change_page("Make it visual again", "doc")
+    await asyncio.sleep(0)
+    assert (await app_platform.get_record("pages", "page", "doc"))["value"]["body"] == LONG
+    release.set()
+    await finished_redesign("doc")
+    body = (await app_platform.get_record("pages", "page", "doc"))["value"]["body"]
+    assert body.startswith("# Report\n\nOpening words.") and body.count("```page-html") == 4 and "Designed 3" in body and "Some text here" not in body
+    assert await app_platform.get_record("pages", "page_status", "doc") is None
+    await service.undo_page_change("doc")
+    assert (await app_platform.get_record("pages", "page", "doc"))["value"]["body"] == LONG
+
+
+@pytest.mark.asyncio
+async def test_a_section_that_fails_or_changed_stays_as_it_is(monkeypatch, installed) -> None:
+    monkeypatch.setattr(service, "FAILURE_SHOWN_SECONDS", 0)
+    await app_platform.put_record("pages", "page", "doc", {"title": "Report", "body": LONG})
+    async def respond(instructions, content, name, schema):
+        if name == "page_edits":
+            return edits()
+        if "## Part 2" in content:
+            raise PageError("no")
+        if "## Part 3" in content:
+            async with service._locks["doc"]:  # as a change_page said meanwhile would
+                record = await app_platform.get_record("pages", "page", "doc")
+                await app_platform.put_record("pages", "page", "doc", {**record["value"],
+                    "body": record["value"]["body"].replace("## Part 3", "## Part three")})
+        return {"html": "<div>Designed</div>"}
+    monkeypatch.setattr(generator, "_respond", respond)
+    await service.change_page("Make it visual", "doc")
+    await finished_redesign("doc")
+    body = (await app_platform.get_record("pages", "page", "doc"))["value"]["body"]
+    assert "## Part 2" in body and "## Part three" in body and "## Part 1" not in body
+
+
+def test_sections_share_the_room_left_on_the_page() -> None:
+    assert generator.section_budget("x" * 100_000, 10) == 10_000
+    assert generator.section_budget("x" * 199_000, 10) == generator.MIN_SECTION_BUDGET
+
+
+@pytest.mark.asyncio
+async def test_undo_stops_a_redesign_under_way(monkeypatch, installed) -> None:
+    await app_platform.put_record("pages", "page", "doc", {"title": "Report", "body": LONG})
+    async def respond(instructions, content, name, schema):
+        if name == "page_edits":
+            return edits()
+        await asyncio.sleep(30)
+    monkeypatch.setattr(generator, "_respond", respond)
+    await service.change_page("Make it visual", "doc")
+    await asyncio.sleep(.05)
+    await service.undo_page_change("doc")
+    await asyncio.sleep(.05)
+    assert not service._redesigns
+    assert (await app_platform.get_record("pages", "page", "doc"))["value"]["body"] == LONG
+    assert await app_platform.get_record("pages", "page_status", "doc") is None
+
+
+@pytest.mark.asyncio
+async def test_a_failed_redesign_is_shown_on_the_page(monkeypatch, installed) -> None:
+    monkeypatch.setattr(service, "FAILURE_SHOWN_SECONDS", 0)
+    shown = []
+    set_status = service._set_status
+    async def record_status(key, message):
+        shown.append(message)
+        await set_status(key, message)
+    monkeypatch.setattr(service, "_set_status", record_status)
+    await app_platform.put_record("pages", "page", "doc", {"title": "Report", "body": LONG})
+    async def respond(instructions, content, name, schema):
+        if name == "page_edits":
+            return edits()
+        raise PageError("no")
+    monkeypatch.setattr(generator, "_respond", respond)
+    await service.change_page("Make it visual", "doc")
+    await finished_redesign("doc")
+    assert shown[-1] == "The redesign failed."
+    assert (await app_platform.get_record("pages", "page", "doc"))["value"]["body"] == LONG
+    assert await app_platform.get_record("pages", "page_status", "doc") is None
+
+
+@pytest.mark.asyncio
+async def test_a_long_visual_page_is_rewritten_in_the_background(monkeypatch, installed) -> None:
+    tall = PAGE + "<!--" + "x" * 20_000 + "-->"
+    await app_platform.put_record("pages", "page", "wide", {"title": "Wide", "html": tall})
+    replies(monkeypatch, {"title": "", "summary": "", "edits": [{"find": "absent", "replace": "x"}]}, page(PAGE.replace("Raya", "Seaman")))
+    assert (await service.change_page("Redo it", "wide")).note == service.BACKGROUND_NOTE
+    await finished_redesign("wide")
+    assert "Seaman" in (await app_platform.get_record("pages", "page", "wide"))["value"]["html"]
+
+
+def test_sections_rebuild_the_document_and_skip_what_should_stay() -> None:
+    assert "".join(generator.sections(LONG)) == LONG
+    assert generator.sections(LONG)[1].startswith("## Part 1")
+    assert not generator.worth_designing("## Only a heading\n")
+    assert not generator.worth_designing("## Big\n\n" + "x" * 13_000)
+    assert not generator.worth_designing("## Chart\n\n```page-html\n<svg></svg>\n```\n")
 
 
 @pytest.mark.asyncio
@@ -112,6 +329,13 @@ async def test_a_model_failure_is_safe_to_say(monkeypatch, installed) -> None:
     monkeypatch.setattr(generator.httpx.AsyncClient, "post", down)
     with pytest.raises(PageError, match="could not be made"):
         await service.create_page("Anything")
+
+
+@pytest.mark.asyncio
+async def test_workers_get_a_flat_publish_schema(installed) -> None:
+    from app.services.results.types import PAGE_OUTPUT, publish_schema
+    schema = await publish_schema(PAGE_OUTPUT)
+    assert "oneOf" not in schema and "body" in schema["properties"]
 
 
 def test_drafts_must_be_complete() -> None:
@@ -145,9 +369,9 @@ async def test_a_general_result_is_a_page_by_default_and_a_document_on_request(i
     await finish(worker, document.task.id, await claim(worker, document.task.id), "An essay.")
     async with session_scope() as session:
         apps = {row.task_id: row for row in (await session.execute(select(TaskResult))).scalars().all()}
-    assert apps[page_task.task.id].app_slug == "pages" and apps[document.task.id].app_slug == "documents"
-    stored = await app_platform.get_record("pages", "page", apps[page_task.task.id].record_key)
-    assert "Pixel is cheapest." in stored["value"]["html"]
+    assert apps[page_task.task.id].app_slug == "pages" and apps[document.task.id].app_slug == "pages"
+    stored = await app_platform.get_record("pages", "page", apps[document.task.id].record_key)
+    assert stored["value"]["body"] == "An essay."
 
 
 @pytest.mark.asyncio

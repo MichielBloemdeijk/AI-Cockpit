@@ -1,4 +1,4 @@
-"""Built-in apps (Recipes, Documents), workflows inside packages and record views."""
+"""Built-in apps (Recipes, Pages), workflows inside packages and record views."""
 from __future__ import annotations
 
 import json
@@ -35,11 +35,11 @@ def package_copy(tmp_path: Path, slug: str, edit=None) -> Path:
 async def test_builtin_apps_install_once_enable_their_workflows_and_never_overwrite_newer_versions(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "task_research_enabled", True)
     # conftest installed them, as Cockpit does on start.
-    assert sorted(app.slug for app in await app_platform.list_apps()) == ["documents", "pages", "recipes"]
+    assert sorted(app.slug for app in await app_platform.list_apps()) == ["pages", "recipes"]
     assert await app_platform.install_builtin_apps() == []
     provided = app_platform.installed_workflows()
     assert {name: item.slug for name, item in provided.items()} == {
-        "recipe_from_screen": "recipes", "research_screen": "documents", "screen_document": "documents"}
+        "recipe_from_screen": "recipes", "research_screen": "pages", "screen_document": "pages"}
     # Installed is enabled: no allowlist entry needed.
     assert settings.task_workflow_allowlist == "" or "recipe_from_screen" not in settings.task_workflow_allowlist
     assert {item.id for item in enabled_workflows()} >= {"recipe_from_screen", "research_screen", "screen_document"}
@@ -111,26 +111,26 @@ async def test_a_result_collection_must_require_a_title(tmp_path):
 
 @pytest.mark.asyncio
 async def test_apps_report_the_record_on_screen_with_their_own_token():
-    session = await app_platform.get_active("documents")
+    session = await app_platform.get_active("pages")
     token = app_platform.issue_token(session.slug)
     headers = {"Authorization": f"{app_platform.TOKEN_SCHEME} {token}"}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as http:
-        endpoint = "/api/app-platform/apps/documents/views"
-        assert (await http.post(endpoint, json={"collection": "document", "key": "doc-1"})).status_code == 401
-        assert (await http.post(endpoint, json={"collection": "document", "key": "doc-1"}, headers=headers)).status_code == 204
+        endpoint = "/api/app-platform/apps/pages/views"
+        assert (await http.post(endpoint, json={"collection": "page", "key": "doc-1"})).status_code == 401
+        assert (await http.post(endpoint, json={"collection": "page", "key": "doc-1"}, headers=headers)).status_code == 204
         assert (await http.post("/api/app-platform/apps/recipes/views", json={"collection": "recipe", "key": "r"},
                                 headers=headers)).status_code == 403
         assert (await http.post(endpoint, json={"collection": "nope", "key": "doc-1"}, headers=headers)).status_code == 422
-        assert (await http.post(endpoint, json={"collection": "document", "key": "a/b"}, headers=headers)).status_code == 422
+        assert (await http.post(endpoint, json={"collection": "page", "key": "a/b"}, headers=headers)).status_code == 422
     from datetime import datetime, timedelta, timezone
     view = await app_platform.last_view(datetime.now(timezone.utc) - timedelta(minutes=1))
-    assert (view["app"], view["app_title"], view["collection"], view["key"]) == ("documents", "Documents", "document", "doc-1")
+    assert (view["app"], view["app_title"], view["collection"], view["key"]) == ("pages", "Pages", "page", "doc-1")
     assert await app_platform.last_view(datetime.now(timezone.utc) + timedelta(minutes=1)) is None
 
 
 @needs_browser
 @pytest.mark.asyncio
-@pytest.mark.parametrize("slug", ["recipes", "documents"])
+@pytest.mark.parametrize("slug", ["recipes", "pages"])
 async def test_builtin_packages_pass_their_ui_tests_in_a_real_browser(slug):
     report = await app_platform.check_package(builtin_root() / slug)
     assert report["ok"], report

@@ -1,6 +1,6 @@
 """Generic run/result association, independent of provider and Android.
 
-A result is a record in an installed app (here the built-in Documents app); the
+A result is a record in an installed app (here the built-in Pages app); the
 task keeps a link to it.
 """
 from types import SimpleNamespace
@@ -25,7 +25,7 @@ def test_generic_voice_catalog_advertises_only_its_publication_contract():
     from app.services.jarvis.tool_catalog import get_jarvis_tool_definitions
     for tool in get_jarvis_tool_definitions():
         if tool["name"] in {"dispatch_task", "continue_task"}:
-            # The kind is not the model's choice: agents publish Documents, workflows their own output.
+            # The kind is not the model's choice: agents publish pages, workflows their own output.
             assert set(tool["parameters"]["properties"]["result"]["properties"]) == {"mode", "format", "result_id", "expected_revision"}
         if tool["name"] == "continue_task":
             properties = tool["parameters"]["properties"]
@@ -88,10 +88,10 @@ async def test_general_admission_publish_update_answer_additional_result_and_rep
         with pytest.raises(ValueError, match="conflicts"):
             await task_service.complete(task_id, summary="Document title", final_text="Changed", idempotency_key="publish", **fence)
         first = await result_for(task_id)
-        assert (first.app_slug, first.collection, first.record_key) == ("documents", "document", fence["execution_run_id"])
+        assert (first.app_slug, first.collection, first.record_key) == ("pages", "page", fence["execution_run_id"])
         stored = await record(first)
         assert stored["revision"] == 1 and stored["value"] == {"title": "Document title", "body": "Body"}
-        url = f"/apps/documents?collection=document&key={first.record_key}"
+        url = f"/apps/pages?collection=page&key={first.record_key}"
         assert (await http.post("/api/tasks", json=request)).json()["result_url"] == url
         async with session_scope() as session:
             deliveries = (await session.execute(select(NotificationOutbox).where(NotificationOutbox.task_id == task_id))).scalars().all()
@@ -108,7 +108,7 @@ async def test_general_admission_publish_update_answer_additional_result_and_rep
                 NotificationOutbox.deep_link == f"/tasks/{task_id}"))).scalars().all()
         update = {"mode": "update", "result_id": first.id, "expected_revision": 1}
         edit = await task_service.continue_task(task_id, content="Edit the report", origin="test", idempotency_key="edit", result_request=update)
-        assert edit.run.configuration_json["result"]["kind"] == "collection:documents.document"
+        assert edit.run.configuration_json["result"]["kind"] == "collection:pages.page"
         edit_fence = await claim(worker, task_id)
         await finish(worker, task_id, edit_fence, "Revision two", "edit-done")
         assert (await record(first))["value"]["body"] == "Revision two" and (await record(first))["revision"] == 2
@@ -208,14 +208,14 @@ async def test_an_edit_in_the_app_fences_a_queued_update_and_a_deleted_record_is
     await task_service.continue_task(task_id, content="Shorter", origin="test", idempotency_key="shorter")
     fence = await claim(worker, task_id)
     # The owner edits the record in the app while Jarvis works on it.
-    await app_platform.put_record("documents", "document", result.record_key, {"title": "Mine", "body": "Owner text"},
+    await app_platform.put_record("pages", "page", result.record_key, {"title": "Mine", "body": "Owner text"},
                                   expected_revision=1)
     with pytest.raises(ValueError, match="changed since it was read"):
         await task_service.complete(task_id, summary="Shorter", final_text="Short", idempotency_key="shorter-done", **fence)
     await task_service.complete(task_id, summary="Changed meanwhile", status="failed", idempotency_key="shorter-failed", **fence)
     await worker_coordinator.release_claim(worker.worker_id, fence["attempt_id"], claim_token=fence["claim_token"], writers_stopped=True)
     assert (await record(result))["value"]["body"] == "Owner text"
-    await app_platform.delete_record("documents", "document", result.record_key)
+    await app_platform.delete_record("pages", "page", result.record_key)
     follow_up = await task_service.continue_task(task_id, content="Another thought", origin="test", idempotency_key="after-delete")
     assert "result" not in follow_up.run.configuration_json
     with pytest.raises(ValueError, match="deleted"):
@@ -274,7 +274,7 @@ async def test_publication_delivery_failure_rolls_back_task_writes_and_silent_st
             assert (await session.execute(select(TaskEvent).where(TaskEvent.event_type == "task.completed"))).scalars().all() == []
         assert (await task_service.get_task(task.task.id)).task.status == "running"
         # The record is written before the task commits; the retry links the identical record.
-        assert (await app_platform.get_record("documents", "document", fence["execution_run_id"]))["revision"] == 1
+        assert (await app_platform.get_record("pages", "page", fence["execution_run_id"]))["revision"] == 1
     monkeypatch.setattr(task_notifications, "enqueue_task_notification", original)
     await finish(worker, task.task.id, fence)
     assert (await record(await result_for(task.task.id)))["revision"] == 1
@@ -304,7 +304,7 @@ async def test_workflow_outcome_and_replay_survive_promotion_to_a_general_result
     first = await result_for(args.task_id)
     async with session_scope() as session:
         assert await admission_result_url(session, args.task_id, initial_identity) == \
-            f"/apps/documents?collection=document&key={first.record_key}"
+            f"/apps/pages?collection=page&key={first.record_key}"
     await worker_coordinator.release_claim(worker.worker_id, args.attempt_id, claim_token=args.claim_token, writers_stopped=True)
     await finish(worker, args.task_id, await claim(worker, args.task_id), "New Document", "general-publish")
     assert len(await results_for(args.task_id)) == 2
@@ -358,19 +358,19 @@ async def test_plain_follow_up_revises_the_result_in_place_with_its_current_cont
     await finish(worker, task_id, await claim(worker, task_id), "Use 2 tbsp butter.", "first")
     result = await result_for(task_id)
     # Opening the record in its app tells Jarvis which result "it" is.
-    await app_platform.record_view("documents", "document", result.record_key)
+    await app_platform.record_view("pages", "page", result.record_key)
     accepted = await jarvis_daily_service.accept_text_turn("Edit it", idempotency_key="implicit-edit-log")
     situation = (await jarvis_situation_projector.project(conversation_id=accepted.conversation.id)).payload
     opened = situation["last_opened_result"]
-    assert opened["task_id"] == task_id and opened["app"] == "documents" and opened["title"] == "Document title"
+    assert opened["task_id"] == task_id and opened["app"] == "pages" and opened["title"] == "Document title"
     listed = next(item for item in situation["recent_terminal_tasks"] if item["task_id"] == task_id)
-    assert listed["results"] == [{"title": "Document title", "app": "documents", "collection": "document"}]
+    assert listed["results"] == [{"title": "Document title", "app": "pages", "collection": "page"}]
 
     # Jarvis names no result intent: the follow-up still edits the same record.
     edit = await task_service.continue_task(task_id, content="Use grams instead of tablespoons",
         origin="test", idempotency_key="metric")
     assert edit.run.configuration_json["result"] == {"mode": "update", "result_id": result.id,
-        "expected_revision": 1, "kind": "collection:documents.document"}
+        "expected_revision": 1, "kind": "collection:pages.page"}
     replay = await task_service.continue_task(task_id, content="Use grams instead of tablespoons",
         origin="test", idempotency_key="metric")
     assert replay.run.id == edit.run.id
@@ -423,9 +423,9 @@ async def test_follow_up_without_a_result_stays_answer_only():
 
 @pytest.mark.asyncio
 async def test_a_document_needs_the_documents_app():
-    await app_platform.uninstall("documents")
-    with pytest.raises(ValueError, match="documents app is not installed"):
-        worker = await worker_coordinator.activate(process_identity="no-documents")
+    await app_platform.uninstall("pages")
+    with pytest.raises(ValueError, match="pages app is not installed"):
+        worker = await worker_coordinator.activate(process_identity="no-pages")
         created = await task_service.dispatch(goal="Write", origin_surface="test", idempotency_key="no-app",
             result_request={"mode": "new", "format": "document"})
         await task_service.complete(created.task.id, summary="Title", final_text="Body", idempotency_key="publish",

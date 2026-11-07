@@ -3,7 +3,7 @@ id: screen_document
 version: 1
 instructions: instructions.md
 input_schema: screen-request.v2
-output_schema: collection:document
+output_schema: collection:page
 required_initial_context:
   - screen_images
 capabilities:

@@ -401,7 +401,7 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
         from app.services.results.contract import context_result, maintained_view
         async with session_scope() as session:
             maintained_result = await context_result(session, args.task_id, args.run_id)
-        maintained = await maintained_view(maintained_result, content_limit=128_000)
+        maintained = await maintained_view(maintained_result, content_limit=300_000)
         return {"events": result, "native_research": native_research, "maintained_result": maintained, "next_cursor": next_cursor,
                 "latest_sequence": latest, "has_more": next_cursor < latest}
     raise ValueError("Tool is not allowlisted")

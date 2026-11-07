@@ -19,7 +19,7 @@ from app_packages import staging_path
 @pytest_asyncio.fixture(autouse=True)
 async def without_builtin_apps():
     """These tests start from a platform with no apps; conftest installs the built-in apps."""
-    for slug in ("documents", "pages", "recipes"):
+    for slug in ("pages", "recipes"):
         await app_platform.uninstall(slug)
 
 
@@ -215,3 +215,24 @@ async def test_jarvis_lists_reads_and_opens_installed_apps() -> None:
                                  generation=live_session["generation"])
         assert opened["opened"] is True and opened["delivered_as"] == "screen"
         assert (await reporter)["payload"]["path"] == "/apps/notes"
+
+
+@pytest.mark.asyncio
+async def test_a_watcher_gets_a_record_the_moment_it_changes() -> None:
+    await app_platform.install_package(build())
+    stored = await app_platform.put_record("notes", "note", "a", {"text": "One", "pinned": False})
+    assert (await app_platform.watch_record("notes", "note", "a", revision=stored["revision"], wait_seconds=0))["unchanged"]
+    assert (await app_platform.watch_record("notes", "note", "a", revision=0, wait_seconds=0))["revision"] == 1
+    assert (await app_platform.watch_record("notes", "note", "absent", revision=0, wait_seconds=0))["unchanged"]
+
+    waiting = asyncio.create_task(app_platform.watch_record("notes", "note", "a", revision=1, wait_seconds=5))
+    await asyncio.sleep(.05)
+    saved_at = asyncio.get_running_loop().time()
+    await app_platform.put_record("notes", "note", "a", {"text": "Two", "pinned": False})
+    assert (await asyncio.wait_for(waiting, 1))["value"]["text"] == "Two"
+    assert asyncio.get_running_loop().time() - saved_at < .2
+
+    waiting = asyncio.create_task(app_platform.watch_record("notes", "note", "a", revision=2, wait_seconds=5))
+    await asyncio.sleep(.05)
+    await app_platform.delete_record("notes", "note", "a")
+    assert await asyncio.wait_for(waiting, 1) is None

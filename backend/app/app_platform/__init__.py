@@ -33,6 +33,7 @@ from app.app_platform.records import (
     get_record,
     put_record,
     query_records,
+    watch_record,
 )
 from app.app_platform.runtime import RepairStarter, app_runtime
 from app.app_platform.store import close_apps_engine, ensure_apps_database
@@ -79,6 +80,7 @@ __all__ = [
     "package_file",
     "put_record",
     "query_records",
+    "watch_record",
     "recent_errors",
     "record_error",
     "record_view",

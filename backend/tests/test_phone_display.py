@@ -82,7 +82,7 @@ async def test_show_on_phone_opens_the_result_in_its_app() -> None:
         result, event = await _show_answered(device, live_session, created.task.id, "opened")
         assert result.output["shown"] == "result" and result.output["delivered_as"] == "screen"
         assert "speak" not in result.output
-        assert event["payload"]["path"] == f"/apps/documents?collection=document&key={published.record_key}"
+        assert event["payload"]["path"] == f"/apps/pages?collection=page&key={published.record_key}"
         assert event["payload"]["session_id"] == live_session["id"] and event["payload"]["expires_at"]
         # A replayed call reuses the same request instead of switching twice.
         await _show(live_session, created.task.id)

@@ -9,7 +9,10 @@
  *   await cockpit.ready                       -> { slug, title, version, target }
  *   cockpit.onTarget(function (target) {...}) -- Cockpit opened another record
  *   cockpit.viewing(collection, key)          -- tell Jarvis which record is shown
- *   await cockpit.data.get(collection, key)   -> { key, value, revision } | null
+ *   await cockpit.data.get(collection, key, { unlessRevision, waitSeconds })
+ *         -> { key, value, revision } | null. With unlessRevision (0 for no record) the
+ *         answer waits up to waitSeconds (at most 5) for a change, then is
+ *         { key, revision, unchanged: true }, so watching a record costs almost nothing.
  *   await cockpit.data.put(collection, key, value, { expectedRevision })
  *   await cockpit.data.delete(collection, key, { expectedRevision })
  *   await cockpit.data.query(collection, { where, order, limit }) -> [records]  (at most 200)
@@ -84,7 +87,10 @@
       window.parent.postMessage({ cockpit: "viewing", collection: String(collection), key: String(key) }, "*");
     },
     data: {
-      get: function (collection, key) { return call("data.get", { collection: collection, key: key }); },
+      get: function (collection, key, options) {
+        return call("data.get", { collection: collection, key: key, unlessRevision: options && options.unlessRevision,
+          waitSeconds: options && options.waitSeconds });
+      },
       put: function (collection, key, value, options) {
         return call("data.put", { collection: collection, key: key, value: value,
           expectedRevision: options && options.expectedRevision });

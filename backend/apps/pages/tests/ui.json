@@ -4,32 +4,254 @@
       "name": "lists and searches pages",
       "records": {
         "page": [
-          {"key": "lineup", "value": {"title": "Arsenal lineup", "summary": "The starting eleven.", "html": "<!doctype html><title>Lineup</title><p>Raya</p>"}},
-          {"key": "trip", "value": {"title": "Trip plan", "summary": "Three days in Rome.", "html": "<!doctype html><title>Trip</title><p>Rome</p>"}}
+          {
+            "key": "lineup",
+            "value": {
+              "title": "Arsenal lineup",
+              "summary": "The starting eleven.",
+              "html": "<!doctype html><title>Lineup</title><p>Raya</p>"
+            }
+          },
+          {
+            "key": "trip",
+            "value": {
+              "title": "Trip plan",
+              "summary": "Three days in Rome.",
+              "html": "<!doctype html><title>Trip</title><p>Rome</p>"
+            }
+          }
         ]
       },
       "steps": [
-        {"expect_count": "#pages li", "count": 2},
-        {"fill": "#search", "value": "rome"},
-        {"expect_count": "#pages li", "count": 1},
-        {"click": "#pages button"},
-        {"expect_text": "Trip plan", "selector": "#title"},
-        {"expect_count": "#stage iframe", "count": 1}
+        {
+          "expect_count": "#pages li",
+          "count": 2
+        },
+        {
+          "fill": "#search",
+          "value": "rome"
+        },
+        {
+          "expect_count": "#pages li",
+          "count": 1
+        },
+        {
+          "click": "#pages button"
+        },
+        {
+          "expect_text": "Trip plan",
+          "selector": "#title"
+        },
+        {
+          "expect_count": "#stage iframe",
+          "count": 1
+        }
       ]
     },
     {
       "name": "opens a page from a link and deletes it",
-      "open": {"collection": "page", "key": "lineup"},
+      "open": {
+        "collection": "page",
+        "key": "lineup"
+      },
       "records": {
         "page": [
-          {"key": "lineup", "value": {"title": "Arsenal lineup", "html": "<!doctype html><html><head><title>Lineup</title></head><body><p>Raya</p><script>document.body.dataset.ran = 'yes';</script></body></html>"}}
+          {
+            "key": "lineup",
+            "value": {
+              "title": "Arsenal lineup",
+              "html": "<!doctype html><html><head><title>Lineup</title></head><body><p>Raya</p><script>document.body.dataset.ran = 'yes';</script></body></html>"
+            }
+          }
         ]
       },
       "steps": [
-        {"expect_text": "Arsenal lineup", "selector": "#title"},
-        {"expect_count": "#stage iframe", "count": 1},
-        {"click": "#delete"},
-        {"expect_text": "No pages yet", "selector": "#status"}
+        {
+          "expect_text": "Arsenal lineup",
+          "selector": "#title"
+        },
+        {
+          "expect_count": "#stage iframe",
+          "count": 1
+        },
+        {
+          "click": "#delete"
+        },
+        {
+          "expect_text": "No pages yet",
+          "selector": "#status"
+        }
+      ]
+    },
+    {
+      "name": "shows that a change is under way",
+      "open": {
+        "collection": "page",
+        "key": "lineup"
+      },
+      "records": {
+        "page": [
+          {
+            "key": "lineup",
+            "value": {
+              "title": "Arsenal lineup",
+              "html": "<!doctype html><title>Lineup</title><p>Raya</p>"
+            }
+          }
+        ],
+        "page_status": [
+          {
+            "key": "lineup",
+            "value": {
+              "message": "Changing…"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "expect_text": "Changing…",
+          "selector": "#busy"
+        }
+      ]
+    },
+    {
+      "name": "shows a text page safely, with tables, lists, sources and a visual block",
+      "open": {
+        "collection": "page",
+        "key": "doc"
+      },
+      "records": {
+        "page": [
+          {
+            "key": "doc",
+            "value": {
+              "title": "Markdown",
+              "summary": "Every block type.",
+              "body": "## Heading\n\nSome **bold** and *italic* text with `code` and a [link](https://example.com/a).\n\n- one\n  - nested\n- two\n\n1. first\n2. second\n\n> quoted\n\n| a | b |\n|---|--:|\n| x \\| y | 2 |\n\n```\nblock code\n```\n\n```page-html\n<svg id=\"chart\" width=\"10\" height=\"10\"></svg><script>document.getElementById('chart').dataset.ran = 'yes'; document.body.classList.add('block-ran');</script>\n```\n\n<script>alert(1)</script> [bad](javascript:alert(1))",
+              "sources": [
+                {
+                  "url": "https://example.com/source",
+                  "label": "Example source"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "expect_text": "Markdown",
+          "selector": "#title"
+        },
+        {
+          "expect_text": "Heading",
+          "selector": "h3",
+          "within": "#stage iframe"
+        },
+        {
+          "expect_count": "strong",
+          "count": 1,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_count": "em",
+          "count": 1,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_count": "main > ul:not(#sources) > li",
+          "count": 2,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_count": "li ul li",
+          "count": 1,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_count": "ol li",
+          "count": 2,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_count": "blockquote",
+          "count": 1,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_count": "td",
+          "count": 2,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_text": "x | y",
+          "selector": "td",
+          "within": "#stage iframe"
+        },
+        {
+          "expect_text": "block code",
+          "selector": "pre",
+          "within": "#stage iframe"
+        },
+        {
+          "expect_count": "a[href='https://example.com/a'][target='_blank']",
+          "count": 1,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_count": "a[href^='javascript']",
+          "count": 0,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_text": "<script>alert(1)</script>",
+          "within": "#stage iframe"
+        },
+        {
+          "expect_count": "body.block-ran svg#chart",
+          "count": 1,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_text": "Example source",
+          "selector": "#sources",
+          "within": "#stage iframe"
+        },
+        {
+          "expect_text": "Every block type.",
+          "within": "#stage iframe"
+        }
+      ]
+    },
+    {
+      "name": "does not repeat the title from the body",
+      "open": {
+        "collection": "page",
+        "key": "trip"
+      },
+      "records": {
+        "page": [
+          {
+            "key": "trip",
+            "value": {
+              "title": "Packing checklist",
+              "body": "# Packing checklist\n\n## Clothing\n\n- Socks"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "expect_count": "h2",
+          "count": 0,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_text": "Clothing",
+          "selector": "h3",
+          "within": "#stage iframe"
+        }
       ]
     }
   ]

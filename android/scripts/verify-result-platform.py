@@ -1,6 +1,6 @@
 """Unattended Android acceptance for results kept as app records.
 
-A fixture worker publishes a Document into the Documents app. The phone, paired
+A fixture worker publishes a text page into the Pages app. The phone, paired
 through its real deep link against a disposable password-backed backend behind
 the real Next frontend, must notify without stealing focus, open the record in
 the app from the notification's "Open result" action, show it again after a
@@ -205,7 +205,7 @@ def main():
             report["admission_ms"] = round((time.monotonic() - started) * 1000)
             # The record's key is the run that creates it, so its link is known before publication.
             run_id = client.get(f"/api/tasks/{task_id}").json()["current_run_id"]
-            path = f"/apps/documents?collection=document&key={run_id}"
+            path = f"/apps/pages?collection=page&key={run_id}"
             pairing = client.post("/api/jarvis/devices/pairing-code")
             pairing.raise_for_status()
             # Exercise the real Android link entry point from an unpaired app.
@@ -215,17 +215,23 @@ def main():
             link = "jarvis://pair?" + urlencode({"server": android_url, "code": pairing.json()["code"]})
             # shell quotes preserve the query's ampersand; no permanent credential.
             screen.adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "'" + link + "'", "-p", screen.PACKAGE)
-            screen.wait_for("automatic link persisted", lambda: visible(serial, evidence, "This phone is linked", "link-received"), seconds=30)
+            def linked(name):
+                # Pairing goes on to Android's assistant chooser; Back returns to the app.
+                if visible(serial, evidence, "Default digital assistant app", name):
+                    screen.adb(serial, "shell", "input", "keyevent", "4")
+                    return False
+                return visible(serial, evidence, "This phone is linked", name)
+            screen.wait_for("automatic link persisted", lambda: linked("link-received"), seconds=30)
             screen.adb(serial, "shell", "am", "force-stop", screen.PACKAGE)
             screen.adb(serial, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", "'" + link + "'", "-p", screen.PACKAGE)
-            screen.wait_for("retained linked native app", lambda: visible(serial, evidence, "This phone is linked", "linked"), seconds=30)
+            screen.wait_for("retained linked native app", lambda: linked("linked"), seconds=30)
             assert "Replace phone link" not in screen.adb(serial, "shell", "dumpsys", "activity", "top")
             # The device session opens the app without an owner login, before the record exists.
             open_result(serial, path, clear=True)
-            screen.wait_for("device-authenticated Documents app", lambda: visible(serial, evidence, "Documents", "app"), seconds=60)
+            screen.wait_for("device-authenticated Pages app", lambda: visible(serial, evidence, "Pages", "app"), seconds=60)
             # The saved device credential renews a lost WebView cookie without owner login.
             open_result(serial, path, clear=True)
-            screen.wait_for("cookie renewal without login", lambda: visible(serial, evidence, "Documents", "cookie-renewed"), seconds=60)
+            screen.wait_for("cookie renewal without login", lambda: visible(serial, evidence, "Pages", "cookie-renewed"), seconds=60)
             screen.adb(serial, "shell", "input", "keyevent", "3")
             started = time.monotonic()
             published = client.post(f"/_fixture/publish/{task_id}")
@@ -245,13 +251,13 @@ def main():
             screen.wait_for("notification result content", lambda: visible(serial, evidence,
                 "RESULT-NATIVE-DOCUMENT-READY", "ready"), seconds=30)
             report["publication_to_visible_ms"] = round((time.monotonic() - started) * 1000)
-            record = client.get(f"/api/app-platform/data/documents/document/{run_id}").json()
+            record = client.get(f"/api/app-platform/data/pages/page/{run_id}").json()
             assert record["revision"] == 1
             # Process death: the record shows again and nothing reruns.
             screen.adb(serial, "shell", "am", "force-stop", screen.PACKAGE)
             open_result(serial, path)
             screen.wait_for("reopened record", lambda: visible(serial, evidence, "RESULT-NATIVE-DOCUMENT-READY", "reopened"), seconds=60)
-            assert client.get(f"/api/app-platform/data/documents/document/{run_id}").json() == record
+            assert client.get(f"/api/app-platform/data/pages/page/{run_id}").json() == record
             tap_text(serial, evidence, "External fixture source")
             activity = screen.wait_for("external browser activity", lambda: external_activity(serial, external_url, browser_package), seconds=30)
             # Chrome first resumes a no-display intent dispatcher. Reopening
@@ -270,7 +276,7 @@ def main():
                 assert deep_link == path
             # The app reported the record on screen, so Jarvis knows what "this one" means.
             with sqlite3.connect(db_path.parent / "apps.db") as apps:
-                assert apps.execute("SELECT record_key FROM app_views WHERE app_slug='documents'").fetchone() == (run_id,)
+                assert apps.execute("SELECT record_key FROM app_views WHERE app_slug='pages'").fetchone() == (run_id,)
             report.update(status="pass", android_api=screen.adb(serial, "shell", "getprop", "ro.build.version.sdk"),
                 avd=screen.AVD_NAME, system_image=screen.IMAGE_ID, result_url=path, task_id=task_id,
                 real_deep_link=True, interrupted_link_recovery=True, device_scoped_session=True, no_owner_login=True,

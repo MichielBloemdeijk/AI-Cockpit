@@ -103,7 +103,7 @@ def evidence():
 
 
 def finding():
-    return {"presentation_id":"p1","classification":"complete","fragment_ids":["f1"],"reason":"Verified outcome"}
+    return {"presentation_id":"p1","classification":"complete","fragment_ids":["f1"],"acknowledged":False,"reason":"Verified outcome"}
 
 
 def test_complete_citation_and_playback():
@@ -146,9 +146,9 @@ def test_overlapping_caller_text_does_not_veto_played_speech():
     assert validate_finding(e,finding())["supported"]
 
 
-def test_possibly_unheard_is_not_delivery():
+def test_possibly_unheard_was_still_said():
     e=evidence(); f=finding(); f["classification"]="possibly_unheard"
-    assert validate_finding(e,f)=={"supported":False,"reason":"possibly_unheard"}
+    assert validate_finding(e,f)["supported"]
 
 
 def test_caller_after_complete_outcome_does_not_block_delivery():
@@ -268,45 +268,11 @@ async def test_collection_deduplicates_and_recovery_uses_saved_evidence(monkeypa
     calls=[]
     async def fake(e):
         calls.append(e)
-        return {"outcomes":[{"presentation_id":item["presentation_id"],"classification":"none","fragment_ids":[],"reason":"fixture"}],"flags":[],"promises":[]},{}
+        return {"outcomes":[{"presentation_id":item["presentation_id"],"classification":"none","acknowledged":False,"fragment_ids":[],"reason":"fixture"}],"flags":[],"promises":[]},{}
     monkeypatch.setattr(module,"infer",fake)
     assert await conversation_observer.process_one()
     assert not await conversation_observer.process_one()
     assert len(calls)==1
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("same_generation",[True,False])
-async def test_reason_refresh_does_not_repeat_requested_commentary(monkeypatch,same_generation):
-    live,task,item=await prepared(monkeypatch)
-    async with session_scope() as db:
-        await JarvisDomainRepository(db).append_session_event_once(session_id=live.id,
-            event_type="provider.assistant_update_submitted", payload_json={"presentation_ids":[item["presentation_id"]],"generation":live.generation if same_generation else live.generation-1,
-                "submitted_transcript":__import__("json").dumps({"notification":{"intent":"requested","revision":1}})}, idempotency_key="receipt")
-        result=await task_presentation_service.reserve_in_session(db,session_id=live.id,generation=live.generation,
-            user_owns_floor=False,commentary=True)
-        assert result and result.facts[0]["commentary"] is (not same_generation)
-
-
-@pytest.mark.asyncio
-async def test_a_notes_refresh_does_not_reopen_an_announced_outcome(monkeypatch):
-    # The 2026-11-06 loop: every second receipt was a notes refresh, and the guard
-    # stopped at it, so the same result was announced again and again.
-    live,task,item=await prepared(monkeypatch)
-    pid=item["presentation_id"]
-    async with session_scope() as db:
-        repo=JarvisDomainRepository(db)
-        await repo.append_session_event_once(session_id=live.id,event_type="provider.assistant_update_submitted",
-            payload_json={"presentation_ids":[pid],"generation":live.generation,
-                "submitted_transcript":__import__("json").dumps({"notification":{"intent":"requested","revision":1}})},
-            idempotency_key="announced")
-        await repo.append_session_event_once(session_id=live.id,event_type="provider.assistant_update_submitted",
-            payload_json={"presentation_ids":[pid],"generation":live.generation,
-                "submitted_transcript":__import__("json").dumps({"assistant_notes":"abc","presentation_ids":[pid]})},
-            idempotency_key="notes")
-        result=await task_presentation_service.reserve_in_session(db,session_id=live.id,generation=live.generation,
-            user_owns_floor=False,commentary=True)
-        assert result and result.facts[0]["commentary"] is False
 
 
 @pytest.mark.asyncio
@@ -321,7 +287,7 @@ async def test_delayed_negative_assessment_does_not_refresh_context_after_new_as
         await JarvisDomainRepository(db).append_session_event_once(session_id=live.id,
             event_type="provider.assistant_transcript_delta",payload_json={"delta":"The page is ready.",
             "start_ms":2000,"end_ms":2300,"generation":live.generation},idempotency_key="new-speech")
-    f={"presentation_id":item["presentation_id"],"classification":"none","fragment_ids":[],"reason":"Older window"}
+    f={"presentation_id":item["presentation_id"],"classification":"none","acknowledged":False,"fragment_ids":[],"reason":"Older window"}
     await conversation_observer.apply(jid,{"outcomes":[f],"flags":[],"promises":[]},{})
     async with session_scope() as db:
         p=await db.get(TaskPresentation,item["presentation_id"])
@@ -362,14 +328,102 @@ async def test_user_reaction_is_awaited_and_possibly_unheard_stays_pending(monke
         assert any(f["speaker"]=="user" and "Hold on" in f["text"] for f in jobs[0].input_json["fragments"])
     async def fake(e):
         outcome=next(f for f in e["fragments"] if f["speaker"]=="assistant")
-        return {"outcomes":[{"presentation_id":item["presentation_id"],"classification":"possibly_unheard",
+        return {"outcomes":[{"presentation_id":item["presentation_id"],"classification":"possibly_unheard","acknowledged":False,
             "fragment_ids":[outcome["id"]],"reason":"User asked to hear it after finishing"}],"flags":[],"promises":[]},{}
     monkeypatch.setattr(module,"infer",fake)
     assert await conversation_observer.process_one()
     async with session_scope() as db:
         p=await db.get(TaskPresentation,item["presentation_id"])
-        assert p.state=="pending"
+        assert p.state=="pending" and p.said_at is not None and p.acknowledged_at is None
         assert p.required_facts_json["communication_assessment"]["classification"]=="possibly_unheard"
+
+
+async def spoken_outcome(monkeypatch):
+    """An observation job for a played outcome statement, and its candidate."""
+    from app.services.jarvis import observer as module
+    live,task,item=await prepared(monkeypatch)
+    async with session_scope() as db:
+        row=await db.get(LiveSession,live.id);row.controller_id="owner"
+        await JarvisDomainRepository(db).append_session_event_once(session_id=live.id,event_type="provider.assistant_transcript_delta",
+            payload_json={"delta":"Arsenal are top of the league.","start_ms":500,"end_ms":1500},idempotency_key="outcome")
+    await conversation_observer.ingest(session_id=live.id,generation=live.generation,controller_id="owner",
+        sequence=1,reports=evidence()["playback"])
+    monkeypatch.setattr(module,"now",lambda:now()+timedelta(seconds=7))
+    await conversation_observer.collect()
+    async with session_scope() as db:
+        job=(await db.execute(select(ConversationObservation))).scalars().one()
+        return job.id,job.input_json,item["presentation_id"]
+
+
+def verdict(pid,classification,fragments=(),acknowledged=False):
+    return {"outcomes":[{"presentation_id":pid,"classification":classification,"acknowledged":acknowledged,
+        "fragment_ids":list(fragments),"reason":"test"}],"flags":[],"promises":[]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("acknowledged",[False,True])
+async def test_said_closes_the_update_with_or_without_a_reaction(monkeypatch,acknowledged):
+    job,evidence_,pid=await spoken_outcome(monkeypatch)
+    fragment=next(f["id"] for f in evidence_["fragments"] if f["speaker"]=="assistant")
+    await conversation_observer.apply(job,verdict(pid,"complete",[fragment],acknowledged),{})
+    async with session_scope() as db:
+        p=await db.get(TaskPresentation,pid)
+        assert p.state=="handled" and p.said_at is not None
+        assert (p.acknowledged_at is not None) is acknowledged
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("classification",["none","partial","uncertain"])
+async def test_a_later_verdict_never_unsays_a_result(monkeypatch,classification):
+    job,evidence_,pid=await spoken_outcome(monkeypatch)
+    async with session_scope() as db:
+        p=await db.get(TaskPresentation,pid);p.said_at=now()
+        p.required_facts_json={**p.required_facts_json,"communication_assessment":{"classification":"complete"}}
+    await conversation_observer.apply(job,verdict(pid,classification),{})
+    async with session_scope() as db:
+        p=await db.get(TaskPresentation,pid)
+        assert p.state=="handled" and p.required_facts_json["communication_assessment"]["classification"]=="complete"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prompted",[True,False])
+async def test_missing_telemetry_only_excuses_a_result_jarvis_was_prompted_to_say(monkeypatch,prompted):
+    job,evidence_,pid=await spoken_outcome(monkeypatch)
+    fragment=next(f["id"] for f in evidence_["fragments"] if f["speaker"]=="assistant")
+    async with session_scope() as db:
+        row=await db.get(ConversationObservation,job)
+        row.input_json={**row.input_json,"playback":[]}
+        if prompted:
+            (await db.get(TaskPresentation,pid)).commentary_attempted_at=now()
+    await conversation_observer.apply(job,verdict(pid,"complete",[fragment]),{})
+    async with session_scope() as db:
+        assert (await db.get(TaskPresentation,pid)).state==("handled" if prompted else "pending")
+
+
+@pytest.mark.asyncio
+async def test_none_does_not_erase_an_earlier_finding(monkeypatch):
+    job,evidence_,pid=await spoken_outcome(monkeypatch)
+    async with session_scope() as db:
+        p=await db.get(TaskPresentation,pid)
+        p.required_facts_json={**p.required_facts_json,"communication_assessment":{"classification":"partial"}}
+    await conversation_observer.apply(job,verdict(pid,"none"),{})
+    async with session_scope() as db:
+        p=await db.get(TaskPresentation,pid)
+        assert p.state=="pending" and p.required_facts_json["communication_assessment"]["classification"]=="partial"
+
+
+@pytest.mark.asyncio
+async def test_newer_user_speech_defers_the_verdict_but_not_the_fact_it_was_said(monkeypatch):
+    job,evidence_,pid=await spoken_outcome(monkeypatch)
+    fragment=next(f["id"] for f in evidence_["fragments"] if f["speaker"]=="assistant")
+    async with session_scope() as db:
+        live=(await db.execute(select(LiveSession))).scalars().first()
+        await JarvisDomainRepository(db).append_session_event_once(session_id=live.id,event_type="provider.user_transcript_delta",
+            payload_json={"delta":"Wait","start_ms":1600,"end_ms":2000},idempotency_key="late")
+    await conversation_observer.apply(job,verdict(pid,"complete",[fragment]),{})
+    async with session_scope() as db:
+        p=await db.get(TaskPresentation,pid)
+        assert p.state=="pending" and p.said_at is not None
 
 
 def test_one_fully_played_utterance_establishes_communication():
@@ -404,7 +458,7 @@ async def test_malformed_model_answer_fails_one_job_without_stopping(monkeypatch
 def test_model_handles_resolve_and_unknown_handles_stay_invalid():
     from app.services.jarvis.observer import resolve_handles
     handles={"r1":"p1","a1":"f1"}
-    result=resolve_handles({"outcomes":[{"presentation_id":"r1","classification":"complete","fragment_ids":["a1","a9"],"reason":"x"}],
+    result=resolve_handles({"outcomes":[{"presentation_id":"r1","classification":"complete","acknowledged":False,"fragment_ids":["a1","a9"],"reason":"x"}],
         "flags":[{"kind":"unrecorded_promise","fragment_ids":["a1"],"reason":"y"}],"promises":[]},handles)
     assert result["outcomes"][0]["presentation_id"]=="p1" and result["outcomes"][0]["fragment_ids"]==["f1","a9"]
     assert result["flags"][0]["fragment_ids"]==["f1"]

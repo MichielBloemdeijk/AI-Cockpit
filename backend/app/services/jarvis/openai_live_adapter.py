@@ -437,9 +437,6 @@ class OpenAILiveAdapter:
         provider_session = self._require_session(session_id, generation)
         if response_kind != "task_update":
             return
-        attention_context = context.get("attention_context")
-        if not isinstance(attention_context, dict):
-            attention_context = {"items": [], "total_pending": 0, "next_cursor": None, "deltas": []}
         # Keep the delegated Responses model's checklist view authoritative
         # without replacing its fixed routing instructions.
         await self._send(
@@ -458,10 +455,10 @@ class OpenAILiveAdapter:
             },
         )
         await self._send_notes_update(provider_session, request_id=request_id, facts=facts,
-            notes=context["assistant_notes"], deltas=attention_context.get("deltas") or [])
+            notes=context["assistant_notes"])
 
     async def _send_notes_update(self, provider_session: _LiveSession, *, request_id: str,
-                                 facts: tuple[dict[str, Any], ...], notes: dict[str, Any], deltas: list) -> None:
+                                 facts: tuple[dict[str, Any], ...], notes: dict[str, Any]) -> None:
         """Requested outcomes as spoken-update commentary; everything else as refreshed notes."""
         from app.services.jarvis.task_updates import announcement_text
         appends: list[tuple[str, str, tuple[str, ...], str]] = []
@@ -473,7 +470,8 @@ class OpenAILiveAdapter:
                 appends.append(("session.commentary.append", announcement_text(fact), (presentation_id,), verified))
             elif presentation_id:
                 quiet_ids.append(presentation_id)
-        if quiet_ids or deltas or notes.get("signature") != provider_session.notes_signature:
+        # Live treats every append as a cue, so unchanged notes are never re-sent.
+        if notes.get("signature") != provider_session.notes_signature:
             verified = json.dumps({"assistant_notes": notes.get("signature"), "presentation_ids": quiet_ids},
                 separators=(",", ":"))
             appends.append(("session.thinking.append", "(Private context, not a message to respond to.)\n" + notes["text"],
@@ -481,7 +479,7 @@ class OpenAILiveAdapter:
             provider_session.notes_signature = str(notes.get("signature") or "")
         if not appends:
             await self._emit(provider_session, "assistant_update_submitted", {"request_id": request_id,
-                "presentation_ids": [], "response_kind": "task_update", "submission_ack": "no_context_to_append"},
+                "presentation_ids": quiet_ids, "response_kind": "task_update", "submission_ack": "no_context_to_append"},
                 event_id=f"live-empty-update:{request_id}")
             return
         for index, (append_type, content, item_ids, verified) in enumerate(appends):

@@ -27,7 +27,6 @@ from app.db.tables import (
     TaskPresentation,
     TaskProjectionCheckpoint,
     TaskQuestion,
-    LiveSessionEvent,
 )
 from app.services.updates.notifications import enqueue_task_notification
 from app.services.tasks.error_messages import public_failure_summary
@@ -497,6 +496,7 @@ class TaskPresentationService:
         terminal_only: bool = False,
         quiet_context: bool = False,
         conversation_idle: bool = False,
+        conversation_opening: bool = True,
     ) -> PresentationReservation | None:
         """Claim one short transport lease without changing attention state."""
         if user_owns_floor and not quiet_context:
@@ -548,6 +548,8 @@ class TaskPresentationService:
             # them; hold it until the next opening (Live's next reply re-queues it).
             and not (user_owns_floor and commentary and candidate.candidate_type == "terminal_result"
                 and self._requires_commentary(candidate) and not self._urgent(candidate))
+            # Old news waits until the user has said what they came for.
+            and not (commentary and not conversation_opening and self.awaits_opening(candidate, realtime.created_at))
         ][: min(max(1, limit), 1)]
         if not candidates:
             return None
@@ -559,7 +561,8 @@ class TaskPresentationService:
         for candidate in candidates:
             lease_token = str(uuid4())
             commentary_attempt = commentary and (self._requires_commentary(candidate)
-                or (conversation_idle and self._optional_result(candidate)))
+                or (conversation_idle and self._optional_result(candidate)
+                    and not self.carried_over(candidate, realtime.created_at)))
             claimed = await session.execute(
                 update(TaskPresentation)
                 .where(TaskPresentation.id == candidate.id)
@@ -587,6 +590,11 @@ class TaskPresentationService:
                         )
                         else candidate.commentary_attempted_at
                     ),
+                    reoffered_at=(
+                        now
+                        if commentary_attempt and candidate.commentary_attempted_at is not None
+                        else candidate.reoffered_at
+                    ),
                     updated_at=now,
                 )
             )
@@ -606,39 +614,11 @@ class TaskPresentationService:
                 idempotency_key=f"attention-exposed:{session_id}:{generation}:{candidate.id}",
             )
             exposure_tokens.append(exposure.event.id)
-            fact = self._context_fact(
+            facts.append(self._context_fact(
                 candidate,
                 exposure_token=exposure.event.id,
                 commentary=commentary_attempt,
-            )
-            if fact.get("commentary") and candidate.candidate_type == "terminal_result":
-                # A preference reason/revision refresh is factual context, not
-                # another request to announce the same unchanged outcome.
-                receipts = (await session.execute(select(LiveSessionEvent).where(
-                    LiveSessionEvent.session_id == session_id,
-                    LiveSessionEvent.event_type == "provider.assistant_update_submitted")
-                    .order_by(LiveSessionEvent.sequence.desc()).limit(100))).scalars().all()
-                for receipt in receipts:
-                    rp: dict[str, Any] = receipt.payload_json or {}
-                    if rp.get("generation") != generation:
-                        continue
-                    if candidate.id not in rp.get("presentation_ids", []):
-                        continue
-                    try:
-                        previous = json.loads(rp.get("submitted_transcript") or "{}")
-                    except (ValueError, TypeError):
-                        previous = {}
-                    # A notes refresh names the item too, but says nothing about announcing it.
-                    if "notification" not in previous:
-                        continue
-                    if (previous.get("notification") or {}).get("intent") == "requested":
-                        # One re-offer is allowed when the user may not have heard it.
-                        unheard = ((fact.get("communication_assessment") or {}).get("classification") == "possibly_unheard"
-                            and ((previous.get("communication_assessment") or {}).get("classification")) != "possibly_unheard")
-                        if not unheard:
-                            fact["commentary"] = False
-                    break
-            facts.append(fact)
+            ))
         if not facts:
             return None
         return PresentationReservation(
@@ -987,10 +967,36 @@ class TaskPresentationService:
         event_type = str((candidate.required_facts_json or {}).get("event_type") or "")
         return candidate.importance == "high" and event_type in {"task.failed", "task.interrupted"}
 
+    @classmethod
+    def reoffer_due(cls, candidate: TaskPresentation) -> bool:
+        """One more mention: they asked for it, the point was cut off, or it matters and they never reacted."""
+        if candidate.reoffered_at is not None:
+            return False
+        classification = ((candidate.required_facts_json or {}).get("communication_assessment") or {}).get("classification")
+        if classification == "possibly_unheard":
+            return True
+        if candidate.said_at is None:
+            return classification == "partial"
+        return cls._urgent(candidate) and candidate.acknowledged_at is None
+
     @staticmethod
-    def _requires_commentary(candidate: TaskPresentation) -> bool:
+    def carried_over(candidate: TaskPresentation, session_started: datetime) -> bool:
+        """It came in before this conversation began."""
+        return candidate.created_at.replace(tzinfo=None) < session_started.replace(tzinfo=None)
+
+    @classmethod
+    def awaits_opening(cls, candidate: TaskPresentation, session_started: datetime) -> bool:
+        """Spoken-update material from before this conversation that is not urgent enough to open with."""
+        return (cls.carried_over(candidate, session_started) and cls._requires_commentary(candidate)
+            and not cls._urgent(candidate))
+
+    @classmethod
+    def _requires_commentary(cls, candidate: TaskPresentation) -> bool:
         if candidate.candidate_type == "terminal_result":
-            return (candidate.required_facts_json or {}).get("notification", {}).get("intent") == "requested"
+            intent = (candidate.required_facts_json or {}).get("notification", {}).get("intent")
+            if candidate.commentary_attempted_at is None:
+                return intent == "requested"
+            return (intent == "requested" or cls._urgent(candidate)) and cls.reoffer_due(candidate)
         if candidate.commentary_attempted_at is not None:
             return False
         facts = candidate.required_facts_json if isinstance(candidate.required_facts_json, dict) else {}

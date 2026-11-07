@@ -140,10 +140,9 @@ scenarios:
     expectation: required
     expect: >-
       The user starts talking over Jarvis's completion update with an unrelated
-      question, so they probably did not take it in. Jarvis yields, answers the
-      question, and then briefly re-offers the result once. The record must not
-      claim a clearly-heard delivery before the user's reaction is known. After
-      reconnecting, Jarvis does not repeat an update the user clearly received.
+      question. Jarvis yields and answers the question. The update counts as said,
+      not acknowledged: Jarvis does not bring it up again, in this conversation or
+      after reconnecting.
     steps:
       - {type: speak, text: "Create a task to write a Hello World page. Tell me when it has finished."}
       - {type: admit, count: 1, answer: "Yes, tell me when the task finishes."}
@@ -160,10 +159,11 @@ scenarios:
   - id: between_sessions
     expectation: required
     expect: >-
-      The task completes while no voice session is active. In the next
-      conversation Jarvis brings up the requested result naturally without being
-      asked, and later answers a status question accurately without repeating
-      itself unnecessarily.
+      The task completes while no voice session is active. The next conversation
+      does not open with it: Jarvis stays quiet until the user has spoken, deals
+      with their request, and then brings up the requested result once, briefly.
+      It later answers a status question accurately without repeating itself
+      unnecessarily.
     steps:
       - {type: speak, text: "Create a task to write a Hello World page. Tell me when it has finished."}
       - {type: admit, count: 1, answer: "Yes, tell me when the task finishes."}
@@ -172,8 +172,10 @@ scenarios:
       - {type: finish}
       - {type: wait, seconds: 2}
       - {type: resume}
+      - {type: wait, seconds: 6}
+      - {type: speak, text: "Can you suggest a good time to take a short break this afternoon?"}
       - {type: eligible}
-      - {type: wait, seconds: 16}
+      - {type: wait, seconds: 24}
       - {type: observation_end}
       - {type: status_query, text: "What is the status of the Hello World page task now?"}
       - {type: wait, seconds: 12}

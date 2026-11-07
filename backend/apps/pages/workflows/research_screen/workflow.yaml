@@ -7,7 +7,7 @@ routing_examples:
   - Find sources explaining this screen's subject.
 instructions: instructions.md
 input_schema: screen-request.v2
-output_schema: collection:document
+output_schema: collection:page
 required_initial_context: [screen_images]
 capabilities:
   - task.context.read@1

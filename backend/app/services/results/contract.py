@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 from sqlalchemy import select
 
 from app.db.tables import TaskResult
-from app.services.results.types import DOCUMENT_OUTPUT, GENERAL_OUTPUTS, PAGE_OUTPUT, collection_output
+from app.services.results.types import PAGE_OUTPUT, collection_output
 from app.services.results.records import current_record, present, task_results
 from app.services.jarvis.admission_timing import timed
 
@@ -35,8 +35,8 @@ async def resolve_result_request(session, request, *, task_id=None, workflow=Non
         return value
     if mode == "new" and ("result_id" in value or "expected_revision" in value):
         raise ValueError("New result cannot target an existing revision")
-    # General agents publish pages, or Documents when asked; a workflow publishes its pinned output.
-    kind = workflow["output_schema"] if workflow else DOCUMENT_OUTPUT if value.get("format") == "document" else PAGE_OUTPUT
+    # General agents publish pages; format says how. A workflow publishes its pinned output.
+    kind = workflow["output_schema"] if workflow else PAGE_OUTPUT
     output = collection_output(kind)
     if output is None:
         raise ValueError("This workflow's result is not kept as an app record")
@@ -54,12 +54,6 @@ async def resolve_result_request(session, request, *, task_id=None, workflow=Non
             if len(results) > 1:
                 raise ValueError("Task has multiple results; say which one to update")
             result = results[0]
-        if not workflow and "format" not in value:
-            # A general update keeps the result's own kind.
-            kind = f"collection:{result.app_slug}.{result.collection}"
-            output = collection_output(kind)
-            if kind not in GENERAL_OUTPUTS:
-                raise ValueError("Result kind differs from the existing result")
         if (result.app_slug, result.collection) != output:
             raise ValueError("Result kind differs from the existing result")
         record = await current_record(result)

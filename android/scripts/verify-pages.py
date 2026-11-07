@@ -5,8 +5,9 @@ Installs the debug APK as the default assistant, pairs it with a disposable
 backend behind the real Next frontend and puts Android Settings in front. The real
 create_page tool, with a scripted model, must open a page over Settings. A
 change_page and an undo must then show on that open page within seconds, in the
-same activity, with no second launch. The Live session row stands in for a connected
-call: no models or paid calls.
+same activity, with no second launch. A text page with a visual block must open and
+take a change the same way. The Live session row stands in for a connected call: no
+models or paid calls.
 """
 from __future__ import annotations
 
@@ -38,6 +39,8 @@ screen = results.screen
 SETTINGS = "com.android.settings/"
 WEBVIEW = f"{screen.PACKAGE}/.web.JarvisWebViewActivity"
 FIRST, CHANGED = "PAGE-FIRST-VERSION", "PAGE-CHANGED-VERSION"
+TEXT, TEXT_CHANGED, BLOCK = "PAGE-TEXT-VERSION", "PAGE-TEXT-CHANGED", "PAGE-VISUAL-BLOCK"
+TEXT_BODY = f"## {TEXT}\n\n| Item | Price |\n|---|---:|\n| Tea | 3 |\n\n```page-html\n<svg width=\"200\" height=\"40\" role=\"img\" aria-label=\"{BLOCK}\"><text x=\"4\" y=\"24\" fill=\"#e8eaf0\">{BLOCK}</text></svg>\n```\n"
 HTML = ('<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>Acceptance</title></head><body><h1>{FIRST}</h1></body></html>")
 
@@ -163,8 +166,24 @@ def main() -> None:
         report["checks"]["undone"] = {"tool_output": output, "resumed": resumed()}
         assert resumed() == activity, (activity, resumed())
 
-        screen.adb(serial, "shell", "input", "keyevent", "4")
-        screen.wait_for("Back returns to Settings", lambda: SETTINGS in resumed(), seconds=20)
+        client.put("/api/app-platform/data/pages/page/acceptance-text",
+                   json={"value": {"title": "Text acceptance", "body": TEXT_BODY}}).raise_for_status()
+        output = tool("show_page", "acceptance-text", None, page_reference="acceptance-text")
+        screen.wait_for("the text page showing", lambda: results.visible(serial, evidence, TEXT, "text"), seconds=30)
+        screen.wait_for("its visual block", lambda: results.visible(serial, evidence, BLOCK, "block"), seconds=10)
+        started = time.monotonic()
+        tool("change_page", "acceptance-text-change", {"title": "", "summary": "",
+            "edits": [{"find": f"## {TEXT}", "replace": f"## {TEXT_CHANGED}", "all": False, "section": False}]},
+            instruction="Change the heading", page_reference="acceptance-text")
+        screen.wait_for("the change on the text page", lambda: results.visible(serial, evidence, TEXT_CHANGED, "text-changed"), seconds=20)
+        report["checks"]["text_changed"] = {"seconds": round(time.monotonic() - started, 1), "resumed": resumed()}
+
+        def back_to_settings() -> bool:  # each page Jarvis opened is one Back
+            if SETTINGS in resumed():
+                return True
+            screen.adb(serial, "shell", "input", "keyevent", "4")
+            return False
+        screen.wait_for("Back returns to Settings", back_to_settings, seconds=20)
         report["status"] = "passed"
     finally:
         (evidence / "report.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")

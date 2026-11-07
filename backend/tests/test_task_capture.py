@@ -200,7 +200,7 @@ async def test_captured_workflow_admission_waits_for_upload_and_targets_event(mo
         tool_args = SimpleNamespace(
             task_id=created.task.id, run_id=claim.task.execution_run_id,
             attempt_id=claim.task.attempt_id, claim_token=claim.task.claim_token,
-            workflow_schema="collection:documents.document",
+            workflow_schema="collection:pages.page",
         )
         image_result = await _image_result({}, tool_args)
         assert base64.b64decode(next(item["data"] for item in image_result["content"] if item["type"] == "image")) == jpeg
@@ -217,9 +217,9 @@ async def test_captured_workflow_admission_waits_for_upload_and_targets_event(mo
         }, tool_args)) == published
         async with session_scope() as session:
             published = (await session.execute(select(TaskResult).where(TaskResult.task_id == created.task.id))).scalar_one()
-        stored = await app_platform.get_record("documents", "document", published.record_key)
+        stored = await app_platform.get_record("pages", "page", published.record_key)
         assert stored["revision"] == 1 and stored["value"]["body"] == "The screen shows a visible marker."
-        result_url = f"/apps/documents?collection=document&key={published.record_key}"
+        result_url = f"/apps/pages?collection=page&key={published.record_key}"
         await task_presentation_service.sync_candidates()
         async with session_scope() as session:
             notifications = list((await session.execute(select(NotificationOutbox).where(

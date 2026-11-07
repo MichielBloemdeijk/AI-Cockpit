@@ -25,7 +25,7 @@ from app_packages import staging_path
 @pytest_asyncio.fixture(autouse=True)
 async def without_builtin_apps():
     """These tests start from a platform with no apps; conftest installs the built-in apps."""
-    for slug in ("documents", "pages", "recipes"):
+    for slug in ("pages", "recipes"):
         await app_platform.uninstall(slug)
 
 

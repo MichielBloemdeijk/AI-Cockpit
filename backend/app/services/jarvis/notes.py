@@ -17,6 +17,7 @@ from app.db.tables import AssistantPromise, LiveSession, Task, TaskPresentation
 from app.services.tasks.vocabulary import WAITING_TO_RUN_STATUSES, TaskStatus
 from app.services.jarvis.task_updates import TERMINAL_WORDS
 from app.services.orchestration.visibility import live_context_visible, visible_attention
+from app.services.updates.presentations import task_presentation_service
 
 RECENTLY_TOLD = timedelta(hours=12)
 RECENTLY_TOLD_LIMIT = 5
@@ -75,7 +76,8 @@ def waiting_line(row: TaskPresentation, now: datetime, session_start: datetime |
     facts = row.required_facts_json or {}
     goal = clean(facts.get("goal"), 90)
     if row.candidate_type == "question":
-        return f'- The task "{goal}" asks them: "{clean(facts.get("question"))}" (waiting for their answer).'
+        line = f'- The task "{goal}" asks them: "{clean(facts.get("question"))}" (waiting for their answer).'
+        return line + " You already asked; leave it until they respond." if row.commentary_attempted_at else line
     if row.candidate_type == "reminder":
         return f'- Reminder due: {clean(facts.get("summary") or goal)}.'
     if row.candidate_type == "progress":
@@ -83,20 +85,22 @@ def waiting_line(row: TaskPresentation, now: datetime, session_start: datetime |
     finished_at = parse_time(facts.get("completed_at"))
     word = TERMINAL_WORDS.get(str(facts.get("event_type")), "finished")
     line = f'- "{goal}" {word} {ago(finished_at, now)}: {clean(facts.get("summary"), RESULT_SUMMARY_LIMIT)}'
-    if session_start and finished_at and finished_at < session_start:
+    carried_over = bool(session_start and finished_at and finished_at < session_start)
+    if carried_over:
         line += " (while you were not talking)"
     intent = ((facts.get("notification") or {}).get("intent")) or "discretionary"
     line += {"requested": " They asked to be told.",
         "suppressed": " They asked you not to announce it; answer if they ask.",
-        "discretionary": " No notification request; mention it if it is useful to them."}[intent]
-    assessment = facts.get("communication_assessment") or {}
-    if assessment.get("classification") == "possibly_unheard" and intent != "suppressed":
-        line += (" You already said it, but they may not have heard it (they talked over it or asked to hear it later)."
-            " If it is still relevant, re-offer it briefly, once, at a natural opening.")
-    elif assessment.get("classification") == "complete":
-        line += " You already told them. Do not repeat it unless they ask."
-    elif assessment.get("classification") == "partial":
-        line += " You started telling them but did not finish."
+        "discretionary": " They did not ask to be told; bring it up only if it bears on what they are doing now."}[intent]
+    classification = (facts.get("communication_assessment") or {}).get("classification")
+    if intent == "suppressed":
+        pass
+    elif task_presentation_service.reoffer_due(row):
+        line += {"possibly_unheard": " You said it, but they asked to hear it again or later. Say it once more at a natural opening.",
+            "partial": " You were cut off before the point came across. Finish it once at a natural opening if it still matters."
+        }.get(classification, " You said it and they did not react. It matters, so say it once more at a natural opening.")
+    elif carried_over and intent == "requested":
+        line += " Let them say what they came for first, then tell them once."
     if facts.get("event_type") in {"task.failed", "task.interrupted"} and task_status in WAITING_TO_RUN_STATUSES | {TaskStatus.running}:
         line += " A retry is already running; when you tell them about the failure, mention briefly that you are retrying."
     return line
@@ -108,6 +112,18 @@ def open_question_line(row: TaskPresentation) -> str:
         "Background is checking whether it can decide this itself; if the user brings it up, ask them.")
 
 
+def already_raised(row: TaskPresentation) -> bool:
+    """Said or prompted, with nothing owed: from here on it waits for the user to ask."""
+    return (row.candidate_type in {"terminal_result", "reminder"} and bool(row.said_at or row.commentary_attempted_at)
+        and not task_presentation_service.reoffer_due(row))
+
+
+def told_line(row: TaskPresentation, now: datetime) -> str:
+    facts = row.required_facts_json or {}
+    moment = row.handled_at or row.said_at or row.commentary_attempted_at
+    return f'- {ago(utc(moment), now)}: "{clean(facts.get("goal"), 90)}" - {clean(facts.get("summary"), RESULT_SUMMARY_LIMIT)}'
+
+
 async def render(db, *, session_id: str, now: datetime | None = None) -> dict:
     """Plain-language notes plus a signature that changes only when the facts change."""
     now = now or datetime.now(timezone.utc)
@@ -116,6 +132,9 @@ async def render(db, *, session_id: str, now: datetime | None = None) -> dict:
     session_start = utc(session.created_at) if session else None
     pending = list((await db.execute(select(TaskPresentation).where(TaskPresentation.state == "pending")
         .where(live_context_visible()).order_by(TaskPresentation.created_at))).scalars().all())
+    raised = [row for row in pending if already_raised(row)
+        and utc(row.said_at or row.commentary_attempted_at) >= now - RECENTLY_TOLD][:RECENTLY_TOLD_LIMIT]
+    pending = [row for row in pending if not already_raised(row)]
     told = list((await db.execute(select(TaskPresentation).where(TaskPresentation.state == "handled",
             TaskPresentation.candidate_type == "terminal_result", TaskPresentation.handled_at >= now - RECENTLY_TOLD)
         .order_by(TaskPresentation.handled_at.desc()).limit(RECENTLY_TOLD_LIMIT))).scalars().all())
@@ -140,14 +159,14 @@ async def render(db, *, session_id: str, now: datetime | None = None) -> dict:
     if promises:
         lines.append("You promised:")
         lines += [f'- "{clean(p.text)}" ({ago(utc(p.created_at), now)}). Keep it when the moment comes.' for p in promises]
-    if told:
-        lines.append("Already told them (no need to repeat unless asked):")
-        lines += [f'- {ago(utc(row.handled_at), now)}: "{clean((row.required_facts_json or {}).get("goal"), 90)}" - '
-            f'{clean((row.required_facts_json or {}).get("summary"), RESULT_SUMMARY_LIMIT)}' for row in told]
+    if raised or told:
+        lines.append("Already told them (do not bring it up again unless they ask):")
+        lines += [told_line(row, now) for row in raised + told]
     signature = sha256(json.dumps({
         "pending": [(r.id, r.source_task_event_id, ((r.required_facts_json or {}).get("notification") or {}).get("intent"),
-            ((r.required_facts_json or {}).get("communication_assessment") or {}).get("classification")) for r in pending],
-        "promises": [(p.id, p.status) for p in promises], "told": [r.id for r in told],
+            ((r.required_facts_json or {}).get("communication_assessment") or {}).get("classification"),
+            bool(r.commentary_attempted_at)) for r in pending],
+        "promises": [(p.id, p.status) for p in promises], "told": [r.id for r in raised + told],
         "checking": [r.id for r in checking], "statuses": sorted(statuses.items()),
         "follow_ups": [(t.id, t.status) for t in follow_ups]}).encode()).hexdigest()[:16]
     return {"text": "\n".join(lines), "signature": signature}

@@ -123,7 +123,7 @@ def main() -> None:
             from app.services.tasks.worker_coordinator import worker_coordinator
             from sqlalchemy import select
             created = await task_service.dispatch(goal="Write a short packing list", origin_surface="test",
-                idempotency_key="show-on-phone-acceptance", result_request={"mode": "new", "format": "document"})
+                idempotency_key="show-on-phone-acceptance", result_request={"mode": "new"})
             # A fixture worker publishes the Document the way a real run does.
             worker = await worker_coordinator.activate(process_identity="show-on-phone-fixture-worker")
             claim = (await worker_coordinator.claim_next(worker.worker_id)).task
@@ -164,7 +164,7 @@ def main() -> None:
         screen.wait_for("Jarvis switched to the result", lambda: WEBVIEW in resumed(), seconds=20)
         log = screen.adb(serial, "logcat", "-d", "-s", "JarvisPhoneDisplay:*")
         assert f"opened {path}" in log, log
-        screen.wait_for("the Documents app showing the record", lambda: results.visible(
+        screen.wait_for("the Pages app showing the record", lambda: results.visible(
             serial, evidence, "PACKING-LIST-READY", "shown"), seconds=60)
         report["checks"]["unlocked"] = {"tool_output": output, "resumed": resumed(), "path": path}
         screen.adb(serial, "shell", "input", "keyevent", "4")
