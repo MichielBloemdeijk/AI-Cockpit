@@ -64,6 +64,7 @@ class VoiceSessionAdapter(Protocol):
         context: dict[str, Any],
         on_event: ProviderEventHandler,
         sdp_offer: str | None = None,
+        data_channel_id: int | None = None,
     ) -> VoiceSessionConnection: ...
 
     async def send_user_text(
@@ -159,6 +160,7 @@ class FakeVoiceSessionAdapter:
         context: dict[str, Any],
         on_event: ProviderEventHandler,
         sdp_offer: str | None = None,
+        data_channel_id: int | None = None,
     ) -> VoiceSessionConnection:
         self._handlers[(session_id, generation)] = on_event
         await self.inject(

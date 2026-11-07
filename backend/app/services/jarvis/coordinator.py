@@ -1305,6 +1305,7 @@ class JarvisCoordinator:
         controller_id: str,
         adapter_name: str = "fake",
         sdp_offer: str | None = None,
+        data_channel_id: int | None = None,
         client_context: object | None = None,
         activation_context: object | None = None,
     ) -> ControllerBootstrap:
@@ -1514,6 +1515,7 @@ class JarvisCoordinator:
                 context=context,
                 on_event=self.handle_provider_event,
                 sdp_offer=sdp_offer,
+                data_channel_id=data_channel_id,
             )
         except Exception as exc:
             self._tombstone_activation_ids(record.id, record.generation)

@@ -155,7 +155,7 @@ class CockpitApi(private val store: CredentialStore, private val client: OkHttpC
     }
 
     suspend fun createLiveCall(offer: String, wakeScore: Float? = null, activationId: String? = null,
-                               lockState: String? = null): LiveCall {
+                               lockState: String? = null, dataChannelId: Int? = null): LiveCall {
         val observedAt = Instant.now()
         val timeZone = ZoneId.systemDefault()
         val clientContext = JSONObject()
@@ -169,6 +169,7 @@ class CockpitApi(private val store: CredentialStore, private val client: OkHttpC
             .put("client_context", clientContext)
             .put("sdp_offer", offer)
         lockState?.let { payload.put("lock_state", it) }
+        dataChannelId?.let { payload.put("data_channel_id", it) }
         val activation = JSONObject()
             .put("source", if (wakeScore == null) "system" else "wake_word")
             .put("activation_id", activationId ?: UUID.randomUUID().toString())

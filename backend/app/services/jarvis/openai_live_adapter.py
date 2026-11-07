@@ -222,13 +222,14 @@ class OpenAILiveAdapter:
         context: dict[str, Any],
         on_event: ProviderEventHandler,
         sdp_offer: str | None = None,
+        data_channel_id: int | None = None,
     ) -> VoiceSessionConnection:
         observer = self.traffic_observer
         if observer:
             observer.connect_requested(session_id=session_id, generation=generation)
         try:
             return await self._connect(session_id=session_id, generation=generation, context=context,
-                                       on_event=on_event, sdp_offer=sdp_offer)
+                                       on_event=on_event, sdp_offer=sdp_offer, data_channel_id=data_channel_id)
         except Exception as error:
             if observer:
                 observer.connect_failed(session_id=session_id, generation=generation, error=error)
@@ -242,6 +243,7 @@ class OpenAILiveAdapter:
         context: dict[str, Any],
         on_event: ProviderEventHandler,
         sdp_offer: str | None,
+        data_channel_id: int | None = None,
     ) -> VoiceSessionConnection:
         api_key = settings.openai_api_key.strip()
         if not api_key:
@@ -263,6 +265,7 @@ class OpenAILiveAdapter:
             api_key=api_key,
             sdp_offer=sdp_offer,
             session_config=session_configuration,
+            data_channel_id=data_channel_id,
         )
         provider_call_finished = time.monotonic()
         provider_session_id, sdp_answer = self._parse_creation_response(created)
@@ -1516,14 +1519,19 @@ class OpenAILiveAdapter:
         return backend_policy(router_prompt)
 
     async def _default_session_creator(
-        self, *, api_key: str, sdp_offer: str, session_config: dict[str, Any]
+        self, *, api_key: str, sdp_offer: str, session_config: dict[str, Any],
+        data_channel_id: int | None = None,
     ) -> dict[str, Any]:
         client = await self._shared_http_client()
+        transport: dict[str, Any] = {"type": "webrtc", "sdp": sdp_offer}
+        if data_channel_id is not None:
+            # WARP: the client pre-negotiated its event channel with this id.
+            transport["dcid"] = data_channel_id
         connection = _ConnectionTrace()
         response = await client.post(
             f"{settings.openai_live_base_url.rstrip('/')}/live/sessions",
             headers={"Authorization": f"Bearer {api_key}"},
-            json={"session": session_config, "transport": {"type": "webrtc", "sdp": sdp_offer}},
+            json={"session": session_config, "transport": transport},
             extensions={"trace": connection},
         )
         priority_rejection = None
@@ -1541,7 +1549,7 @@ class OpenAILiveAdapter:
                 response = await client.post(
                     f"{settings.openai_live_base_url.rstrip('/')}/live/sessions",
                     headers={"Authorization": f"Bearer {api_key}"},
-                    json={"session": fallback, "transport": {"type": "webrtc", "sdp": sdp_offer}},
+                    json={"session": fallback, "transport": transport},
                     extensions={"trace": connection},
                 )
         if response.status_code != 201:
@@ -1658,9 +1666,9 @@ class ClientDelegatingLiveAdapter(OpenAILiveAdapter):
             self._client_delegation = router
         return self._client_delegation
 
-    async def _create_client_session(self, *, api_key, sdp_offer, session_config):
+    async def _create_client_session(self, *, api_key, sdp_offer, session_config, data_channel_id=None):
         return await self.client_delegation.create_session(
-            api_key=api_key, sdp_offer=sdp_offer, session_config=session_config)
+            api_key=api_key, sdp_offer=sdp_offer, session_config=session_config, data_channel_id=data_channel_id)
 
     async def _handle_event(self, provider_session, outer):
         await self.client_delegation.handle_event(provider_session, outer)

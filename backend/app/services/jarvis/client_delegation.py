@@ -159,7 +159,7 @@ class ClientDelegation:
             "response_kind": "task_update", "submission_ack": "backend_context_only"},
             event_id=f"client-private-context:{kwargs['request_id']}")
 
-    async def create_session(self, *, api_key, sdp_offer, session_config):
+    async def create_session(self, *, api_key, sdp_offer, session_config, data_channel_id=None):
         config = deepcopy(session_config)
         router = config["delegation"]["responses"]
         router["instructions"] += CLARIFICATION_POLICY
@@ -172,7 +172,8 @@ class ClientDelegation:
             "current state, check the backend before answering. A queued task has not necessarily started; "
             "an acknowledgment or admission is not evidence that work has begun."
         )
-        created = await self.original_creator(api_key=api_key, sdp_offer=sdp_offer, session_config=config)
+        created = await self.original_creator(api_key=api_key, sdp_offer=sdp_offer, session_config=config,
+                                              data_channel_id=data_channel_id)
         provider_id = created["session"]["id"]
         self.configs[provider_id] = router
         # The normal host records the pre-transform configuration before the

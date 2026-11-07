@@ -48,7 +48,7 @@ class LocalAudioFixtureActivity : Activity() {
 private class LocalPeerTransport(private val store: CredentialStore, private val api: CockpitApi,
     private val peer: String) : LiveCallTransport {
     private val client = OkHttpClient.Builder().callTimeout(java.time.Duration.ofSeconds(10)).build()
-    override suspend fun createCall(offer: String, wakeScore: Float?, activationId: String): LiveCall = withContext(Dispatchers.IO) {
+    override suspend fun createCall(offer: String, wakeScore: Float?, activationId: String, dataChannelId: Int?): LiveCall = withContext(Dispatchers.IO) {
         val answer = post("$peer/offer", JSONObject().put("sdp", offer)).getString("sdp")
         ensureActive()
         val payload = JSONObject().put("controller_id", store.deviceId).put("provider_adapter", "fake")

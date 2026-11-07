@@ -24,6 +24,11 @@ import nl.sander.aicockpit.jarvis.wake.WakeMicrophone
 import org.json.JSONObject
 import java.util.UUID
 
+private class SpareController(
+    val controller: LiveController,
+    val factory: (android.content.Context, CockpitApi) -> LiveController,
+)
+
 /** The only Android owner of wake recording, WebRTC capture and playback. */
 class JarvisAudioService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -34,6 +39,8 @@ class JarvisAudioService : Service() {
     private var wakeJob: Job? = null
     private var connectionJob: Job? = null
     private var live: LiveController? = null
+    /** An idle controller kept for the next wake: building WebRTC costs startup time. */
+    private var spare: SpareController? = null
     private var removing = false
     private var foreground = false
     private var previousRelease: CompletableDeferred<Unit>? = null
@@ -114,8 +121,29 @@ class JarvisAudioService : Service() {
         live?.stopAudio()
         wakeJob?.cancelAndJoin(); wakeJob = null
         previous?.join(); connectionJob = null
-        live?.let { it.disconnect(); it.close() }
+        live?.let { controller ->
+            controller.disconnect()
+            spare?.controller?.close()
+            spare = SpareController(controller, application.liveControllerFactory)
+        }
         live = null
+    }
+
+    /** The kept controller if it still matches the current factory (fixtures swap it), else a new one. */
+    private fun takeController(): LiveController {
+        val factory = application.liveControllerFactory
+        val kept = spare
+        spare = null
+        if (kept != null && kept.factory === factory) return kept.controller
+        kept?.controller?.close()
+        return factory(this, CockpitApi(store))
+    }
+
+    private fun prepareController() {
+        if (spare == null) {
+            val factory = application.liveControllerFactory
+            spare = SpareController(factory(this, CockpitApi(store)), factory)
+        }
     }
 
     private fun listen(activationId: String, wakeScore: Float?, assistantVisible: Boolean) {
@@ -129,8 +157,8 @@ class JarvisAudioService : Service() {
                 releaseAudio()
                 if (token != machine.epoch) return@withLock
                 if (!assistantVisible) JarvisVoiceInteractionService.invokeListening(activationId)
-                val api = CockpitApi(store)
-                val controller = application.liveControllerFactory(this@JarvisAudioService, api)
+                LiveStartupClock.mark(activationId, "audio_released")
+                val controller = takeController()
                 LiveStartupClock.mark(activationId, "controller_created")
                 live = controller
                 connectionJob = scope.launch {
@@ -197,6 +225,7 @@ class JarvisAudioService : Service() {
                 ServiceCompat.stopForeground(this@JarvisAudioService, ServiceCompat.STOP_FOREGROUND_DETACH)
                 stopSelf(); return@withLock
             }
+            prepareController()
             wakeJob = scope.launch(Dispatchers.Default) {
                 try {
                     WakeMicrophone(this@JarvisAudioService, onState = { value -> scope.launch {
@@ -232,6 +261,8 @@ class JarvisAudioService : Service() {
         live?.stopAudio()
         wakeJob?.cancel(); connectionJob?.cancel()
         val controller = live
+        val kept = spare?.controller
+        spare = null
         val released = CompletableDeferred<Unit>()
         JarvisAudioControls.detach(this, released)
         scope.launch { withContext(NonCancellable) {
@@ -239,6 +270,7 @@ class JarvisAudioService : Service() {
                 previousRelease?.await()
                 wakeJob?.join(); connectionJob?.join()
                 controller?.disconnect(); controller?.close()
+                kept?.close()
             } finally { released.complete(Unit); scope.cancel() }
         } }
         if (removing) getSystemService(android.app.NotificationManager::class.java).cancel(JarvisNotifications.CONTROL_NOTIFICATION_ID)

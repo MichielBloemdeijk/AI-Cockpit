@@ -10,6 +10,8 @@ internal class LiveActivationAudioBuffer(
     private val maxSamples: Int = SAMPLE_RATE * MAX_SECONDS,
     private val targetBacklogSamples: Int = SAMPLE_RATE * TARGET_BACKLOG_MS / 1_000,
     private val retainedSilenceSamples: Int = SAMPLE_RATE * RETAINED_SILENCE_MS / 1_000,
+    private val frameSamples: Int = SAMPLE_RATE * FRAME_MS / 1_000,
+    private val preRollSamples: Int = SAMPLE_RATE * PRE_ROLL_MS / 1_000,
 ) {
     private val queued = ArrayDeque<Short>()
     private var activationId: String? = null
@@ -17,6 +19,8 @@ internal class LiveActivationAudioBuffer(
     private var recorderReleased = false
     private var claimed = false
     private var retainedSilenceInRun = 0
+    /** The room's background level, measured in the wake window; silence is judged against it. */
+    private var noiseFloorRms = 0.0
     var overflowed: Boolean = false
         private set
 
@@ -24,8 +28,23 @@ internal class LiveActivationAudioBuffer(
     fun begin(id: String, initial: ShortArray): Boolean {
         clearLocked()
         activationId = id
-        return appendLocked(id, initial, initial.size)
+        val frames = frameLevels(initial)
+        noiseFloorRms = (frames.minOrNull() ?: 0.0).coerceAtMost(NOISE_FLOOR_CAP_RMS)
+        // The wake window starts before "Hey": replaying that lead-in only delays
+        // when GPT-Live hears the request. Keep a short pre-roll before the speech.
+        val onset = frames.indexOfFirst { it > maxOf(SPEECH_MIN_RMS, noiseFloorRms * SPEECH_OVER_FLOOR) }
+        val start = if (onset < 0) 0 else (onset * frameSamples - preRollSamples).coerceAtLeast(0)
+        return appendLocked(id, initial.copyOfRange(start, initial.size), initial.size - start)
     }
+
+    private fun frameLevels(samples: ShortArray): List<Double> =
+        (0 until samples.size / frameSamples).map { frame ->
+            var squareSum = 0.0
+            for (index in frame * frameSamples until (frame + 1) * frameSamples) {
+                squareSum += samples[index].toDouble() * samples[index]
+            }
+            kotlin.math.sqrt(squareSum / frameSamples)
+        }
 
     @Synchronized
     fun append(id: String, samples: ShortArray, count: Int): Boolean =
@@ -121,6 +140,7 @@ internal class LiveActivationAudioBuffer(
         recorderReleased = false
         claimed = false
         retainedSilenceInRun = 0
+        noiseFloorRms = 0.0
         overflowed = false
     }
 
@@ -133,8 +153,7 @@ internal class LiveActivationAudioBuffer(
             peak = maxOf(peak, kotlin.math.abs(value))
             squareSum += value.toDouble() * value
         }
-        return peak <= CONFIDENT_SILENCE_PEAK &&
-            kotlin.math.sqrt(squareSum / count) <= CONFIDENT_SILENCE_RMS
+        return isSilent(peak, kotlin.math.sqrt(squareSum / count))
     }
 
     private fun isConfidentSilence(samples: ShortArray): Boolean {
@@ -145,9 +164,13 @@ internal class LiveActivationAudioBuffer(
             peak = maxOf(peak, kotlin.math.abs(value))
             squareSum += value.toDouble() * value
         }
-        return peak <= CONFIDENT_SILENCE_PEAK &&
-            kotlin.math.sqrt(squareSum / samples.size) <= CONFIDENT_SILENCE_RMS
+        return isSilent(peak, kotlin.math.sqrt(squareSum / samples.size))
     }
+
+    /** Silent means near digital silence, or no louder than the room's own background. */
+    private fun isSilent(peak: Int, rms: Double): Boolean =
+        peak <= maxOf(CONFIDENT_SILENCE_PEAK.toDouble(), noiseFloorRms * NOISE_PEAK_FACTOR) &&
+            rms <= maxOf(CONFIDENT_SILENCE_RMS, noiseFloorRms * NOISE_RMS_FACTOR)
 
     companion object {
         const val SAMPLE_RATE = 16_000
@@ -156,6 +179,15 @@ internal class LiveActivationAudioBuffer(
         const val RETAINED_SILENCE_MS = 500
         const val CONFIDENT_SILENCE_PEAK = 48
         const val CONFIDENT_SILENCE_RMS = 20.0
+        const val FRAME_MS = 20
+        const val PRE_ROLL_MS = 200
+        /** Speech starts above this level and well above the room's background. */
+        const val SPEECH_MIN_RMS = 150.0
+        const val SPEECH_OVER_FLOOR = 3.0
+        /** A wake window that never gets quiet says nothing about the room; cap its estimate. */
+        const val NOISE_FLOOR_CAP_RMS = 150.0
+        const val NOISE_RMS_FACTOR = 1.5
+        const val NOISE_PEAK_FACTOR = 5.0
     }
 }
 

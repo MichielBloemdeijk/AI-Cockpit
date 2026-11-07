@@ -159,7 +159,11 @@ or Android (`audio/`) detects the wake word locally and opens a call with
 controller generation and connects GPT-Live through `openai_live_adapter`
 (audio goes over WebRTC). The call request carries the phone's lock state, and
 the client polls the light `GET /api/jarvis/live/session` until the sideband is
-ready before it releases the speech buffered since the wake word. The adapter
+ready and GPT-Live's `session.started` has arrived before it releases the speech
+buffered since the wake word (from just before the speech onset; room-level
+silence is skipped while catching up). Android uses OpenAI's WARP startup (field
+trials plus a pre-negotiated event channel whose id the backend sends as
+`transport.dcid`) and keeps an idle Live controller ready for the next wake. The adapter
 keeps its provider HTTP connection warm with a free model lookup
 (`OPENAI_LIVE_KEEP_WARM_SECONDS`). Startup timing from wake detection to the
 first audible reply goes to the Live trace table (`POST /api/jarvis/live/telemetry`).

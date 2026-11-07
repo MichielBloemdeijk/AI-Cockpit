@@ -123,6 +123,8 @@ class JarvisLiveCallRequest(BaseModel):
     role: Literal["controller", "observer"] = "controller"
     provider_adapter: Literal["fake", "openai_live"] = "fake"
     sdp_offer: str | None = Field(default=None, min_length=1, max_length=1_000_000)
+    # The pre-negotiated event data channel in the offer (OpenAI's WARP startup).
+    data_channel_id: int | None = Field(default=None, ge=0, le=65_534)
     client_context: "JarvisClientContext | None" = None
     activation_context: "JarvisLiveActivationContext | None" = None
     # The calling phone's lock state, applied before the call starts so a

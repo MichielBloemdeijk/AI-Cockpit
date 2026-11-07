@@ -27,7 +27,9 @@ class JarvisApplication : Application() {
         super.onCreate()
         JarvisNotifications.createChannels(this)
         PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions.builder(this).createInitializationOptions()
+            PeerConnectionFactory.InitializationOptions.builder(this)
+                .setFieldTrials(nl.sander.aicockpit.jarvis.live.WARP_FIELD_TRIALS)
+                .createInitializationOptions()
         )
         screenCapture = ScreenCaptureManager(this)
         phoneCapture = nl.sander.aicockpit.jarvis.assistant.PhoneCaptureCoordinator(this, screenCapture)

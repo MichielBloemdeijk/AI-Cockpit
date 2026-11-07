@@ -344,6 +344,7 @@ async def create_live_call(request: JarvisLiveCallRequest, http_request: Request
             controller_id=request.controller_id,
             adapter_name=request.provider_adapter,
             sdp_offer=request.sdp_offer,
+            data_channel_id=request.data_channel_id,
             client_context=request.client_context,
             activation_context=request.activation_context,
         )

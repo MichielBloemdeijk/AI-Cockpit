@@ -96,4 +96,50 @@ class LiveSessionPolicyTest {
         assertArrayEquals(shortArrayOf(64, 64), frame)
         assertEquals(8, buffer.queuedSamples())
     }
+
+    private fun noisyFrames(frames: Int, level: Int, frameSamples: Int = 4): ShortArray =
+        ShortArray(frames * frameSamples) { index -> (if (index % 2 == 0) level else -level).toShort() }
+
+    private fun claimedBuffer(initial: ShortArray, id: String = "a-room") = LiveActivationAudioBuffer(
+        maxSamples = 400, targetBacklogSamples = 4, retainedSilenceSamples = 4, frameSamples = 4, preRollSamples = 4,
+    ).also { buffer ->
+        assertTrue(buffer.begin(id, initial))
+        assertTrue(buffer.requestRecorderRelease(id))
+        buffer.markRecorderReleased(id)
+        assertTrue(buffer.claim(id))
+    }
+
+    @Test fun wakeWindowDropsTheLeadInBeforeSpeechButKeepsAPreRoll() {
+        // Six quiet frames (room noise), then speech: keep one pre-roll frame before it.
+        val buffer = claimedBuffer(noisyFrames(6, 30) + noisyFrames(3, 2_000))
+
+        assertEquals(16, buffer.queuedSamples())
+        val first = ShortArray(4)
+        assertTrue(buffer.replaceWithQueued(first))
+        assertArrayEquals(shortArrayOf(30, -30, 30, -30), first)
+    }
+
+    @Test fun wakeWindowThatStartsWithSpeechIsKeptWhole() {
+        val buffer = claimedBuffer(noisyFrames(3, 2_000) + noisyFrames(3, 30))
+        assertEquals(24, buffer.queuedSamples())
+    }
+
+    @Test fun quietWakeWindowWithoutSpeechIsKeptWhole() {
+        val buffer = claimedBuffer(noisyFrames(6, 30))
+        assertEquals(24, buffer.queuedSamples())
+    }
+
+    @Test fun catchUpSkipsRoomNoiseButNotSpeech() {
+        // The room's noise (level 100) is far above digital silence; the old fixed threshold kept it all.
+        val buffer = claimedBuffer(noisyFrames(2, 100) + noisyFrames(2, 2_000) + noisyFrames(6, 100))
+        repeat(4) { assertTrue(buffer.replaceWithQueued(noisyFrames(1, 100))) }
+        val before = buffer.queuedSamples()
+        repeat(3) { assertTrue(buffer.replaceWithQueued(noisyFrames(1, 100))) }
+        assertTrue("backlog should shrink through room noise", buffer.queuedSamples() < before)
+
+        val speech = claimedBuffer(noisyFrames(2, 100) + noisyFrames(8, 2_000), id = "a-speech")
+        repeat(6) { assertTrue(speech.replaceWithQueued(noisyFrames(1, 2_000))) }
+        // One pre-roll frame plus eight speech frames; continuous speech is never skipped.
+        assertEquals(36, speech.queuedSamples())
+    }
 }

@@ -37,14 +37,14 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 
 interface LiveCallTransport {
-    suspend fun createCall(offer: String, wakeScore: Float?, activationId: String): LiveCall
+    suspend fun createCall(offer: String, wakeScore: Float?, activationId: String, dataChannelId: Int?): LiveCall
     suspend fun state(): LiveSessionState?
     suspend fun closeCall(sessionId: String, generation: Int)
 }
 
 class ApiLiveCallTransport(private val api: CockpitApi, private val lockState: () -> String? = { null }) : LiveCallTransport {
-    override suspend fun createCall(offer: String, wakeScore: Float?, activationId: String) =
-        api.createLiveCall(offer, wakeScore, activationId, lockState())
+    override suspend fun createCall(offer: String, wakeScore: Float?, activationId: String, dataChannelId: Int?) =
+        api.createLiveCall(offer, wakeScore, activationId, lockState(), dataChannelId)
     override suspend fun state() = api.liveSessionState()
     override suspend fun closeCall(sessionId: String, generation: Int) = api.closeLive(sessionId, generation)
 }
@@ -138,6 +138,11 @@ class LiveController(
     ): LiveCall = withContext(Dispatchers.Main) {
         val attempt = ++attemptEpoch
         closePeerOnly()
+        // A reused controller was muted by the previous call's stopAudio.
+        audioModule.setMicrophoneMute(false)
+        audioModule.setSpeakerMute(false)
+        capturedFrames.set(0)
+        playedFrames.set(0)
         iceReady = CompletableDeferred()
         var accepted: LiveCall? = null
         var readiness: LiveStartupReadiness? = null
@@ -220,8 +225,12 @@ class LiveController(
         audioTrack = factory.createAudioTrack("jarvis-microphone", audioSource).also {
             connection.addTrack(it, listOf("jarvis"))
         }
-        // Live requires the event transport to exist before the SDP offer is made.
-        val events = connection.createDataChannel("oai-events", DataChannel.Init())
+        // Live requires the event transport to exist before the SDP offer is made. It is
+        // pre-negotiated (WARP), so GPT-Live's events need no in-band channel setup.
+        val events = connection.createDataChannel("oai-events", DataChannel.Init().apply {
+            negotiated = true
+            id = EVENTS_CHANNEL_ID
+        })
         eventsChannel = events
         events.registerObserver(eventObserver(
             events,
@@ -251,7 +260,7 @@ class LiveController(
             val requestSent = android.os.SystemClock.elapsedRealtime()
             playbackEvidence.originLower = requestSent
             record("call_request_sent", at = requestSent)
-            val established = transport.createCall(local.description, wakeScore, effectiveActivationId)
+            val established = transport.createCall(local.description, wakeScore, effectiveActivationId, EVENTS_CHANNEL_ID)
             if (established.playbackEvidence) playbackEvidence.start(diagnosticScope, established)
             accepted = established
             record("call_accepted")
@@ -464,6 +473,15 @@ class LiveController(
         }
     }
 }
+
+/** The pre-negotiated GPT-Live event channel; the backend passes it to OpenAI as `transport.dcid`. */
+internal const val EVENTS_CHANNEL_ID = 4
+
+/**
+ * OpenAI's WARP startup (DTLS 1.3, SCTP SNAP, DTLS in the ICE handshake): fewer
+ * round trips before audio and events flow. Each falls back to standard WebRTC.
+ */
+const val WARP_FIELD_TRIALS = "WebRTC-ForceDtls13/Enabled/WebRTC-Sctp-Snap/Enabled/WebRTC-IceHandshakeDtls/Enabled/"
 
 /** How long a fully connected startup waits for GPT-Live's session.started before releasing speech anyway. */
 private const val SESSION_START_GRACE_MS = 1_000L

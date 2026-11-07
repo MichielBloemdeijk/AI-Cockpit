@@ -1173,3 +1173,29 @@ async def test_keep_warm_is_off_without_an_interval(monkeypatch) -> None:
     adapter = OpenAILiveAdapter()
     adapter.start_keep_warm()
     assert adapter._keep_warm_task is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data_channel_id", [None, 4])
+async def test_default_creator_sends_the_prenegotiated_data_channel_only_when_given(monkeypatch, data_channel_id) -> None:
+    monkeypatch.setattr(settings, "openai_api_key", "test-key")
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(201, json={"session": {"id": "live_http"}, "transport": {"sdp": "answer"}})
+
+    async def connect(*_: Any, **__: Any) -> FakeLiveSocket:
+        return FakeLiveSocket()
+
+    async def on_event(*_: Any) -> None:
+        return None
+
+    adapter = OpenAILiveAdapter(websocket_connector=connect,
+        http_client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    await adapter.connect(session_id="s", generation=1, context={}, on_event=on_event,
+                          sdp_offer="offer", data_channel_id=data_channel_id)
+    expected = {"type": "webrtc", "sdp": "offer"} | ({} if data_channel_id is None else {"dcid": 4})
+    assert bodies[0]["transport"] == expected
+    assert "dcid" not in str(bodies[0]["session"])
+    await adapter.close(session_id="s", generation=1, reason="test", emit_event=False)
