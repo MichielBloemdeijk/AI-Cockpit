@@ -157,7 +157,13 @@ fixtures (armed invocations bound to a harness's fake session) behind
 or Android (`audio/`) detects the wake word locally and opens a call with
 `POST /api/jarvis/live/calls` (`api/jarvis.py`). `jarvis/coordinator` starts one
 controller generation and connects GPT-Live through `openai_live_adapter`
-(audio goes over WebRTC). `ClientDelegatingLiveAdapter` uses Live client delegation:
+(audio goes over WebRTC). The call request carries the phone's lock state, and
+the client polls the light `GET /api/jarvis/live/session` until the sideband is
+ready before it releases the speech buffered since the wake word. The adapter
+keeps its provider HTTP connection warm with a free model lookup
+(`OPENAI_LIVE_KEEP_WARM_SECONDS`). Startup timing from wake detection to the
+first audible reply goes to the Live trace table (`POST /api/jarvis/live/telemetry`).
+`ClientDelegatingLiveAdapter` uses Live client delegation:
 `jarvis/client_delegation` runs the configured Responses backend and sends tool calls
 through the existing coordinator gateway. Verified successful action
 receipts stay private after the initial spoken acknowledgment; necessary questions,

@@ -42,8 +42,9 @@ interface LiveCallTransport {
     suspend fun closeCall(sessionId: String, generation: Int)
 }
 
-class ApiLiveCallTransport(private val api: CockpitApi) : LiveCallTransport {
-    override suspend fun createCall(offer: String, wakeScore: Float?, activationId: String) = api.createLiveCall(offer, wakeScore, activationId)
+class ApiLiveCallTransport(private val api: CockpitApi, private val lockState: () -> String? = { null }) : LiveCallTransport {
+    override suspend fun createCall(offer: String, wakeScore: Float?, activationId: String) =
+        api.createLiveCall(offer, wakeScore, activationId, lockState())
     override suspend fun state() = api.liveSessionState()
     override suspend fun closeCall(sessionId: String, generation: Int) = api.closeLive(sessionId, generation)
 }
@@ -51,7 +52,9 @@ class ApiLiveCallTransport(private val api: CockpitApi) : LiveCallTransport {
 class LiveController(
     private val context: Context,
     private val api: CockpitApi,
-    private val transport: LiveCallTransport = ApiLiveCallTransport(api),
+    private val transport: LiveCallTransport = ApiLiveCallTransport(api) {
+        nl.sander.aicockpit.jarvis.notifications.JarvisEventStream.lockState(context)
+    },
 ) : AutoCloseable {
     private val capturedFrames = AtomicLong()
     private val playedFrames = AtomicLong()
@@ -72,6 +75,12 @@ class LiveController(
         .setPlaybackSamplesReadyCallback { samples ->
             playbackEvidence.lastCallback = android.os.SystemClock.elapsedRealtime()
             if (samples.data.any { it != 0.toByte() }) playedFrames.incrementAndGet()
+            val awaiting = firstAudioAttempt
+            if (awaiting != 0 && isAudible(samples.data)) {
+                firstAudioAttempt = 0
+                if (awaiting == attemptEpoch) recordDiagnostic("first_assistant_audio", awaiting, liveActivationId, call,
+                    JSONObject().put("after_release", speechReleased))
+            }
             Acceptance.hooks.playback(samples.data, samples.sampleRate, samples.channelCount, samples.audioFormat, audioModule)
         }
         .createAudioDeviceModule()
@@ -84,8 +93,11 @@ class LiveController(
     @Volatile private var readyCall: LiveCall? = null
     private var iceReady = CompletableDeferred<Unit>()
     private var eventsChannel: DataChannel? = null
-    private var liveActivationId: String? = null
-    private var attemptEpoch = 0
+    @Volatile private var liveActivationId: String? = null
+    @Volatile private var attemptEpoch = 0
+    /** The attempt still waiting for its first audible Jarvis audio, or 0. */
+    @Volatile private var firstAudioAttempt = 0
+    @Volatile private var speechReleased = false
     fun currentCall(): LiveCall? = call
     fun audioMetrics() = JSONObject().put("captured_frames", capturedFrames.get()).put("played_frames", playedFrames.get())
     fun observeAcceptanceContinuation(): Boolean {
@@ -137,9 +149,15 @@ class LiveController(
         fun ensureCurrent() {
             if (attempt != attemptEpoch) throw CancellationException("GPT-Live startup was cancelled")
         }
-        fun record(event: String, detail: JSONObject = JSONObject()) {
-            recordDiagnostic(event, attempt, activationId, accepted, detail)
+        fun record(event: String, detail: JSONObject = JSONObject(), at: Long = android.os.SystemClock.elapsedRealtime()) {
+            recordDiagnostic(event, attempt, activationId, accepted, detail, at)
         }
+        firstAudioAttempt = 0
+        speechReleased = false
+        activationId?.let { id ->
+            LiveStartupClock.drain(id).forEach { (step, at) -> record(step, at = at) }
+        }
+        record("connect_started")
         if (activationId != null && wakeScore != null) {
             LiveActivationAudioHandoff.releaseRecorder(activationId).getOrThrow()
             liveActivationId = activationId
@@ -230,10 +248,13 @@ class LiveController(
             runCatching { withTimeout(750) { iceReady.await() } }
             ensureCurrent()
             val local = connection.localDescription ?: offer
-            playbackEvidence.originLower = android.os.SystemClock.elapsedRealtime()
+            val requestSent = android.os.SystemClock.elapsedRealtime()
+            playbackEvidence.originLower = requestSent
+            record("call_request_sent", at = requestSent)
             val established = transport.createCall(local.description, wakeScore, effectiveActivationId)
             if (established.playbackEvidence) playbackEvidence.start(diagnosticScope, established)
             accepted = established
+            record("call_accepted")
             ensureCurrent()
             // Store the accepted identity before applying the answer or waiting;
             // failure and cancellation must close this exact backend attempt.
@@ -245,8 +266,10 @@ class LiveController(
                     it.observeDataChannel(latestDataState.name)
                     if (browserSessionStarted) it.markBrowserSessionStarted()
                 }
+                // Polls until speech is released (the observer is cancelled then), so a
+                // replacement or disconnect just before release still fails startup.
                 backendObserver = launch(Dispatchers.IO) {
-                    while (attempt == attemptEpoch && readiness?.current()?.ready != true) {
+                    while (attempt == attemptEpoch) {
                         val stateResult = runCatching { transport.state() }
                         if (stateResult.isFailure) {
                             val cause = stateResult.exceptionOrNull()
@@ -272,37 +295,24 @@ class LiveController(
             ensureCurrent()
                 readiness?.markSdpApplied()
                 record("sdp_applied")
+                firstAudioAttempt = attempt
                 try {
                     withTimeout(15_000) {
                         while (true) {
                             ensureCurrent()
                             val snapshot = readiness?.current() ?: error("GPT-Live readiness was not initialized")
                             snapshot.failure?.let { error(it) }
-                            if (snapshot.ready) {
-                                val finalState = withContext(Dispatchers.IO) { transport.state() }
-                                readiness?.observeBackend(finalState)
-                                val confirmed = readiness?.current()
-                                    ?: error("GPT-Live readiness was not initialized")
-                                confirmed.failure?.let { error(it) }
-                                if (
-                                    finalState?.sessionId == established.sessionId
-                                    && finalState.generation == established.generation
-                                    && finalState.lifecycleState == "ready"
-                                ) break
-                            }
+                            if (snapshot.ready) break
                             delay(20)
                         }
                     }
                 } catch (_: TimeoutCancellationException) {
                     val missing = readiness?.current()?.missing().orEmpty()
-                    error(
-                        "GPT-Live startup timed out; missing ${(
-                            missing.ifEmpty { listOf("backend sideband health confirmation") }
-                        ).joinToString(", ")}",
-                    )
+                    error("GPT-Live startup timed out; missing ${missing.joinToString(", ")}")
                 }
-                record("backend_health_confirmed")
+                record("startup_ready")
                 if (activationId != null && wakeScore != null) LiveActivationAudioHandoff.claim(activationId).getOrThrow()
+                speechReleased = true
                 record(
                     "activation_audio_released",
                     JSONObject()
@@ -424,6 +434,7 @@ class LiveController(
         activationId: String?,
         activeCall: LiveCall?,
         detail: JSONObject = JSONObject(),
+        at: Long = android.os.SystemClock.elapsedRealtime(),
     ) {
         val traceId = activationId ?: activeCall?.sessionId ?: "android-live-attempt-$attempt"
         Acceptance.hooks.diagnostic(event, JSONObject(detail.toString()).put("attempt", attempt))
@@ -436,10 +447,22 @@ class LiveController(
                     sessionId = activeCall?.sessionId,
                     generation = activeCall?.generation,
                     detail = JSONObject(detail.toString()).put("attempt", attempt),
+                    monotonicMs = at,
                 )
             }
         }
     }
+}
+
+/** Peak above about -40 dBFS in 16-bit little-endian PCM: speech, not decoded silence or comfort noise. */
+internal fun isAudible(pcm16: ByteArray, threshold: Int = 328): Boolean {
+    var index = 0
+    while (index + 1 < pcm16.size) {
+        val sample = (pcm16[index].toInt() and 0xff) or (pcm16[index + 1].toInt() shl 8)
+        if (kotlin.math.abs(sample) >= threshold) return true
+        index += 2
+    }
+    return false
 }
 
 private suspend fun PeerConnection.createOfferAwait(constraints: MediaConstraints): SessionDescription =

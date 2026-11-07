@@ -154,7 +154,8 @@ class CockpitApi(private val store: CredentialStore, private val client: OkHttpC
             .patch(payload.toString().toRequestBody(json)).build()).close()
     }
 
-    suspend fun createLiveCall(offer: String, wakeScore: Float? = null, activationId: String? = null): LiveCall {
+    suspend fun createLiveCall(offer: String, wakeScore: Float? = null, activationId: String? = null,
+                               lockState: String? = null): LiveCall {
         val observedAt = Instant.now()
         val timeZone = ZoneId.systemDefault()
         val clientContext = JSONObject()
@@ -167,6 +168,7 @@ class CockpitApi(private val store: CredentialStore, private val client: OkHttpC
             .put("provider_adapter", "openai_live")
             .put("client_context", clientContext)
             .put("sdp_offer", offer)
+        lockState?.let { payload.put("lock_state", it) }
         val activation = JSONObject()
             .put("source", if (wakeScore == null) "system" else "wake_word")
             .put("activation_id", activationId ?: UUID.randomUUID().toString())
@@ -192,7 +194,7 @@ class CockpitApi(private val store: CredentialStore, private val client: OkHttpC
     }
 
     suspend fun liveSessionState(): LiveSessionState? {
-        val response = execute(authenticated("/api/jarvis/state").get().build())
+        val response = execute(authenticated("/api/jarvis/live/session").get().build())
         val session = JSONObject(response.body?.string().orEmpty()).optJSONObject("session") ?: return null
         return LiveSessionState(
             session.getString("id"),
@@ -210,13 +212,16 @@ class CockpitApi(private val store: CredentialStore, private val client: OkHttpC
         sessionId: String? = null,
         generation: Int? = null,
         detail: JSONObject = JSONObject(),
+        monotonicMs: Long = android.os.SystemClock.elapsedRealtime(),
     ) {
+        // A step recorded earlier keeps its own moment on both clocks.
+        val observedAt = Instant.now().minusMillis(android.os.SystemClock.elapsedRealtime() - monotonicMs)
         val event = JSONObject()
             .put("trace_id", traceId)
             .put("source", "android")
             .put("event_type", eventType)
-            .put("observed_at", Instant.now().toString())
-            .put("monotonic_ms", android.os.SystemClock.elapsedRealtime().toDouble())
+            .put("observed_at", observedAt.toString())
+            .put("monotonic_ms", monotonicMs.toDouble())
             .put("detail", detail)
         activationId?.let { event.put("activation_id", it) }
         sessionId?.let { event.put("session_id", it) }

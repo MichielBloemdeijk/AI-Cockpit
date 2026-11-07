@@ -1,7 +1,6 @@
 package nl.sander.aicockpit.jarvis.audio
 
 import android.Manifest
-import android.app.KeyguardManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -19,6 +18,7 @@ import nl.sander.aicockpit.jarvis.data.CockpitApi
 import nl.sander.aicockpit.jarvis.data.CredentialStore
 import nl.sander.aicockpit.jarvis.live.LiveController
 import nl.sander.aicockpit.jarvis.live.LiveEventIdentity
+import nl.sander.aicockpit.jarvis.live.LiveStartupClock
 import nl.sander.aicockpit.jarvis.notifications.JarvisNotifications
 import nl.sander.aicockpit.jarvis.wake.WakeMicrophone
 import org.json.JSONObject
@@ -120,6 +120,7 @@ class JarvisAudioService : Service() {
 
     private fun listen(activationId: String, wakeScore: Float?, assistantVisible: Boolean) {
         if (!machine.listen(activationId)) return
+        LiveStartupClock.mark(activationId, "listen_started")
         val token = machine.epoch
         publish()
         if (!promote()) return
@@ -130,10 +131,10 @@ class JarvisAudioService : Service() {
                 if (!assistantVisible) JarvisVoiceInteractionService.invokeListening(activationId)
                 val api = CockpitApi(store)
                 val controller = application.liveControllerFactory(this@JarvisAudioService, api)
+                LiveStartupClock.mark(activationId, "controller_created")
                 live = controller
                 connectionJob = scope.launch {
                     try {
-                        runCatching { api.updateDevice(if (getSystemService(KeyguardManager::class.java).isDeviceLocked) "locked" else "unlocked") }
                         val call = controller.connect(wakeScore, activationId) { value ->
                             scope.launch {
                                 if (token == machine.epoch) {

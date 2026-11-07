@@ -8,7 +8,7 @@ import pytest
 import httpx
 
 from app.config import settings
-from app.services.jarvis.openai_live_adapter import OpenAILiveAdapter
+from app.services.jarvis.openai_live_adapter import OpenAILiveAdapter, _ConnectionTrace
 from app.services.jarvis.voice_session_adapter import VoiceProviderEvent
 
 
@@ -1099,3 +1099,77 @@ async def test_default_sideband_connector_verifies_against_certifi(monkeypatch) 
     expected = ssl.create_default_context(cafile=certifi.where()).get_ca_certs()
     assert context.get_ca_certs() == expected
     assert seen["open_timeout"] == 5
+
+
+@pytest.mark.asyncio
+async def test_connection_trace_reports_new_and_reused_provider_connections() -> None:
+    reused = _ConnectionTrace()
+    await reused("http11.send_request_headers.started", {})
+    assert reused.summary() == {"reused": True, "connect_ms": 0.0}
+
+    fresh = _ConnectionTrace()
+    for event in ("connection.connect_tcp.started", "connection.connect_tcp.complete",
+                  "connection.start_tls.started", "connection.start_tls.complete"):
+        await fresh(event, {})
+    assert fresh.summary()["reused"] is False
+    assert fresh.summary()["connect_ms"] >= 0
+
+
+@pytest.mark.asyncio
+async def test_ready_event_reports_provider_connection(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "openai_api_key", "test-key")
+    socket = FakeLiveSocket()
+    events: list[VoiceProviderEvent] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, json={"session": {"id": "live_http"}, "transport": {"sdp": "answer"}})
+
+    async def connect(*_: Any, **__: Any) -> FakeLiveSocket:
+        return socket
+
+    async def on_event(_: str, __: int, event: VoiceProviderEvent) -> None:
+        events.append(event)
+
+    adapter = OpenAILiveAdapter(websocket_connector=connect,
+        http_client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    await adapter.connect(session_id="s", generation=1, context={}, on_event=on_event, sdp_offer="offer")
+    await wait_for_sideband(adapter, ("s", 1))
+    ready = next(event for event in events if event.kind == "ready")
+    assert set(ready.payload["provider_connection"]) == {"reused", "connect_ms"}
+    await adapter.close(session_id="s", generation=1, reason="test", emit_event=False)
+
+
+@pytest.mark.asyncio
+async def test_keep_warm_looks_up_the_live_model_until_shutdown(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "openai_api_key", "test-key")
+    monkeypatch.setattr(settings, "openai_live_keep_warm_seconds", 0.01)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"id": settings.openai_live_model})
+
+    adapter = OpenAILiveAdapter(
+        http_client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    adapter.start_keep_warm()
+    adapter.start_keep_warm()
+    for _ in range(100):
+        if len(requests) >= 2:
+            break
+        await asyncio.sleep(0.01)
+    await adapter.shutdown()
+    seen = len(requests)
+    await asyncio.sleep(0.05)
+
+    assert seen >= 2 and len(requests) == seen
+    assert requests[0].method == "GET"
+    assert requests[0].url.path == f"/v1/models/{settings.openai_live_model}"
+    assert requests[0].headers["Authorization"] == "Bearer test-key"
+
+
+@pytest.mark.asyncio
+async def test_keep_warm_is_off_without_an_interval(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "openai_live_keep_warm_seconds", 0)
+    adapter = OpenAILiveAdapter()
+    adapter.start_keep_warm()
+    assert adapter._keep_warm_task is None

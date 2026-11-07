@@ -128,6 +128,7 @@ class _LiveSession:
     provider_call_finished: float = 0.0
     sideband_started: float = 0.0
     sideband_finished: float = 0.0
+    provider_connection: dict[str, Any] | None = None
     diagnostics: LiveModelDiagnostics | None = None
     notes_signature: str = ""
     # The newest screenshot attached to the delegated router's context.
@@ -147,10 +148,35 @@ class _PendingLiveConnection:
     provider_call_started: float
     provider_call_finished: float
     priority_rejection: str | None = None
+    provider_connection: dict[str, Any] | None = None
     task: asyncio.Task[None] | None = None
     socket: LiveSocket | None = None
     closing: bool = False
     diagnostics: LiveModelDiagnostics | None = None
+
+
+class _ConnectionTrace:
+    """httpcore trace hook: did session creation open a new provider connection, and how long did it take?"""
+
+    _PHASES = ("connection.connect_tcp", "connection.start_tls")
+
+    def __init__(self) -> None:
+        self.reused = True
+        self.connect_ms = 0.0
+        self._started: dict[str, float] = {}
+
+    async def __call__(self, event: str, info: dict[str, Any]) -> None:
+        phase, _, step = event.rpartition(".")
+        if phase not in self._PHASES:
+            return
+        if step == "started":
+            self.reused = False
+            self._started[phase] = time.monotonic()
+        elif step in {"complete", "failed"} and phase in self._started:
+            self.connect_ms += (time.monotonic() - self._started.pop(phase)) * 1_000
+
+    def summary(self) -> dict[str, Any]:
+        return {"reused": self.reused, "connect_ms": round(self.connect_ms, 3)}
 
 
 _TRANSCRIPT_GAP_SECONDS = 0.75
@@ -183,6 +209,7 @@ class OpenAILiveAdapter:
         self._http_client_factory = http_client_factory or self._default_http_client
         self._http_client: httpx.AsyncClient | None = None
         self._http_client_lock = asyncio.Lock()
+        self._keep_warm_task: asyncio.Task[None] | None = None
         self._sessions: dict[tuple[str, int], _LiveSession] = {}
         self._pending_connections: dict[tuple[str, int], _PendingLiveConnection] = {}
         self.traffic_observer: LiveTrafficObserver | None = None
@@ -251,6 +278,7 @@ class OpenAILiveAdapter:
             provider_call_started=provider_call_started,
             provider_call_finished=provider_call_finished,
             priority_rejection=created.get("_jarvis_priority_rejection"),
+            provider_connection=created.get("_jarvis_connection"),
             diagnostics=diagnostics,
         )
         key = (session_id, generation)
@@ -298,6 +326,7 @@ class OpenAILiveAdapter:
                 provider_call_finished=pending.provider_call_finished,
                 sideband_started=sideband_started,
                 sideband_finished=sideband_finished,
+                provider_connection=pending.provider_connection,
                 priority_unsupported=pending.priority_rejection is not None,
                 diagnostics=pending.diagnostics,
                 notes_signature=str((pending.context.get("assistant_notes") or {}).get("signature") or ""),
@@ -519,7 +548,36 @@ class OpenAILiveAdapter:
                 kind="disconnected", payload={"reason": reason},
                 event_id=f"live-pending-close:{uuid4()}"))
 
+    def start_keep_warm(self) -> None:
+        interval = settings.openai_live_keep_warm_seconds
+        if interval <= 0 or (self._keep_warm_task is not None and not self._keep_warm_task.done()):
+            return
+        self._keep_warm_task = asyncio.create_task(
+            self._keep_warm(interval), name="jarvis-openai-live-keep-warm")
+
+    async def _keep_warm(self, interval: float) -> None:
+        """Keep one provider connection open; looking up the Live model is free."""
+        while True:
+            api_key = settings.openai_api_key.strip()
+            if api_key:
+                try:
+                    client = await self._shared_http_client()
+                    await client.get(
+                        f"{settings.openai_live_base_url.rstrip('/')}/models/{settings.openai_live_model}",
+                        headers={"Authorization": f"Bearer {api_key}"},
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logging.getLogger(__name__).debug("Live keep-warm request failed: %s", type(exc).__name__)
+            await asyncio.sleep(interval)
+
     async def shutdown(self) -> None:
+        keep_warm = self._keep_warm_task
+        self._keep_warm_task = None
+        if keep_warm is not None:
+            keep_warm.cancel()
+            await asyncio.gather(keep_warm, return_exceptions=True)
         pending_connections = list(self._pending_connections.values())
         self._pending_connections.clear()
         for pending in pending_connections:
@@ -1260,6 +1318,8 @@ class OpenAILiveAdapter:
                 "total_to_sideband_ready": round((time.monotonic()
                     - provider_session.connect_started) * 1_000, 3),
             },
+            **({"provider_connection": provider_session.provider_connection}
+               if provider_session.provider_connection is not None else {}),
         })
 
     async def _emit(
@@ -1459,10 +1519,12 @@ class OpenAILiveAdapter:
         self, *, api_key: str, sdp_offer: str, session_config: dict[str, Any]
     ) -> dict[str, Any]:
         client = await self._shared_http_client()
+        connection = _ConnectionTrace()
         response = await client.post(
             f"{settings.openai_live_base_url.rstrip('/')}/live/sessions",
             headers={"Authorization": f"Bearer {api_key}"},
             json={"session": session_config, "transport": {"type": "webrtc", "sdp": sdp_offer}},
+            extensions={"trace": connection},
         )
         priority_rejection = None
         if response.status_code in {400, 422}:
@@ -1480,6 +1542,7 @@ class OpenAILiveAdapter:
                     f"{settings.openai_live_base_url.rstrip('/')}/live/sessions",
                     headers={"Authorization": f"Bearer {api_key}"},
                     json={"session": fallback, "transport": {"type": "webrtc", "sdp": sdp_offer}},
+                    extensions={"trace": connection},
                 )
         if response.status_code != 201:
             raise RuntimeError(f"OpenAI GPT-Live session creation failed with HTTP {response.status_code}")
@@ -1488,6 +1551,7 @@ class OpenAILiveAdapter:
             raise RuntimeError("OpenAI GPT-Live returned an invalid response")
         if priority_rejection:
             result["_jarvis_priority_rejection"] = priority_rejection
+        result["_jarvis_connection"] = connection.summary()
         return result
 
     async def _shared_http_client(self) -> httpx.AsyncClient:
@@ -1503,7 +1567,9 @@ class OpenAILiveAdapter:
 
     @staticmethod
     def _default_http_client() -> httpx.AsyncClient:
-        return httpx.AsyncClient(timeout=15.0)
+        # Idle connections outlive the keep-warm interval (httpx's default is 5 s).
+        return httpx.AsyncClient(timeout=15.0, limits=httpx.Limits(
+            keepalive_expiry=settings.openai_live_keep_warm_seconds * 2 + 30))
 
     @staticmethod
     async def _default_websocket_connector(url: str, **kwargs: Any) -> LiveSocket:

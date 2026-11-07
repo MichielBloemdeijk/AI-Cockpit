@@ -76,6 +76,7 @@ internal class WakeMicrophone(private val context: Context,
                     val acceptedWakeScore = gate.evaluate(result)
                     if (acceptedWakeScore != null) {
                         val activationId = UUID.randomUUID().toString()
+                        nl.sander.aicockpit.jarvis.live.LiveStartupClock.mark(activationId, "wake_detected")
                         nl.sander.aicockpit.jarvis.live.Acceptance.hooks.diagnostic("wake_detected",
                             org.json.JSONObject().put("activation_id", activationId))
                         val startup = ShortArray(window.size) { index ->

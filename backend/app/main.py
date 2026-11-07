@@ -89,6 +89,7 @@ async def lifespan(application: FastAPI):
         await jarvis_live_telemetry.start()
         stack.push_async_callback(jarvis_live_telemetry.stop)
         stack.push_async_callback(openai_live_adapter.shutdown)
+        openai_live_adapter.start_keep_warm()
         await reminder_scheduler.start()
         stack.push_async_callback(reminder_scheduler.stop)
         await jarvis_coordinator.start()

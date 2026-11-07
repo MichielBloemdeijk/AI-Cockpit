@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     openai_live_reasoning_summary: bool = False
     openai_live_idle_timeout_seconds: int = 60
     openai_live_connect_timeout_seconds: float = 12.0
+    # How often a free model lookup keeps the provider connection open, so a
+    # wake does not wait for a new TCP and TLS connection. 0 disables it.
+    openai_live_keep_warm_seconds: float = 45.0
     jarvis_update_poll_seconds: float = 0.2
     jarvis_notification_floor_stale_seconds: float = 30.0
     jarvis_component_stale_after_seconds: float = 5.0

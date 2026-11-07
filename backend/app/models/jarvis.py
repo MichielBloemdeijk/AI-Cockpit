@@ -38,6 +38,10 @@ class JarvisSessionView(BaseModel):
     client_observed_at: datetime | None = None
 
 
+class JarvisLiveSessionResponse(BaseModel):
+    session: JarvisSessionView | None = None
+
+
 class JarvisPendingQuestionView(BaseModel):
     task_id: str
     question_id: str
@@ -121,6 +125,9 @@ class JarvisLiveCallRequest(BaseModel):
     sdp_offer: str | None = Field(default=None, min_length=1, max_length=1_000_000)
     client_context: "JarvisClientContext | None" = None
     activation_context: "JarvisLiveActivationContext | None" = None
+    # The calling phone's lock state, applied before the call starts so a
+    # separate device update is not on the wake path.
+    lock_state: Literal["locked", "unlocked", "unknown"] | None = None
 
 
 class JarvisLiveCallResponse(BaseModel):

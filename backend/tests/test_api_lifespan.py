@@ -25,6 +25,9 @@ class _Component:
     async def shutdown(self) -> None:
         await self.stop()
 
+    def start_keep_warm(self) -> None:
+        self.trace.append(f"start:{self.name}")
+
 
 def _install(monkeypatch, *, fail_start: str | None = None, fail_stop: str | None = None) -> list[str]:
     trace: list[str] = []
@@ -67,7 +70,7 @@ async def test_startup_failure_releases_started_components_in_reverse_order(monk
         async with main_module.lifespan(main_module.app):
             pytest.fail("startup should not complete")
     assert trace == [
-        "start:telemetry", "start:reminders", "start:coordinator", "start:observer",
+        "start:telemetry", "start:live_adapter", "start:reminders", "start:coordinator", "start:observer",
         "stop:coordinator", "stop:reminders", "stop:live_adapter", "stop:telemetry",
         "stop:run_supervisor", "stop:app_runtime", "close:apps_engine", "close:engine",
     ]

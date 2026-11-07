@@ -1,4 +1,4 @@
-import { closeJarvisLiveSession, createJarvisLiveCall, getJarvisState, type JarvisLiveEvent, type JarvisStateResponse, type JarvisLiveActivationContext, type JarvisLiveCallResponse, type JarvisSession } from "../api/jarvis";
+import { closeJarvisLiveSession, createJarvisLiveCall, getJarvisLiveSession, type JarvisLiveEvent, type JarvisLiveSessionResponse, type JarvisLiveActivationContext, type JarvisLiveCallResponse, type JarvisSession } from "../api/jarvis";
 import type { JarvisVoiceClient, JarvisVoiceSnapshot } from "./voice-client";
 import type { JarvisCandidateAudio } from "./activation-audio";
 import { JarvisPlaybackEvidence } from "./playback-evidence";
@@ -20,7 +20,7 @@ export interface JarvisLiveDependencies {
   ) => Promise<JarvisLiveCallResponse>;
   closeCall?: (sessionId: string, generation: number) => Promise<unknown>;
   getUserMedia?: () => Promise<MediaStream>;
-  getBackendState?: () => Promise<JarvisStateResponse>;
+  getBackendState?: () => Promise<JarvisLiveSessionResponse>;
   peerConnection?: () => RTCPeerConnection;
   audio?: () => HTMLAudioElement;
   audioContext?: () => AudioContext;
@@ -121,7 +121,7 @@ export class JarvisLiveController implements JarvisVoiceClient {
       )),
       closeCall: dependencies.closeCall ?? closeJarvisLiveSession,
       getUserMedia: dependencies.getUserMedia ?? (() => navigator.mediaDevices.getUserMedia({ audio: true })),
-      getBackendState: dependencies.getBackendState ?? getJarvisState,
+      getBackendState: dependencies.getBackendState ?? getJarvisLiveSession,
       peerConnection: dependencies.peerConnection ?? (() => new RTCPeerConnection()),
       audio: dependencies.audio ?? (() => document.createElement("audio")),
       audioContext: dependencies.audioContext ?? (() => new AudioContext()),

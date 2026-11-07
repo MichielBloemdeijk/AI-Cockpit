@@ -258,3 +258,32 @@ async def test_pairing_credentials_are_scoped_to_the_paired_device() -> None:
     assert own.status_code == 200
     assert own.json()["lock_state"] == "locked"
     assert other.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_phone_call_applies_lock_state_and_light_session_poll_reports_it() -> None:
+    from app.db.tables import JarvisDevice
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as admin:
+        await admin.post("/api/auth/login", json={"password": ""})
+        code = (await admin.post("/api/jarvis/devices/pairing-code")).json()["code"]
+    async with AsyncClient(transport=transport, base_url="http://testserver") as device:
+        identity = (await device.post("/api/jarvis/devices/pair", json={"code": code, "label": "Pixel"})).json()
+        device.headers["Authorization"] = f"Bearer {identity['credential']}"
+        call = await device.post("/api/jarvis/live/calls", json={
+            "controller_id": identity["device_id"], "provider_adapter": "fake", "lock_state": "locked",
+            "activation_context": {"source": "system", "activation_id": "lock-state-call"},
+        })
+        assert call.status_code == 200
+        created = call.json()["session"]
+        polled = await device.get("/api/jarvis/live/session")
+
+    async with session_scope() as session:
+        stored = await session.get(JarvisDevice, identity["device_id"])
+        assert stored is not None and stored.lock_state == "locked"
+    assert polled.status_code == 200
+    current = polled.json()["session"]
+    assert (current["id"], current["generation"]) == (created["id"], created["generation"])
+    assert current["lifecycle_state"] == created["lifecycle_state"]
+    assert set(polled.json()) == {"session"}

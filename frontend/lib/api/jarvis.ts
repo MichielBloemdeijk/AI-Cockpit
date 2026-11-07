@@ -200,6 +200,15 @@ export function getJarvisState(signal?: AbortSignal): Promise<JarvisStateRespons
   return apiRequest("/api/jarvis/state", { signal });
 }
 
+export interface JarvisLiveSessionResponse {
+  session: JarvisSession | null;
+}
+
+/** Only the current Live session; cheap enough to poll while a call starts. */
+export function getJarvisLiveSession(signal?: AbortSignal): Promise<JarvisLiveSessionResponse> {
+  return apiRequest("/api/jarvis/live/session", { signal });
+}
+
 /** The durable event stream (SSE); long-lived, so it does not use the finite transport. */
 export function jarvisLiveUrl(cursor = 0): string {
   return `${API_BASE}/api/jarvis/live?${new URLSearchParams({ cursor: String(cursor) })}`;

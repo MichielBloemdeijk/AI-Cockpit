@@ -80,6 +80,11 @@ class JarvisDeviceService:
             # fail immediately when capture/observations commit concurrently.
             return device
 
+    async def set_lock_state(self, device_id: str, lock_state: str) -> None:
+        async with session_scope() as session:
+            await session.execute(
+                update(JarvisDevice).where(JarvisDevice.id == device_id).values(lock_state=lock_state))
+
 
 jarvis_device_service = JarvisDeviceService()
 

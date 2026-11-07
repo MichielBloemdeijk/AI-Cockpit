@@ -25,6 +25,7 @@ from app.models.jarvis import (
     JarvisLiveCallRequest,
     JarvisLiveActivationContext,
     JarvisLiveCallResponse,
+    JarvisLiveSessionResponse,
     JarvisLiveTelemetryAccepted,
     JarvisLiveTelemetryBatch,
     JarvisPlaybackBatch,
@@ -295,6 +296,8 @@ async def create_live_call(request: JarvisLiveCallRequest, http_request: Request
     phone_browser = device is not None and authorization_scheme(http_request) != "bearer"
     if device is not None:
         request = request.model_copy(update={"controller_id": device.id})
+        if request.lock_state is not None:
+            await jarvis_device_service.set_lock_state(device.id, request.lock_state)
     if phone_browser and request.activation_context is None:
         request = request.model_copy(update={"activation_context": JarvisLiveActivationContext(
             source="manual", activation_id=str(uuid4()))})
@@ -493,6 +496,18 @@ async def inject_fake_provider_event(
     except ValueError as exc:
         raise _http_error(exc) from exc
     return {"accepted": True}
+
+
+@router.get("/live/session", response_model=JarvisLiveSessionResponse)
+async def get_live_session() -> JarvisLiveSessionResponse:
+    """Only the current Live session: the phone polls this while a call starts."""
+    state = await jarvis_daily_service.get_state()
+    session = (
+        None
+        if state.current_log is None
+        else await jarvis_coordinator.get_latest_session(conversation_id=state.current_log.id)
+    )
+    return JarvisLiveSessionResponse(session=_session_view(session))
 
 
 @router.delete("/live/sessions/{session_id}", status_code=204)
