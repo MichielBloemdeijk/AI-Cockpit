@@ -570,6 +570,8 @@ The host runs a release (`.cockpit/releases/<commit>`), not the checkout:
 `Jarvis.cmd Rollback` returns to the previous release, `Jarvis.cmd Releases`
 lists them, and `Jarvis.cmd Restart` restarts the supervisor itself on the
 current release's code. `Jarvis.cmd Install` starts it at logon.
+A deploy builds the release and runs the quick L0 self-tests in it before
+anything switches; a release that fails them is never started.
 The launcher uses a process-scoped PowerShell execution-policy override; it does
 not change the Windows policy. The hidden helper contains descendants in a
 Windows Job Object and waits for confirmed shutdown before another owner starts.

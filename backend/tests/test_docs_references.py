@@ -36,6 +36,7 @@ NOT_REPOSITORY_FILES = {
     "/api/app-host/_sdk/cockpit-app.js",   # served URL
     "check/harness.mjs", "tests/ui.json", "tests/functions.json",  # inside an app package
     "auth.json", "diagnosis.json",         # written into run and profile folders
+    "current.json",                        # the release pointer under .cockpit/releases
     "lib/app-storage.ts", "lib/api.ts",    # named as removed in 13-app-platform
     "task_result_types.py", "result-renderers.tsx",
 }

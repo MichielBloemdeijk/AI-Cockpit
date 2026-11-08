@@ -66,6 +66,7 @@ describe("task list lines", () => {
   it("says what a task needs or how it ended, in one line", () => {
     expect(taskLine(task({ status: "waiting_for_input" }))).toBe("Waiting for your answer");
     expect(taskLine(task({ status: "queued", queue_position: 2 }))).toBe("Queued · #2");
+    expect(taskLine(task({ status: "waiting_until", scheduled_delivery: null, wait_reason: "Deploying a core change (0a1b2c3d4e5f)" }))).toBe("Deploying…");
     expect(taskLine(task({ status: "completed", terminal_summary: "Both tests pass.\nDetails follow." }))).toBe("Both tests pass.");
     expect(taskLine(task({ status: "failed", status_reason: "Claude limit reached" }))).toBe("Claude limit reached");
     expect(taskLine(task({ status: "completed", terminal_summary: "# Arsenal **XI**: `4-2-3-1`" }))).toBe("Arsenal XI: 4-2-3-1");

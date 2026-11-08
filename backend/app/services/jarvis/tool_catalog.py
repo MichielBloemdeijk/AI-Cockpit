@@ -355,6 +355,10 @@ def _canonical_tools() -> list[dict[str, Any]]:
                     "assume. Markdown lines, no headings.")},
                 "start_now": {"type": "boolean", "description": "Skip the briefing because the user said to just start."},
                 "app": {"type": "string", "description": "The installed app to change; omit for a new app."},
+                "core": {"type": "boolean", "description": (
+                    "The change is to Jarvis or Cockpit itself (voice, tasks, pages, settings, this assistant's own "
+                    "behavior), not to an app. It is built on a branch, deployed after the user approves and merged "
+                    "when they agree.")},
             }, "required": ["request"], "additionalProperties": False}},
         {"type": "function", "name": "update_brief", "description": (
             "Revise the brief of a build that is still being briefed with what the user just told you, or start "

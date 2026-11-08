@@ -6,6 +6,7 @@ import asyncio
 import base64
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import sys
 from typing import Any
@@ -15,6 +16,10 @@ from sqlalchemy import select
 
 # App Server starts this script from the task workspace, not the backend root.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# Harnesses start MCP servers with a reduced environment; the backend names its home (data, .env, releases).
+for _value in sys.argv:
+    if _value.startswith("--home="):
+        os.environ["AI_COCKPIT_HOME"] = _value.removeprefix("--home=")
 
 from app.db.session import close_engine, initialize_engine, session_scope  # noqa: E402
 from app.db.tables import TaskArtifact, TaskContextBlob, TaskContextRequest, TaskEvent, TaskExecutionRun, TaskTurn  # noqa: E402
@@ -43,6 +48,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--workflow-allowlist", default="")
     parser.add_argument("--context-blobs-dir", default="")
     parser.add_argument("--project-roots", default="")
+    parser.add_argument("--home", default="")
     parser.add_argument("--local-broker", action="store_true")
     parser.add_argument("--apps-database-url", default="")
     parser.add_argument("--apps-dir", default="")
@@ -105,6 +111,28 @@ def _app_package_tools() -> list[dict[str, Any]]:
     ]
 
 
+def _core_change_tools() -> list[dict[str, Any]]:
+    ask_again = {"type": "boolean", "description": "Ask the owner again after they answered in their own words."}
+    return [
+        {"name": "core_checkout", "description": (
+            "Make ./core: a git worktree of Jarvis's code on this task's own branch, cut from the release Jarvis "
+            "runs, with the backend environment and frontend packages installed (a minute or two the first time). "
+            "Returns the branch and the check commands to run with project_command."),
+         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+        {"name": "core_deploy", "description": (
+            "Commit ./core on the branch and deploy it. The first call asks the owner to approve; after the "
+            "approval the next call hands it to the supervisor and the task waits; the call after that returns "
+            "the outcome (deployed, rolled_back or failed, with the reason). Stop tools whenever it says so."),
+         "inputSchema": {"type": "object", "properties": {
+             "summary": {"type": "string", "description": "For the owner and the commit: what changes and why, in a few sentences."},
+             "ask_again": ask_again}, "required": ["summary"], "additionalProperties": False}},
+        {"name": "core_merge", "description": (
+            "After a successful deploy: ask the owner whether to merge the branch into their development branch, "
+            "and merge it on the next call when they agreed. Never pushes."),
+         "inputSchema": {"type": "object", "properties": {"ask_again": ask_again}, "additionalProperties": False}},
+    ]
+
+
 async def _tool_catalog(workflow_schema: str | None = None, capabilities: list[str] | None = None, answer_only: bool = False, local_broker: bool = False) -> list[dict[str, Any]]:
     common = [
         {
@@ -148,7 +176,7 @@ async def _tool_catalog(workflow_schema: str | None = None, capabilities: list[s
         schema = await publish_schema(workflow_schema)
         properties = schema["properties"] | {"operation_key": {"type": "string"},
             "base_revision": {"type": "integer", "minimum": 0, "description": "Expected current revision from task_history; required when updating an existing result."}}
-        tools = common + _app_package_tools() + [{
+        tools = common + _app_package_tools() + _core_change_tools() + [{
             "name": "result_publish",
             "description": ("Check and install ./app, then publish what you built and complete this run. If the "
                             "check fails nothing is installed and the problems are returned."
@@ -284,6 +312,10 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
             final_text=arguments["summary"] if arguments["status"] == "completed" else None,
             workflow_answer=True, idempotency_key=f"workflow:{args.run_id}:{key}", **fence)
         return {"status": arguments["status"]}
+    if name in {"core_checkout", "core_deploy", "core_merge"}:
+        await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
+            execution_run_id=args.run_id, claim_token=args.claim_token)
+        return await _core_change_call(name, arguments, args)
     if name in {"app_checkout", "app_check", "app_catalog"}:
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)
@@ -449,6 +481,29 @@ async def _app_package_call(name: str, arguments: dict[str, Any], args: argparse
         await app_platform.checkout(app.slug, package)
     status = await app_platform.status(app.slug)
     return {"found": True, "path": APP_PACKAGE_DIR, **status, "next_version": app.version + 1}
+
+
+async def _core_change_call(name: str, arguments: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    from app.services.core_changes import CoreChange
+
+    change = CoreChange(args.workspace, args.task_id)
+    fence = dict(attempt_id=args.attempt_id, execution_run_id=args.run_id, claim_token=args.claim_token)
+    ask_again = arguments.get("ask_again", False)
+    if not isinstance(ask_again, bool):
+        raise ValueError("ask_again must be a boolean")
+    if name == "core_checkout":
+        if arguments:
+            raise ValueError("core_checkout takes no arguments")
+        task = (await task_service.get_task(args.task_id)).task
+        return await asyncio.to_thread(change.checkout, task.title or task.goal)
+    if name == "core_deploy":
+        summary = arguments.get("summary")
+        if set(arguments) - {"summary", "ask_again"} or not isinstance(summary, str) or not summary.strip():
+            raise ValueError("core_deploy needs a summary")
+        return await change.deploy(summary, fence=fence, ask_again=ask_again)
+    if set(arguments) - {"ask_again"}:
+        raise ValueError("core_merge takes only ask_again")
+    return await change.merge(fence=fence, ask_again=ask_again)
 
 
 def _package_identity(args: argparse.Namespace) -> dict[str, Any]:

@@ -69,6 +69,10 @@ def health():
         headers={"Cookie": "cockpit_session=" + create_session_token()})
     with urllib.request.urlopen(request, timeout=3) as response:
         value = json.load(response)
+    # The GPT-Live session setup a call would send, built without contacting OpenAI.
+    setup = urllib.request.Request("http://127.0.0.1:8000/api/jarvis/live/setup-check", headers=request.headers)
+    with urllib.request.urlopen(setup, timeout=5) as response:
+        json.load(response)
     with urllib.request.urlopen("http://127.0.0.1:3000/link-phone", timeout=3) as response:
         if response.status != 200:
             raise RuntimeError("Frontend is not ready")
@@ -284,10 +288,11 @@ class Supervisor:
             self._record(request, "unchanged", commit=target, reason="That release is already running.")
             return
         self.deploy = {"id": request.get("id"), "action": request["action"], "commit": target,
+                       "task": request.get("task"),
                        "from": current["commit"] if current else None,
                        "from_previous": current.get("previous") if current else None,
                        "phase": "building", "started": now()}
-        self.build = self.builder.submit(self.releases.build, target)
+        self.build = self.builder.submit(self._prepare, target, request["action"] == "deploy")
         self._publish(self.state.get("status", "Ready"))
 
     def _advance(self) -> None:
@@ -298,7 +303,7 @@ class Supervisor:
             try:
                 self.build.result()
             except Exception as error:  # noqa: BLE001 - nothing switched yet
-                self._finish("failed", reason=f"The build failed: {error}")
+                self._finish("failed", reason=str(error))
                 return
             self._switch()
         elif deploy["phase"] == "gating":
@@ -324,6 +329,18 @@ class Supervisor:
                                  status="Needs attention", message=f"Rolled back, but the previous release is not healthy either: {error}")
                 return
             self._finish("rolled_back", reason=deploy["reason"], status="Ready")
+
+    def _prepare(self, commit: str, verify: bool) -> None:
+        """Build the release; a new deploy must also pass the self-tests before anything switches."""
+        try:
+            self.releases.build(commit)
+        except Exception as error:
+            raise RuntimeError(f"The build failed: {error}") from error
+        if verify:
+            try:
+                self.releases.verify(commit)
+            except Exception as error:
+                raise RuntimeError(f"The self-tests failed: {error}") from error
 
     def _switch(self) -> None:
         deploy = self.deploy
@@ -379,7 +396,7 @@ class Supervisor:
 
     def _record(self, request: dict, outcome: str, **details) -> None:
         entry = {"id": request.get("id"), "action": request.get("action"), "outcome": outcome, "at": now(),
-                 **{key: value for key, value in details.items() if value is not None}}
+                 **{key: value for key, value in {"task": request.get("task"), **details}.items() if value is not None}}
         self.history.parent.mkdir(parents=True, exist_ok=True)
         with self.history.open("a", encoding="utf-8") as output:
             output.write(json.dumps(entry) + "\n")
@@ -485,6 +502,17 @@ def serve():
             write_state(supervisor.state | {"status": "Stopped"})
 
 
+def submit(action: str, commit: str | None = None, *, task: str | None = None, identifier: str | None = None) -> str:
+    """Leave a deploy or rollback request for the supervisor; its outcome appears in the history under the id."""
+    REQUESTS.mkdir(parents=True, exist_ok=True)
+    identifier = identifier or uuid4().hex
+    temporary = REQUESTS / f"{identifier}.new"
+    temporary.write_text(json.dumps({"id": identifier, "action": action, "commit": commit, "task": task, "at": now()}),
+                         encoding="utf-8")
+    temporary.replace(REQUESTS / f"{identifier}.json")
+    return identifier
+
+
 def request(action: str, commit: str | None = None) -> dict:
     """Hand a deploy or rollback to the running supervisor and wait for its outcome."""
     releases = Releases()
@@ -495,15 +523,12 @@ def request(action: str, commit: str | None = None) -> dict:
         target = releases.resolve(commit or "HEAD")
         print(f"Building {target[:12]} (Jarvis is stopped)...", flush=True)
         releases.build(target)
+        releases.verify(target)
         current = releases.current() or {}
         previous = current.get("commit") if current.get("commit") != target else current.get("previous")
         releases.switch(target, previous=previous)
         return {"outcome": "selected", "commit": target}
-    REQUESTS.mkdir(parents=True, exist_ok=True)
-    identifier = uuid4().hex
-    temporary = REQUESTS / f"{identifier}.new"
-    temporary.write_text(json.dumps({"id": identifier, "action": action, "commit": commit, "at": now()}), encoding="utf-8")
-    temporary.replace(REQUESTS / f"{identifier}.json")
+    identifier = submit(action, commit)
     history, shown = releases.root / "history.jsonl", None
     deadline = time.monotonic() + 3600
     while time.monotonic() < deadline:

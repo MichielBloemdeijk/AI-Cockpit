@@ -48,7 +48,10 @@ export function taskLine(task: TaskSummary, now = Date.now()): string {
     case "running": return task.cancellation_requested_at ? "Stopping…" : "Working…";
     case "queued":
     case "waiting_for_worker": return task.queue_position ? `Queued · #${task.queue_position}` : "Queued";
-    case "waiting_until": return isOverdueReminder(task, now) ? "Reminder overdue" : "Scheduled";
+    case "waiting_until":
+      if (isOverdueReminder(task, now)) return "Reminder overdue";
+      // A core change waits while the supervisor builds, tests and switches its release.
+      return task.wait_reason?.startsWith("Deploying") ? "Deploying…" : "Scheduled";
     case "paused": return "Paused";
     case "cancelled": return "Cancelled";
     case "completed": return firstLine(task.terminal_summary) || "Done";

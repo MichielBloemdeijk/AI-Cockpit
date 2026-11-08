@@ -117,10 +117,12 @@ async def test_superseded_provider_cleanup_does_not_block_replacement_connect(
                 controller_id="replacement-browser",
                 adapter_name="fake",
             ),
-            timeout=2.0,
+            # The cleanup never finishes before release_cleanup; a generous bound still proves it
+            # doesn't block, and holds under a loaded parallel run (the release self-tests).
+            timeout=15.0,
         )
         assert replacement.session.lifecycle_state == "ready"
-        await asyncio.wait_for(cleanup_started.wait(), timeout=1.0)
+        await asyncio.wait_for(cleanup_started.wait(), timeout=15.0)
         assert jarvis_coordinator._provider_cleanup_tasks
     finally:
         release_cleanup.set()

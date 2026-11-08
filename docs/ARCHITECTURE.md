@@ -63,8 +63,12 @@ Android companion ────────────────────�
   (`app/jarvis_tasks/releases.py`: a worktree of one commit under
   `.cockpit/releases/`, data and `.env` in the home checkout via
   `AI_COCKPIT_HOME`). It restarts crashed services, deploys and rolls back
-  (build, switch, health gate, watch, database snapshot), checks the session
-  secret, listener ownership and Tailscale, and refuses a second instance.
+  (build, L0 self-tests, switch, health gate including the Live session setup,
+  watch, database snapshot), checks the session secret, listener ownership and
+  Tailscale, and refuses a second instance. Jarvis changes itself with the
+  `change_core@1` workflow (`app/services/core_changes.py`): a worktree on a
+  `jarvis/` branch in the task workspace, deployed through the supervisor and
+  merged into the owner's branch, each only after the owner approves.
 
 Shared configuration preconditions run in `Settings` (`app/config.py`) for
 every launch path; the personal host adds its host-specific checks.

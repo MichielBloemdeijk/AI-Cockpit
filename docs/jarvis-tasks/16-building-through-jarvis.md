@@ -359,6 +359,41 @@ the Live session setup or run L0 tests (`change_core@1` runs the checks
 before it asks to deploy). The owner gets no notification after an automatic
 rollback yet (stage 6). A real reboot at logon was not tried.
 
+**Built 2026-11-08 (stage 6).** `build_app` takes `core: true` for a change to
+Jarvis itself and starts `change_core@1` (with the same brief). Its tools
+(`core.change@1`, core workflows only) live in `app/services/core_changes.py`:
+`core_checkout` makes `./core` in the task workspace, a worktree of the home
+checkout on `jarvis/<title>-<task>`, cut from the running release, with `uv sync`
+and `npm ci`, and returns the check commands for `project_command` (which now
+runs without `AI_COCKPIT_HOME`, so tests in `./core` use that tree).
+`core_deploy` commits the worktree and asks the owner (Deploy / Not now, with
+what restarts and why the last deploy failed). After Deploy it puts the task in
+`waiting_until`, then hands the commit to the supervisor with the task's id; the
+reminder scheduler wakes the task as soon as that request's outcome is in the
+history. The next call returns deployed, rolled back or failed with the
+reason, and a failed deploy is also published as progress. `core_merge` asks
+again and merges with `--no-ff` into the owner's current branch, aborting on a
+conflict; it never pushes, and it removes the worktree afterwards. Answers in
+the owner's own words never approve by themselves: the worker asks again.
+The deploy now also runs the L0 self-tests (`app.selftest offline` without
+drivers, media and Android) in the built release before switching, and the
+health gate builds the Live session setup (`/api/jarvis/live/setup-check`,
+no OpenAI call). The self-tests retry once, because a timing-sensitive test
+can fail under the parallel run's load. Workflow digests ignore line endings, so a
+release worktree (CRLF on Windows) matches the allowlist. The task MCP server gets
+`--home` because harnesses start it with a reduced environment; Codex and Claude
+MCP tool calls may take 30 minutes.
+Live pilot (Claude worker, one task): asked to add the active voice to the
+setup check, the worker made the change and test in `./core` and asked to
+deploy. The first deploy failed the self-tests (a load-sensitive coordinator
+test, since loosened); the worker read the log, re-ran the test alone and asked
+to deploy the same commit again. That release switched, and three forced backend
+crashes rolled it back within 30 s; the task woke with the reason. The worker then stopped,
+following its two-failure rule; after a message that the crash was deliberate it
+asked again, deployed (the change answered live), asked to merge, and finished
+on "Not now" without touching the owner's branch. Not covered live: an approved
+merge (offline tests only), Codex as the worker.
+
 ## Stages
 
 | # | Stage | Done when |

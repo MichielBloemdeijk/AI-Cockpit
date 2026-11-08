@@ -68,7 +68,9 @@ def runtime_environment(profile: Path, route: str | None = "subscription") -> di
                  and key.lower() not in type(settings).model_fields}  # Jarvis's own settings reach its tool bridge.
     token = {"CLAUDE_CODE_OAUTH_TOKEN": settings.claude_oauth_token} if route == "subscription" and settings.claude_oauth_token else {}
     return inherited | token | {"CLAUDE_CONFIG_DIR": str(profile),
-                                "ANTHROPIC_API_KEY": settings.anthropic_api_key if route == "api" else ""}
+                                "ANTHROPIC_API_KEY": settings.anthropic_api_key if route == "api" else "",
+                                # Test suites, builds and core setup run inside one tool call.
+                                "MCP_TOOL_TIMEOUT": "1800000"}
 
 
 def account_status(profile: Path) -> dict[str, Any]:

@@ -22,7 +22,7 @@ from app.services.results.types import COLLECTION_PREFIX, is_output_schema, RESU
 
 _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 # Capabilities only core workflows may hold.
-CORE_ONLY_CAPABILITIES = {"app.package@1"}
+CORE_ONLY_CAPABILITIES = {"app.package@1", "core.change@1"}
 
 
 class _UniqueSafeLoader(yaml.SafeLoader):
@@ -180,10 +180,11 @@ def _load_folder(folder: Path, workflow_id: str, version: int | None, *, app: st
                        for field in ("request", "expected"))):
             raise ValueError("Workflow fixture case is invalid or duplicated")
         identities.add(case["id"])
+    # Line endings depend on the checkout (a Windows release worktree writes CRLF), not on the definition.
     digest = sha256(json.dumps({
-        "manifest": manifest_bytes.decode("utf-8"),
-        "instructions": instructions_bytes.decode("utf-8"),
-        "fixtures": fixture_bytes.decode("utf-8"),
+        "manifest": manifest_bytes.decode("utf-8").replace("\r\n", "\n"),
+        "instructions": instructions_bytes.decode("utf-8").replace("\r\n", "\n"),
+        "fixtures": fixture_bytes.decode("utf-8").replace("\r\n", "\n"),
     }, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     return WorkflowDefinition(workflow_id, manifest["version"], digest, instructions,
                               profile[1], tuple(capabilities), profile[0],

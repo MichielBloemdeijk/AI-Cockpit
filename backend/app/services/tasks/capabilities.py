@@ -10,6 +10,7 @@ CAPABILITY_TOOLS: dict[str, tuple[str, ...]] = {
     "task.result.publish@1": ("result_publish",),
     "task.finish@1": ("task_finish",),
     "app.package@1": ("app_checkout", "app_catalog", "app_check"),
+    "core.change@1": ("core_checkout", "core_deploy", "core_merge"),
 }
 
 INPUT_CONTEXTS = {

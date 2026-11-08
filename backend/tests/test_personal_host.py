@@ -73,6 +73,7 @@ class FakeReleases(Releases):
         super().__init__(home=root)
         self.built, self.snapshots, self.restored, self.pruned = [], [], [], []
         self.migrates, self.parts, self.broken_builds = migrates, list(parts), set()
+        self.failing_selftests, self.verified = set(), []
 
     def resolve(self, reference):
         return reference
@@ -82,6 +83,11 @@ class FakeReleases(Releases):
             raise RuntimeError("npm ci failed")
         self.built.append(commit)
         return self.path(commit)
+
+    def verify(self, commit):
+        if commit in self.failing_selftests:
+            raise RuntimeError("python -m failed; see release log")
+        self.verified.append(commit)
 
     def changes(self, old, new):
         return {"parts": self.parts, "migrates": self.migrates}
@@ -131,9 +137,10 @@ class Rig:
         if not self.healthy():
             raise RuntimeError("API is not answering")
 
-    def request(self, action, commit=None):
+    def request(self, action, commit=None, task=None):
         self.requests.mkdir(exist_ok=True)
-        (self.requests / f"{action}.json").write_text(json.dumps({"id": action, "action": action, "commit": commit}))
+        (self.requests / f"{action}.json").write_text(json.dumps({"id": action, "action": action, "commit": commit,
+                                                                  "task": task}))
 
     def run(self, seconds, step=0.5):
         end = self.moment + seconds
@@ -177,7 +184,7 @@ def test_a_deploy_builds_switches_gates_and_keeps_the_new_release(tmp_path):
     rig.run(host.WATCH_SECONDS + 1)
     outcome = rig.outcome("deploy")
     assert outcome["outcome"] == "deployed" and outcome["commit"] == "bbbb" and outcome["from"] == "aaaa"
-    assert rig.releases.built == ["bbbb"] and rig.releases.snapshots == ["bbbb"]
+    assert rig.releases.built == ["bbbb"] and rig.releases.verified == ["bbbb"] and rig.releases.snapshots == ["bbbb"]
     assert rig.releases.current() | {"since": None} == {"commit": "bbbb", "previous": "aaaa", "since": None}
     assert {service.release for service in rig.services.values()} == {"bbbb"}
     assert rig.releases.pruned == [{"bbbb"}]
@@ -230,6 +237,18 @@ def test_a_failed_build_switches_nothing(tmp_path):
     rig.run(2)
     outcome = rig.outcome("deploy")
     assert outcome["outcome"] == "failed" and "npm ci failed" in outcome["reason"]
+    assert rig.releases.current()["commit"] == "aaaa" and rig.launched == [("backend", "aaaa"), ("frontend", "aaaa")]
+
+
+def test_a_release_failing_its_self_tests_switches_nothing_and_names_its_task(tmp_path):
+    rig = Rig(tmp_path)
+    rig.run(1)
+    rig.releases.failing_selftests.add("bbbb")
+    rig.request("deploy", "bbbb", task="task-1")
+    rig.run(2)
+    outcome = rig.outcome("deploy")
+    assert outcome["outcome"] == "failed" and outcome["reason"].startswith("The self-tests failed")
+    assert outcome["task"] == "task-1"  # wakes the task that asked for it
     assert rig.releases.current()["commit"] == "aaaa" and rig.launched == [("backend", "aaaa"), ("frontend", "aaaa")]
 
 

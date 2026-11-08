@@ -120,6 +120,24 @@ class Releases:
                                              encoding="utf-8")
         return target
 
+    def verify(self, commit: str) -> None:
+        """The quick L0 self-tests (backend Jarvis modules and frontend Live modules), run in the release
+        before anything switches to it; remembered in release.json once they pass."""
+        marker = self.path(commit) / "release.json"
+        built = json.loads(marker.read_text(encoding="utf-8"))
+        if built.get("verified_at"):
+            return
+        environment = {**os.environ, "AI_COCKPIT_HOME": str(self.home)}
+        environment.pop("VIRTUAL_ENV", None)
+        command = [str(self.python(commit)), "-m", "app.selftest", "offline", "--skip", "drivers", "media", "android"]
+        log = self.logs / f"release-{commit[:12]}.log"
+        try:
+            self.run(command, self.path(commit) / "backend", environment, log)
+        except RuntimeError:
+            # One retry: a timing-sensitive test can fail once under the parallel run's load.
+            self.run(command, self.path(commit) / "backend", environment, log)
+        marker.write_text(json.dumps({**built, "verified_at": now()}, indent=2), encoding="utf-8")
+
     def _remove(self, target: Path) -> None:
         subprocess.run(["git", "-C", str(self.home), "worktree", "remove", "--force", str(target)],
                        capture_output=True, timeout=300)

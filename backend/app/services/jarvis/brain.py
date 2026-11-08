@@ -63,6 +63,7 @@ APP_TOOLS = frozenset({"list_apps", "open_app", "query_app_data", "app_status", 
                        "call_app_function", "write_app_data"})
 PAGE_TOOLS = frozenset({"create_page", "change_page", "show_page", "undo_page_change"})
 BUILD_WORKFLOW = "build_app@1"
+CORE_WORKFLOW = "change_core@1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,14 +129,16 @@ class RestrictedBrainGateway:
         return result
 
     async def _start_app_build(self, goal: str, *, call_id: str, conversation_id: str,
-                               origin_turn_id: str | None, brief: str | None = None) -> dict[str, Any]:
-        """Dispatch the build; with a brief it waits in briefing until the owner says go."""
+                               origin_turn_id: str | None, brief: str | None = None,
+                               definition: str = BUILD_WORKFLOW) -> dict[str, Any]:
+        """Dispatch the build (an app, or with change_core@1 Jarvis itself); with a brief it waits in
+        briefing until the owner says go."""
         try:
             snapshot = await task_service.dispatch(
                 goal=f"{goal}\n{brief}" if brief else goal, briefing=brief is not None,
                 origin_surface="jarvis", origin_conversation_id=conversation_id,
                 origin_turn_id=origin_turn_id, execution_kind="workflow",
-                execution_config={"definition": BUILD_WORKFLOW}, idempotency_key=f"jarvis-shell:{call_id}:build-app")
+                execution_config={"definition": definition}, idempotency_key=f"jarvis-shell:{call_id}:build-app")
         except ValueError as exc:
             return {"started": False, "error": str(exc)}
         await natural_task_resolver.touch(snapshot.task.id)
@@ -223,6 +226,11 @@ class RestrictedBrainGateway:
         # A build opens a brief unless the owner said to start right away.
         brief = None if arguments.get("start_now") is True else (
             str(arguments.get("brief") or "").strip() or f"- {request}")
+        if tool_name == "build_app" and arguments.get("core") is True:
+            if not request:
+                raise ValueError("Say what should change in Jarvis")
+            return await self._start_app_build(f"Change Jarvis itself: {request}", brief=brief, call_id=call_id,
+                conversation_id=conversation_id, origin_turn_id=origin_turn_id, definition=CORE_WORKFLOW)
         if tool_name == "build_app" and not arguments.get("app"):
             if not request:
                 raise ValueError("Say what the app should do")

@@ -62,6 +62,8 @@ class ReminderScheduler:
                 pass
 
     async def run_due(self, *, now: datetime | None = None, limit: int = 50) -> int:
+        from app.services.core_changes import wake_deployed_tasks
+        await wake_deployed_tasks()
         timestamp = now or utc_now()
         async with session_scope() as session:
             due_ids = list((await session.execute(

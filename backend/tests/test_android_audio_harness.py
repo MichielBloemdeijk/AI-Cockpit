@@ -224,6 +224,7 @@ def test_managed_launcher_runs_one_backend_and_one_corpus_with_cleanup(tmp_path,
     (root / "backend").mkdir(parents=True)
     destination = root / "data" / "report"
     monkeypatch.setattr(harness, "ROOT", root)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")  # never the owner's key; a release has no .env beside it
     monkeypatch.setattr(harness.sys, "argv", ["managed-admission", "--report", str(destination),
         "--render-dir", str(tmp_path), *(["--pilot", "--case", "ready07"] if pilot else [])])
     servers, commands, stopped = [], [], []

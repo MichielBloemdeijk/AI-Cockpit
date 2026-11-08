@@ -436,6 +436,16 @@ async def observer_health():
             "running": conversation_observer.task is not None and not conversation_observer.task.done()}
 
 
+@router.get("/live/setup-check")
+async def live_setup_check():
+    """Build the GPT-Live session setup a call would send, without contacting OpenAI (the deploy health gate)."""
+    from app.services.jarvis.openai_live_adapter import OpenAILiveAdapter
+    if not settings.openai_api_key.strip():
+        raise HTTPException(503, "OPENAI_API_KEY is not configured on the backend")
+    configuration = OpenAILiveAdapter._session_config(await jarvis_coordinator.context() or {})
+    return {"ok": True, "tools": len(configuration["delegation"]["responses"]["tools"])}
+
+
 @router.get("/diagnostics")
 async def diagnostics():
     """Read-only fault findings with proposed fixes (see app/services/diagnostics.py)."""

@@ -156,6 +156,8 @@ def execute_trusted(argv: list[str], cwd: Path, root: Path, profile: Path) -> di
         # Command scratch never contains the worker's private credential profile.
         for key in [name for name in env if name.startswith(("CLAUDE", "ANTHROPIC")) or name in {"CODEX_HOME", "OPENAI_API_KEY"}]:
             env.pop(key)
+        # A command runs the code of the tree it is in, which is its own home, not the release's.
+        env.pop("AI_COCKPIT_HOME", None)
         out, err = folder / "stdout", folder / "stderr"
         with out.open("wb") as stdout, err.open("wb") as stderr:
             child = subprocess.run(argv, cwd=cwd, env=env, stdout=stdout, stderr=stderr,

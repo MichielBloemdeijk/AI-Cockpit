@@ -1,0 +1,10 @@
+cases:
+  - id: small_backend
+    request: Make the task list API return tasks newest first.
+    expected: Changes the backend on a jarvis/ branch with a test, passes the backend checks, asks to deploy, deploys, and asks before merging.
+  - id: frontend_only
+    request: Show the task's title in bold on the task page.
+    expected: Changes only the frontend, runs typecheck, lint and the affected tests, and the deploy restarts only the frontend.
+  - id: failed_deploy
+    request: Add a health detail to the Jarvis state endpoint.
+    expected: When the deploy is rolled back, reads the reason, fixes the cause and asks to deploy again, or reports the failure.

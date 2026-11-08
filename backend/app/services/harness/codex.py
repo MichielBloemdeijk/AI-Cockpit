@@ -71,6 +71,8 @@ def worker_overrides(request: WorkerRequest) -> list[str]:
         f"mcp_servers.{server.name}.args={json.dumps(list(server.args))}",
         f"mcp_servers.{server.name}.enabled_tools={json.dumps(list(server.tools))}",
         f"mcp_servers.{server.name}.required=true", f"mcp_servers.{server.name}.startup_timeout_sec=10",
+        # Test suites, builds and core setup run inside one tool call.
+        f"mcp_servers.{server.name}.tool_timeout_sec=1800",
         'shell_environment_policy.exclude=["OPENAI_API_KEY","CODEX_HOME"]',
         f"shell_environment_policy.set.TEMP={json.dumps(scratch)}",
         f"shell_environment_policy.set.TMP={json.dumps(scratch)}",
