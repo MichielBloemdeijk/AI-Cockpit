@@ -21,7 +21,7 @@ Run these before committing a change in the matching area.
 | `npm test` (`frontend/`) | All frontend unit and hook tests (Vitest). | free |
 | `npm run lint` (`frontend/`) | ESLint over source; build outputs (`.next*`) are ignored. | free |
 | `npm run typecheck` (`frontend/`) | TypeScript over the main app. Excludes `result-export`. | free |
-| `npm run build` (`frontend/`) | Production build of the main app, needed by the personal host. | free |
+| `npm run build` (`frontend/`) | Production build of the main app; a deploy builds it again inside the release. | free |
 | `npm run build:results` (`frontend/`) | Production build of the separate `result-export` app, the only check of that app. | free |
 | `.\gradlew.bat testDebugUnitTest assembleDebug` (`android/`) | Android JVM tests and the debug APK. | free |
 

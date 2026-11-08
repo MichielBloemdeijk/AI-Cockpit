@@ -92,8 +92,8 @@ def contain_current_process_tree() -> None:
         raise
 
 
-def contain_child_process(pid: int, *, memory_bytes: int) -> int | None:
-    """Put a child process in its own job with a memory limit; closing the job kills it.
+def contain_child_process(pid: int, *, memory_bytes: int | None) -> int | None:
+    """Put a child process in its own job, with an optional memory limit; closing the job kills it.
 
     Returns the job handle for `close_job`, or None on hosts without job objects.
     The child runs briefly before it is assigned, which is acceptable for the
@@ -148,9 +148,9 @@ def contain_child_process(pid: int, *, memory_bytes: int) -> int | None:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         limits = ExtendedLimitInformation()
-        # KILL_ON_JOB_CLOSE | PROCESS_MEMORY | DIE_ON_UNHANDLED_EXCEPTION
-        limits.BasicLimitInformation.LimitFlags = 0x2000 | 0x100 | 0x400
-        limits.ProcessMemoryLimit = memory_bytes
+        # KILL_ON_JOB_CLOSE, with PROCESS_MEMORY | DIE_ON_UNHANDLED_EXCEPTION when limited
+        limits.BasicLimitInformation.LimitFlags = 0x2000 | (0x100 | 0x400 if memory_bytes else 0)
+        limits.ProcessMemoryLimit = memory_bytes or 0
         if not kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
             raise ctypes.WinError(ctypes.get_last_error())
         process = kernel.OpenProcess(0x0001 | 0x0100, False, pid)  # PROCESS_TERMINATE | PROCESS_SET_QUOTA

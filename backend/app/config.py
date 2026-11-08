@@ -14,10 +14,15 @@ from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+# The checkout that holds the owner's .env and data. A release runs its own code from
+# .cockpit/releases/<commit> and points AI_COCKPIT_HOME back at that checkout.
+HOME_ROOT = Path(os.environ.get("AI_COCKPIT_HOME") or Path(__file__).resolve().parents[2]).resolve()
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         # AI_COCKPIT_ENV_FILE lets tests and isolated hosts ignore the personal .env.
-        env_file=os.environ.get("AI_COCKPIT_ENV_FILE") or Path(__file__).parent.parent.parent / ".env",
+        env_file=os.environ.get("AI_COCKPIT_ENV_FILE") or HOME_ROOT / ".env",
         env_file_encoding="utf-8",
         extra="ignore",
         hide_input_in_errors=True,
@@ -218,16 +223,30 @@ class Settings(BaseSettings):
 
     @property
     def backend_root(self) -> Path:
+        """The running code's backend/ (a release's own copy when deployed)."""
         return Path(__file__).resolve().parent.parent
 
+    @property
+    def home_root(self) -> Path:
+        return HOME_ROOT
+
+    @property
+    def data_root(self) -> Path:
+        """The home checkout's backend/, where relative data settings resolve."""
+        return HOME_ROOT / "backend"
+
     def backend_path(self, configured: str) -> Path:
-        """Every relative path setting is relative to backend/, never the process cwd."""
+        """Every relative data path setting is relative to the home backend/, never the process cwd."""
+        path = Path(configured)
+        return (path if path.is_absolute() else self.data_root / path).resolve()
+
+    def code_path(self, configured: str) -> Path:
         path = Path(configured)
         return (path if path.is_absolute() else self.backend_root / path).resolve()
 
     @property
     def alembic_config_path(self) -> Path:
-        return self.backend_path(self.alembic_ini_path)
+        return self.code_path(self.alembic_ini_path)
 
     @property
     def knowledge_notes_path(self) -> Path:
@@ -283,7 +302,7 @@ class Settings(BaseSettings):
 
     @property
     def app_check_playwright_path(self) -> Path:
-        return self.backend_path(self.app_check_playwright_dir)
+        return self.code_path(self.app_check_playwright_dir)
 
     @property
     def openai_live_diagnostics_path(self) -> Path | None:
@@ -300,13 +319,13 @@ class Settings(BaseSettings):
         return Path(url.database)
 
     def resolve_database_url(self, database_url: str) -> str:
-        """SQLite files belong to the backend, independent of a worker's cwd."""
+        """SQLite files belong to the home backend, independent of a worker's cwd or release."""
         url = make_url(database_url)
         if not url.drivername.startswith("sqlite") or url.database in (None, "", ":memory:"):
             return database_url
         path = Path(url.database)
         if not path.is_absolute():
-            path = self.backend_root / path
+            path = self.data_root / path
         return url.set(database=path.resolve().as_posix()).render_as_string(hide_password=False)
 
     @property
@@ -317,7 +336,7 @@ class Settings(BaseSettings):
     def app_data_root(self) -> Path:
         """Where app platform data goes unless configured: the core database's folder."""
         database = self.database_path
-        return database.parent if database is not None else self.backend_root / "data"
+        return database.parent if database is not None else self.data_root / "data"
 
     def _app_path(self, configured: str, default: str) -> Path:
         return self.backend_path(configured) if configured else self.app_data_root / default

@@ -58,9 +58,13 @@ Android companion ────────────────────�
 - **Android** (`android/`): Kotlin/Compose companion that can hold the assistant
   role (API 37).
 - **Personal host** (`app/jarvis_tasks/personal_host.py`, started by
-  `Jarvis.cmd`): one guarded host that starts backend and frontend on loopback
-  behind Tailscale Serve, checks the session secret, listener ownership and
-  Tailscale, and refuses a second instance.
+  `Jarvis.cmd` or the logon task): one guarded supervisor that runs backend and
+  frontend on loopback behind Tailscale Serve from a release
+  (`app/jarvis_tasks/releases.py`: a worktree of one commit under
+  `.cockpit/releases/`, data and `.env` in the home checkout via
+  `AI_COCKPIT_HOME`). It restarts crashed services, deploys and rolls back
+  (build, switch, health gate, watch, database snapshot), checks the session
+  secret, listener ownership and Tailscale, and refuses a second instance.
 
 Shared configuration preconditions run in `Settings` (`app/config.py`) for
 every launch path; the personal host adds its host-specific checks.

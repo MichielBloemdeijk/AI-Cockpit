@@ -18,7 +18,7 @@ def resolve_workspace_path(workspace_path: str) -> Path:
     candidate = Path(workspace_path)
     if candidate.is_absolute():
         return candidate
-    return settings.backend_root.parent / candidate
+    return settings.home_root / candidate
 
 
 def ensure_conversation_workspace(workspace_path: str) -> Path:

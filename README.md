@@ -94,14 +94,27 @@ Before committing, run the routine checks in
 
 ## Personal host
 
-`Jarvis.cmd` (or `scripts\jarvis.ps1 Start|Status|Stop`) starts one guarded
-host: backend and production frontend on loopback, the task pool, and phone
-access through Tailscale Serve. It refuses to start until these hold:
+`Jarvis.cmd` (or `scripts\jarvis.ps1 Start|Status|Stop|Restart`) starts one
+guarded supervisor: backend and production frontend on loopback, the task pool,
+and phone access through Tailscale Serve. It runs a *release*, never this
+checkout: a built copy of one commit under `.cockpit/releases/`, using this
+checkout's `.env` and data. It restarts a crashed service with backoff.
+
+- `scripts\jarvis.ps1 Deploy [-Commit <ref>]` builds a release of a commit
+  (default `HEAD`), switches to it, restarts only the parts that changed, and
+  keeps it if it passes the health gate and doesn't crash-loop in the first
+  minutes. Otherwise it switches back, restoring the database copy when the
+  release migrated. Uncommitted changes are never deployed.
+- `Rollback` returns to the previous release; `Releases` lists them and the
+  recent outcomes.
+- `Install` registers a scheduled task that starts Jarvis at logon (`Uninstall`
+  removes it); `Start` then starts it through that task.
+
+It refuses to start until these hold:
 
 - a private `SESSION_SECRET_KEY` of at least 32 characters, kept across restarts
   (`python -c "import secrets; print(secrets.token_hex(32))"`);
 - `TASK_POOL_ENABLED=true` and a signed-in worker profile (see above);
-- a production frontend build (`cd frontend; npm run build`);
 - Tailscale running with `tailscale serve` pointing at port 3000, and
   `JARVIS_PUBLIC_URL` set to the resulting HTTPS origin;
 - ports 3000 and 8000 free, and no other Jarvis host running.

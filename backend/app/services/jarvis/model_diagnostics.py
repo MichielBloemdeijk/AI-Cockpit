@@ -12,7 +12,10 @@ from pathlib import Path
 from time import perf_counter_ns
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[3]
+from app.config import HOME_ROOT
+
+# Diagnostics are data: they live in the home checkout, also when a release runs.
+ROOT = HOME_ROOT
 MAX_BYTES = 8 * 1024 * 1024
 MAX_EVENTS = 20_000
 RESPONSE_EVENTS = {

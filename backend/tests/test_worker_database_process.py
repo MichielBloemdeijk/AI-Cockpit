@@ -41,7 +41,7 @@ async def test_relative_database_from_real_worker_process(monkeypatch):
     claim = (await worker_coordinator.claim_next(worker.worker_id)).task
     workspace = Path(claim.workspace_path)
     workspace.mkdir(parents=True, exist_ok=True)
-    relative = Path(os.path.relpath(settings.database_path, settings.backend_root)).as_posix()
+    relative = Path(os.path.relpath(settings.database_path, settings.data_root)).as_posix()
     monkeypatch.setattr(settings, "database_url", f"sqlite+aiosqlite:///{relative}")
     bridge = settings.backend_root / "app/jarvis_tasks/task_mcp.py"
     replies = await exchange([str(bridge), "--database-url", settings.database_url,
@@ -59,7 +59,7 @@ async def test_recipe_worker_reads_and_publishes_across_process_restarts(monkeyp
     from app.main import app
     from test_reference_workflows import admit
     args, _ = await admit(monkeypatch, "recipe_from_screen@1", claim_task=False)
-    relative = Path(os.path.relpath(settings.database_path, settings.backend_root)).as_posix()
+    relative = Path(os.path.relpath(settings.database_path, settings.data_root)).as_posix()
     monkeypatch.setattr(settings, "database_url", f"sqlite+aiosqlite:///{relative}")
     report = await probe_recipe_task(args.task_id, expected_images=1)
     assert report["models_called"] == 0 and report["roles_read"] == ["invocation"]
@@ -81,7 +81,7 @@ async def test_worker_process_clarification_and_stale_claim(monkeypatch):
     task = await task_service.dispatch(goal="Which recipe?", origin_surface="test", idempotency_key="process-question")
     worker = await worker_coordinator.activate(process_identity="question-process-worker")
     context = (await worker_coordinator.claim_next(worker.worker_id)).task
-    relative = Path(os.path.relpath(settings.database_path, settings.backend_root)).as_posix()
+    relative = Path(os.path.relpath(settings.database_path, settings.data_root)).as_posix()
     monkeypatch.setattr(settings, "database_url", f"sqlite+aiosqlite:///{relative}")
     arguments = task_mcp_arguments(context)
     assert Path(arguments[arguments.index("--database-url") + 1].split("///", 1)[1]).is_absolute()
@@ -107,7 +107,7 @@ async def test_migrations_and_backend_reopen_share_relative_database(monkeypatch
     task = await task_service.dispatch(goal="Preserve existing task through startup", origin_surface="test",
         idempotency_key="relative-startup")
     database = settings.database_path
-    relative = Path(os.path.relpath(database, settings.backend_root)).as_posix()
+    relative = Path(os.path.relpath(database, settings.data_root)).as_posix()
     monkeypatch.setattr(settings, "database_url", f"sqlite+aiosqlite:///{relative}?timeout=30")
     await close_engine()
     foreign = tmp_path / "foreign-working-directory"

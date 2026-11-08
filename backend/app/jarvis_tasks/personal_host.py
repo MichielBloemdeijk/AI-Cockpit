@@ -1,5 +1,13 @@
-"""One Windows host owns loopback services and their descendants. No credentials in state/logs."""
+"""The Jarvis supervisor: one Windows host runs the current release's services, restarts them, and deploys.
+
+It runs the backend (API and task pool) and the frontend from a release (see
+`releases.py`), restarts a crashed service with backoff, and owns deploys and
+rollbacks so a restart never kills the process carrying it out. Deploy and
+rollback requests arrive as files in `.cockpit/jarvis/requests/`; outcomes go to
+`.cockpit/releases/history.jsonl`. No credentials in state or logs.
+"""
 from __future__ import annotations
+from concurrent.futures import Future, ThreadPoolExecutor
 import json
 import msvcrt
 import os
@@ -9,15 +17,25 @@ import socket
 import subprocess
 import sys
 import time
+from typing import Callable
 import urllib.request
+from uuid import uuid4
 
-from app.config import settings
+from app.config import HOME_ROOT, settings
+from app.jarvis_tasks.releases import Releases, now
 from app.services.auth import create_session_token
-from app.services.windows_job import contain_current_process_tree, process_creation_stamp, process_has_exited
+from app.services.windows_job import (
+    close_job, contain_child_process, contain_current_process_tree, process_creation_stamp, process_has_exited)
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = HOME_ROOT
 STATE = ROOT / ".cockpit/jarvis/personal-host.json"
 STOP = STATE.with_suffix(".stop")
+REQUESTS = STATE.parent / "requests"
+GATE_SECONDS = 150      # a deployed release must pass the health gate within this
+WATCH_SECONDS = 180     # and then not crash-loop for this long
+CRASH_WINDOW = 120
+CRASH_LOOP = 3          # crashes of one service within CRASH_WINDOW
+GRACEFUL_SECONDS = 25   # running tasks reach a checkpoint before the backend is killed
 
 
 def write_state(value):
@@ -78,6 +96,14 @@ def listener_check(owner_pid=None):
     return {"observed_loopback_only": True, "owned_listeners": True}
 
 
+def read_state() -> dict:
+    """The supervisor's own record, without probing anything."""
+    try:
+        return json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def status():
     try:
         value = json.loads(STATE.read_text(encoding="utf-8"))
@@ -109,6 +135,311 @@ def stop():
     raise RuntimeError("Shutdown is not confirmed. Do not start a second host; inspect logs.")
 
 
+class Service:
+    """One supervised process tree, run from a release, in its own job so a restart takes all of it."""
+
+    def __init__(self, name: str, command: Callable[[str], tuple[list[str], Path]], *, stop_file: Path | None = None,
+                 environment: dict[str, str] | None = None, logs: Path | None = None,
+                 launch: Callable[..., subprocess.Popen] = subprocess.Popen,
+                 contain: Callable[[int], int | None] = lambda pid: None):
+        self.name, self.command, self.stop_file = name, command, stop_file
+        self.environment, self.logs, self.launch, self.contain = environment, logs, launch, contain
+        self.process: subprocess.Popen | None = None
+        self.job: int | None = None
+        self.release: str | None = None
+        self.crashes: list[float] = []
+        self.restart_at: float | None = None
+
+    def start(self, release: str) -> None:
+        argv, cwd = self.command(release)
+        if self.stop_file is not None:
+            self.stop_file.unlink(missing_ok=True)
+        output = (self.logs / f"personal-{self.name}.log").open("a", encoding="utf-8") if self.logs else subprocess.DEVNULL
+        try:
+            self.process = self.launch(argv, cwd=cwd, env=self.environment, stdout=output, stderr=subprocess.STDOUT)
+        finally:
+            if output is not subprocess.DEVNULL:
+                output.close()
+        self.job = self.contain(self.process.pid)
+        self.release, self.restart_at = release, None
+
+    def exited(self) -> bool:
+        return self.process is not None and self.process.poll() is not None
+
+    def stop(self, *, graceful: bool = True) -> None:
+        if self.process is None:
+            return
+        if graceful and self.stop_file is not None and self.process.poll() is None:
+            self.stop_file.touch()
+            try:
+                self.process.wait(timeout=GRACEFUL_SECONDS)
+            except subprocess.TimeoutExpired:
+                pass
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait(timeout=10)
+        close_job(self.job)  # anything the service left behind (workers, CLIs) goes with it
+        self.process, self.job, self.restart_at = None, None, None
+
+
+class Supervisor:
+    """Keeps services up and moves them between releases: build, switch, gate, watch, or roll back."""
+
+    def __init__(self, releases: Releases, services: dict[str, Service], *, check: Callable[[], None] = health,
+                 clock: Callable[[], float] = time.monotonic, requests: Path = REQUESTS,
+                 save: Callable[[dict], None] = write_state, state: dict | None = None,
+                 own_release: str | None = None):
+        self.releases, self.services, self.check, self.clock = releases, services, check, clock
+        self.requests, self.save = requests, save
+        self.state = state if state is not None else {}
+        self.own_release = own_release
+        self.history = releases.root / "history.jsonl"
+        self.deploy: dict | None = None
+        self.build: Future | None = None
+        self.builder = ThreadPoolExecutor(max_workers=1, thread_name_prefix="release-build")
+        self.next_check = 0.0
+
+    # --- steady state --------------------------------------------------------
+
+    def start(self) -> None:
+        current = self.releases.current()
+        if current is None:
+            raise RuntimeError("No release yet. Run scripts/jarvis.ps1 Deploy first.")
+        for service in self.services.values():
+            service.start(current["commit"])
+        self._publish("Starting", release=current["commit"])
+
+    def tick(self) -> None:
+        self._supervise()
+        if self.deploy is None or self.deploy["phase"] == "building":
+            self._monitor()
+        if self.deploy is not None:
+            self._advance()
+        else:
+            self._take_request()
+
+    def shutdown(self) -> None:
+        for service in self.services.values():
+            service.stop()
+        self.builder.shutdown(wait=False, cancel_futures=True)
+
+    def _supervise(self) -> None:
+        moment = self.clock()
+        for service in self.services.values():
+            if service.exited():
+                code = service.process.returncode
+                service.stop(graceful=False)
+                service.crashes = [at for at in service.crashes if moment - at < CRASH_WINDOW] + [moment]
+                looping = len(service.crashes) >= CRASH_LOOP
+                if self.deploy is not None and self.deploy["phase"] in {"gating", "watching"} and looping:
+                    self._fail(f"The {service.name} crashed {len(service.crashes)} times (exit {code}) after the switch")
+                    return
+                service.restart_at = moment + min(60, 2 ** (len(service.crashes) - 1))
+                if looping:
+                    self._publish("Needs attention", message=f"The {service.name} keeps crashing (exit {code}); restarting with backoff.")
+            if service.process is None and service.restart_at is not None and moment >= service.restart_at:
+                service.start(service.release)
+
+    def _monitor(self) -> None:
+        if self.clock() < self.next_check:
+            return
+        try:
+            self.check()
+        except Exception as error:  # noqa: BLE001 - reported in the state, retried next tick
+            if self.state.get("status") == "Ready":
+                self._publish("Needs attention", message=f"Health check failed: {error}")
+            self.next_check = self.clock() + 2
+            return
+        if self.state.get("status") != "Ready":
+            self._publish("Ready", message=None)
+        self.next_check = self.clock() + 15
+
+    # --- deploys and rollbacks -------------------------------------------------
+
+    def _take_request(self) -> None:
+        pending = sorted(self.requests.glob("*.json"), key=lambda path: path.stat().st_mtime) if self.requests.exists() else []
+        if not pending:
+            return
+        path = pending[0]
+        try:
+            request = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            path.unlink(missing_ok=True)
+            return
+        path.unlink(missing_ok=True)
+        current = self.releases.current()
+        try:
+            if request.get("action") == "rollback":
+                if not current or not current.get("previous"):
+                    raise RuntimeError("There is no previous release to roll back to.")
+                target = current["previous"]
+            elif request.get("action") == "deploy":
+                target = self.releases.resolve(str(request.get("commit") or "HEAD"))
+            else:
+                raise RuntimeError("Unknown request")
+        except Exception as error:  # noqa: BLE001 - recorded for the requester
+            self._record(request, "failed", reason=str(error))
+            return
+        if current and current["commit"] == target:
+            self._record(request, "unchanged", commit=target, reason="That release is already running.")
+            return
+        self.deploy = {"id": request.get("id"), "action": request["action"], "commit": target,
+                       "from": current["commit"] if current else None,
+                       "from_previous": current.get("previous") if current else None,
+                       "phase": "building", "started": now()}
+        self.build = self.builder.submit(self.releases.build, target)
+        self._publish(self.state.get("status", "Ready"))
+
+    def _advance(self) -> None:
+        deploy = self.deploy
+        if deploy["phase"] == "building":
+            if not self.build.done():
+                return
+            try:
+                self.build.result()
+            except Exception as error:  # noqa: BLE001 - nothing switched yet
+                self._finish("failed", reason=f"The build failed: {error}")
+                return
+            self._switch()
+        elif deploy["phase"] == "gating":
+            try:
+                self.check()
+            except Exception as error:  # noqa: BLE001 - retried until the gate closes
+                deploy["last_error"] = str(error)
+                if self.clock() > deploy["deadline"]:
+                    self._fail(f"The health gate failed: {error}")
+                return
+            deploy["phase"], deploy["watch_until"] = "watching", self.clock() + WATCH_SECONDS
+            self._publish("Ready", message=None)
+        elif deploy["phase"] == "watching" and self.clock() > deploy["watch_until"]:
+            in_use = {service.release for service in self.services.values()} | {self.own_release}
+            self.releases.prune({release for release in in_use if release})
+            self._finish("deployed" if deploy["action"] == "deploy" else "rolled_back")
+        elif deploy["phase"] == "restoring":
+            try:
+                self.check()
+            except Exception as error:  # noqa: BLE001
+                if self.clock() > deploy["deadline"]:
+                    self._finish("rolled_back", reason=deploy["reason"], healthy=False,
+                                 status="Needs attention", message=f"Rolled back, but the previous release is not healthy either: {error}")
+                return
+            self._finish("rolled_back", reason=deploy["reason"], status="Ready")
+
+    def _switch(self) -> None:
+        deploy = self.deploy
+        changes = self.releases.changes(deploy["from"], deploy["commit"])
+        parts = [part for part in changes["parts"] if part in self.services]
+        deploy.update(parts=parts, migrates=changes["migrates"])
+        if deploy["action"] == "rollback" and changes["migrates"]:
+            # Going back over a migration needs the copy taken before the current release migrated.
+            snapshot = self._latest_snapshot(deploy["from"])
+            if snapshot is None:
+                self._finish("failed", reason="This rollback crosses a schema change and no snapshot is kept for it.")
+                return
+            deploy["restore"] = str(snapshot)
+        for part in parts:
+            self.services[part].stop()
+        if "backend" in parts:
+            if deploy.get("restore"):
+                deploy["restored"] = self.releases.restore(Path(deploy["restore"]))
+            else:
+                deploy["snapshot"] = str(self.releases.snapshot(deploy["commit"][:12]))
+        previous = deploy["from"] if deploy["action"] == "deploy" else self._previous_of(deploy["commit"])
+        self.releases.switch(deploy["commit"], previous=previous)
+        for part in parts:
+            self.services[part].crashes = []
+            self.services[part].start(deploy["commit"])
+        deploy["phase"], deploy["deadline"] = "gating", self.clock() + GATE_SECONDS
+        self._publish("Starting" if parts else self.state.get("status", "Ready"))
+
+    def _fail(self, reason: str) -> None:
+        """A deployed release failed its gate or crash-looped: put the previous one back."""
+        deploy = self.deploy
+        if deploy["from"] is None or deploy["action"] == "rollback":
+            self._finish("failed", reason=reason, status="Needs attention", message=reason)
+            return
+        for part in deploy["parts"]:
+            self.services[part].stop(graceful=False)
+        if deploy.get("migrates") and deploy.get("snapshot"):
+            deploy["restored"] = self.releases.restore(Path(deploy["snapshot"]))
+        self.releases.switch(deploy["from"], previous=deploy["from_previous"])
+        for part in deploy["parts"]:
+            self.services[part].crashes = []
+            self.services[part].start(deploy["from"])
+        deploy.update(phase="restoring", reason=reason, deadline=self.clock() + GATE_SECONDS)
+        self._publish("Starting", message=f"Rolling back: {reason}")
+
+    def _finish(self, outcome: str, *, reason: str | None = None, healthy: bool = True,
+                status: str | None = None, message: str | None = None) -> None:
+        deploy, self.deploy, self.build = self.deploy, None, None
+        self._record(deploy, outcome, commit=deploy["commit"], reason=reason, **{
+            key: deploy[key] for key in ("from", "parts", "migrates", "snapshot", "restored") if deploy.get(key) is not None})
+        self.next_check = 0.0
+        self._publish(status or self.state.get("status", "Ready"), message=message)
+
+    def _record(self, request: dict, outcome: str, **details) -> None:
+        entry = {"id": request.get("id"), "action": request.get("action"), "outcome": outcome, "at": now(),
+                 **{key: value for key, value in details.items() if value is not None}}
+        self.history.parent.mkdir(parents=True, exist_ok=True)
+        with self.history.open("a", encoding="utf-8") as output:
+            output.write(json.dumps(entry) + "\n")
+
+    def _latest_snapshot(self, commit: str) -> Path | None:
+        folder = self.releases.root / "snapshots"
+        found = sorted(folder.glob(f"{commit[:12]}-*")) if folder.exists() else []
+        return found[-1] if found else None
+
+    def _previous_of(self, commit: str) -> str | None:
+        """After a rollback, the release that preceded the one now running, from the deploy history."""
+        for entry in reversed(read_history(self.history)):
+            if entry.get("outcome") == "deployed" and entry.get("commit") == commit:
+                return entry.get("from")
+        return None
+
+    def _publish(self, status: str, **fields) -> None:
+        self.state.update(status=status, **fields)
+        current = self.releases.current()
+        self.state["release"] = current["commit"] if current else None
+        self.state["deploy"] = {key: self.deploy[key] for key in ("id", "action", "commit", "phase", "parts")
+                                if key in self.deploy} if self.deploy else None
+        self.state = {key: value for key, value in self.state.items() if value is not None}
+        self.save(self.state)
+
+
+def read_history(path: Path) -> list[dict]:
+    try:
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError:
+        return []
+
+
+def own_release() -> str | None:
+    """The release this supervisor's own code comes from, which pruning must keep."""
+    try:
+        return json.loads((Path(__file__).resolve().parents[3] / "release.json").read_text(encoding="utf-8"))["commit"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def services(releases: Releases, logs: Path) -> dict[str, Service]:
+    node = shutil.which("node")
+    if not node:
+        raise RuntimeError("Node.js is not on PATH.")
+    environment = {key: value for key, value in os.environ.items() if key not in {"VIRTUAL_ENV", "AI_COCKPIT_HOME"}}
+    environment["AI_COCKPIT_HOME"] = str(ROOT)
+    contain = lambda pid: contain_child_process(pid, memory_bytes=None)  # noqa: E731
+    return {
+        "backend": Service("backend", lambda commit: (
+            [str(releases.python(commit)), "-m", "app.jarvis_tasks.personal_backend", str(STATE.parent / "backend.stop")],
+            releases.path(commit) / "backend"), stop_file=STATE.parent / "backend.stop", environment=environment, logs=logs,
+            contain=contain),
+        "frontend": Service("frontend", lambda commit: (
+            [node, str(releases.path(commit) / "frontend/node_modules/next/dist/bin/next"), "start",
+             "--hostname", "127.0.0.1", "--port", "3000"], releases.path(commit) / "frontend"),
+            environment=environment, logs=logs, contain=contain),
+    }
+
+
 def serve():
     STATE.parent.mkdir(parents=True, exist_ok=True)
     with STATE.with_suffix(".lock").open("a+b") as lease:
@@ -127,51 +458,70 @@ def serve():
             with socket.socket() as probe:
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 probe.bind(("127.0.0.1", port))
-        node = shutil.which("node")
-        if not node or not (ROOT / "frontend/.next/BUILD_ID").is_file():
-            raise RuntimeError("Install frontend dependencies and run npm run build first.")
         STOP.unlink(missing_ok=True)
-        state = {"status": "Starting", "pid": os.getpid(), "creation_stamp": process_creation_stamp(os.getpid()),
-                 "access_mode": settings.jarvis_access_mode, "password_configured": bool(settings.auth_password.get_secret_value()),
-                 "command_mode": settings.task_command_mode, "transport": transport}
-        write_state(state)
-        processes = []
         logs = STATE.parent / "logs"
         logs.mkdir(exist_ok=True)
-        commands = [("backend", [sys.executable, "-m", "app.jarvis_tasks.personal_backend", str(STOP)], ROOT / "backend"),
-                    ("frontend", [node, str(ROOT / "frontend/node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3000"], ROOT / "frontend")]
+        releases = Releases()
+        state = {"status": "Starting", "pid": os.getpid(), "creation_stamp": process_creation_stamp(os.getpid()),
+                 "access_mode": settings.jarvis_access_mode, "password_configured": bool(settings.auth_password.get_secret_value()),
+                 "command_mode": settings.task_command_mode, "transport": transport, "supervisor_release": own_release()}
+        supervisor = Supervisor(releases, services(releases, logs), state=state, own_release=own_release())
+        started = time.monotonic()
         try:
-            for name, command, cwd in commands:
-                with (logs / f"personal-{name}.log").open("a", encoding="utf-8") as output:
-                    process = subprocess.Popen(command, cwd=cwd, stdout=output, stderr=output)
-                processes.append(process)
-            deadline = time.monotonic() + 120
+            supervisor.start()
             while not STOP.exists():
-                if any(process.poll() is not None for process in processes):
-                    raise RuntimeError("A service exited; inspect the personal service logs.")
-                try:
-                    health()
-                    if state["status"] != "Ready":
-                        state["transport"].update(listener_check())
-                        state["status"] = "Ready"
-                        write_state(state)
-                except Exception:
-                    if state["status"] == "Ready":
-                        state["status"] = "Needs attention"
-                        write_state(state)
-                    if time.monotonic() > deadline and state["status"] == "Starting":
-                        raise RuntimeError("Services are not ready; inspect personal service logs.")
-                time.sleep(.5 if state["status"] == "Starting" else 15)
+                supervisor.tick()
+                if supervisor.state.get("status") == "Ready" and "owned_listeners" not in transport:
+                    transport.update(listener_check())
+                    write_state(supervisor.state)
+                if "owned_listeners" not in transport and time.monotonic() - started > 120:
+                    raise RuntimeError("Services are not ready; inspect personal service logs.")
+                time.sleep(.5)
         except Exception as error:
-            write_state(state | {"status": "Needs attention", "message": str(error)})
+            write_state(supervisor.state | {"status": "Needs attention", "message": str(error)})
             raise
         finally:
-            STOP.touch()
-            if processes:
-                try: processes[0].wait(timeout=25)
-                except subprocess.TimeoutExpired: processes[0].kill(); processes[0].wait(timeout=10)
-            write_state(state | {"status": "Stopped"})
-            # Job close on host exit kills Next and all remaining descendants.
+            supervisor.shutdown()
+            write_state(supervisor.state | {"status": "Stopped"})
+
+
+def request(action: str, commit: str | None = None) -> dict:
+    """Hand a deploy or rollback to the running supervisor and wait for its outcome."""
+    releases = Releases()
+    if status()["status"] == "Stopped":
+        if action != "deploy":
+            raise RuntimeError("Jarvis is not running; start it first.")
+        # Nothing runs yet: build and select the release; Start brings it up and gates it.
+        target = releases.resolve(commit or "HEAD")
+        print(f"Building {target[:12]} (Jarvis is stopped)...", flush=True)
+        releases.build(target)
+        current = releases.current() or {}
+        previous = current.get("commit") if current.get("commit") != target else current.get("previous")
+        releases.switch(target, previous=previous)
+        return {"outcome": "selected", "commit": target}
+    REQUESTS.mkdir(parents=True, exist_ok=True)
+    identifier = uuid4().hex
+    temporary = REQUESTS / f"{identifier}.new"
+    temporary.write_text(json.dumps({"id": identifier, "action": action, "commit": commit, "at": now()}), encoding="utf-8")
+    temporary.replace(REQUESTS / f"{identifier}.json")
+    history, shown = releases.root / "history.jsonl", None
+    deadline = time.monotonic() + 3600
+    while time.monotonic() < deadline:
+        outcome = next((entry for entry in read_history(history) if entry.get("id") == identifier), None)
+        if outcome is not None:
+            return outcome
+        deploy = read_state().get("deploy") or {}
+        if deploy.get("id") == identifier and deploy.get("phase") != shown:
+            shown = deploy["phase"]
+            print(f"{shown} {deploy['commit'][:12]}" + (f" ({', '.join(deploy['parts']) or 'no restart'})" if deploy.get("parts") is not None else ""), flush=True)
+        time.sleep(1)
+    raise RuntimeError("No outcome within an hour; check Status and the logs.")
+
+
+def releases_report() -> dict:
+    releases = Releases()
+    return {"current": releases.current(), "releases": releases.listing(),
+            "recent": read_history(releases.root / "history.jsonl")[-5:]}
 
 
 if __name__ == "__main__":
@@ -181,7 +531,16 @@ if __name__ == "__main__":
         elif action == "stop": stop()
         elif action == "status": print(json.dumps(status(), indent=2))
         elif action == "check": print(json.dumps(transport_check(), indent=2))
-        else: raise RuntimeError("Use serve, stop, status or check")
+        elif action == "deploy":
+            outcome = request("deploy", sys.argv[2] if len(sys.argv) > 2 else None)
+            print(json.dumps(outcome, indent=2))
+            if outcome["outcome"] not in {"deployed", "selected", "unchanged"}: sys.exit(2)
+        elif action == "rollback":
+            outcome = request("rollback")
+            print(json.dumps(outcome, indent=2))
+            if outcome["outcome"] != "rolled_back": sys.exit(2)
+        elif action == "releases": print(json.dumps(releases_report(), indent=2))
+        else: raise RuntimeError("Use serve, stop, status, check, deploy, rollback or releases")
     except Exception as error:
         print(str(error), file=sys.stderr)
         sys.exit(1)

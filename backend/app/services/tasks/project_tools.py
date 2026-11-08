@@ -79,7 +79,7 @@ async def authorized_roots(args) -> dict[str, Path]:
             if target.resource_type not in {"directory", "path", "workspace", "repository"}:
                 continue
             raw = Path(target.resource_key)
-            path = (raw if raw.is_absolute() else settings.backend_root.parent / raw).resolve()
+            path = (raw if raw.is_absolute() else settings.home_root / raw).resolve()
             if not any(path == allowed or path.is_relative_to(allowed) for allowed in configured):
                 continue
             if not path.is_dir() or lease.canonical_key != str(path).rstrip("\\/").casefold():

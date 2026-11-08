@@ -565,6 +565,11 @@ than repeated. Planning-only changes do not justify another paid acceptance run.
 
 Use `Jarvis.cmd Start`, `Jarvis.cmd Status` and `Jarvis.cmd Stop` from the root.
 Double-click with no arguments starts the host and retains the status window.
+The host runs a release (`.cockpit/releases/<commit>`), not the checkout:
+`Jarvis.cmd Deploy` deploys `HEAD` with a health gate and automatic rollback,
+`Jarvis.cmd Rollback` returns to the previous release, `Jarvis.cmd Releases`
+lists them, and `Jarvis.cmd Restart` restarts the supervisor itself on the
+current release's code. `Jarvis.cmd Install` starts it at logon.
 The launcher uses a process-scoped PowerShell execution-policy override; it does
 not change the Windows policy. The hidden helper contains descendants in a
 Windows Job Object and waits for confirmed shutdown before another owner starts.

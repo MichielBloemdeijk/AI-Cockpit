@@ -106,7 +106,7 @@ def _canonical_resource(resource_type: str, resource_key: str) -> tuple[str, str
         return normalized_type, normalized_key.casefold()
     candidate = Path(normalized_key)
     if not candidate.is_absolute():
-        candidate = settings.backend_root.parent / candidate
+        candidate = settings.home_root / candidate
     try:
         canonical = candidate.resolve(strict=False)
     except OSError:
@@ -266,7 +266,7 @@ class WorkerCoordinator:
                 continue
             path = Path(resource_key)
             if not path.is_absolute():
-                path = settings.backend_root.parent / path
+                path = settings.home_root / path
             snapshots.setdefault(attempt_id, {})[target_id] = await asyncio.to_thread(
                 directory_snapshot, str(path.absolute())
             )
@@ -334,7 +334,7 @@ class WorkerCoordinator:
             if resource_type == "directory":
                 path = Path(target.resource_key)
                 if not path.is_absolute():
-                    path = settings.backend_root.parent / path
+                    path = settings.home_root / path
                 current = await asyncio.to_thread(directory_snapshot, str(path.absolute()))
             else:
                 current = {"state": "unknown", "reason": "no_resource_observer"}

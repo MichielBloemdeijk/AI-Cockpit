@@ -328,6 +328,37 @@ so an Android rollback publishes the previous build with a new versionCode.
 **Apps** already have versions and rollback; the Settings page lists app and
 core releases together.
 
+**Built 2026-11-08 (stage 5).** `releases.py` builds `.cockpit/releases/<commit>/`
+(detached worktree, `uv sync --frozen`, `npm ci`, `next build` with the home
+`.env`'s `NEXT_PUBLIC_*`; 93 s cold). `current.json` names the active release
+and the one before it. A release finds its data and `.env` through
+`AI_COCKPIT_HOME` (the checkout): `Settings` resolves data paths against the
+home `backend/` and code paths (`alembic.ini`, Playwright) against its own.
+`personal_host` is the supervisor. It runs backend and frontend from the
+release, each in its own job object, and restarts a crashed service with
+backoff (1, 2, 4… s up to 60). Three crashes within two minutes count as a
+crash loop: the host reports Needs attention, and after a switch it rolls back.
+Deploy and rollback requests are files in `.cockpit/jarvis/requests/`; outcomes
+go to `.cockpit/releases/history.jsonl`. A deploy goes through these steps:
+build in a thread while the old release keeps serving, stop only the parts
+whose paths changed (the backend gets 25 s to stop gracefully), take a `VACUUM
+INTO` copy of the core and apps databases when the backend restarts, switch,
+then a health gate (150 s: API, worker online, frontend) and 180 s of watching.
+Failure restarts the previous release, and restores the copy when the release
+touched `backend/alembic/`. A manual rollback over a migration uses the copy
+taken before that release, or is refused without one. The newest three releases
+are kept, plus any that a service or the supervisor still runs from.
+`jarvis.ps1` gains Deploy, Rollback, Releases, Restart, Install/Uninstall (a
+logon scheduled task running `Run`), and Start uses the task when installed.
+Live on the personal host: a killed backend was back in 6 s. A release whose
+backend failed at import (and was marked as migrating) was rolled back about
+20 s after the switch, with both databases restored. A frontend-only release
+restarted only the frontend. `Rollback` returned to the previous release. The
+logon task started the host. Not covered: the health gate does not yet check
+the Live session setup or run L0 tests (`change_core@1` runs the checks
+before it asks to deploy). The owner gets no notification after an automatic
+rollback yet (stage 6). A real reboot at logon was not tried.
+
 ## Stages
 
 | # | Stage | Done when |
