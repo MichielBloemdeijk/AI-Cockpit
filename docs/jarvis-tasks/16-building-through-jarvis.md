@@ -424,6 +424,32 @@ ask-first function, Jarvis asked first and ran nothing; after "yes" it ran
 once. Not covered: a token refused by Google live (offline test only), and
 answering by voice.
 
+**Pilot 2026-11-08 (stage 8).** At the owner's request the build was started
+from a written request through the tasks API, not by voice, and pinned to
+`claude-opus-5-5` (`TASK_EXECUTION_MODEL_ALLOWLIST`). It built and installed
+`mail-calendar`: inbox, Gmail search, the next 7 days, and send mail and create
+event as `effect: external`. It took about 2.5 minutes, asked no questions,
+and its 7 function and 7 UI tests passed. On the owner's real account (the
+OAuth app published in production, because Google refused the account as a
+test user) the reads worked once the Gmail and Calendar APIs were enabled.
+The automatic repair started by the disabled-API errors changed nothing and
+named the cause. Typed Jarvis answered calendar questions. The inbox question
+first got no reply: the coordinator's response watchdog (15 s without an
+`assistant_*` event) closed the session while the slow `inbox` function ran,
+and the finished reply was dropped silently. The watchdog now pauses while a
+tool runs and counts again from its result, and the question was answered in
+about 20 s. The owner judged the rest tested through live use: sending and
+creating live, the voice-started briefing, and the final Android emulator
+check were not run here. Found along the way:
+- A reboot left Jarvis stopped with empty host logs; `jarvis.ps1 Run` and
+  `serve` now log their steps.
+- Setup errors start a paid repair.
+- The result card shows raw Markdown.
+- The inbox makes one Gmail call per message.
+
+The self-debugging plan (17) covers these, and how Jarvis can find such
+problems itself.
+
 ## Stages
 
 | # | Stage | Done when |

@@ -1635,3 +1635,52 @@ def test_activation_identity_is_active_until_session_close_then_tombstoned() -> 
         assert time.monotonic() < expires_at < float("inf")
     finally:
         jarvis_coordinator._activation_index.pop(activation_id, None)
+
+
+@pytest.mark.asyncio
+async def test_a_running_tool_pauses_the_response_watchdog(monkeypatch) -> None:
+    """A slow tool (an app function calling Google) must not cut off the reply that follows it."""
+    from types import SimpleNamespace
+    import app.services.jarvis.coordinator as coordinator_module
+
+    key = ("watchdog-tool-session", 3)
+    now = time.monotonic()
+    gate = _ResponseGate()
+    gate.attempt = _ResponseAttempt(
+        request_id="request-1", reason="user_turn", presentation_ids=(), state="generating",
+        started_monotonic=now, last_activity_monotonic=now,
+    )
+    cancelled, results = [], []
+
+    class Adapter:
+        async def cancel_response(self, **kwargs):
+            cancelled.append(kwargs)
+
+        async def send_tool_result(self, **kwargs):
+            results.append(kwargs)
+
+    async def current_session(session_id):
+        return SimpleNamespace(generation=key[1], provider_adapter="fake")
+
+    monkeypatch.setattr(jarvis_coordinator, "get_session", current_session)
+    monkeypatch.setattr(coordinator_module, "get_voice_session_adapter", lambda name: Adapter())
+    jarvis_coordinator._response_gates[key] = gate
+    try:
+        await jarvis_coordinator._observe_controlled_response(*key, VoiceProviderEvent(
+            event_id="tool-1", kind="shell_call", payload={"request_id": "request-1", "call_id": "call-1"}))
+        assert gate.attempt.state == "tool"
+        gate.attempt.last_activity_monotonic = now - 60  # long past the 15 s silence limit
+        watchdog = asyncio.create_task(jarvis_coordinator._watch_response(*key, "request-1"))
+        await asyncio.sleep(1.2)
+        assert not cancelled and gate.attempt.state == "tool"
+
+        await jarvis_coordinator._send_tool_result(Adapter(), session_id=key[0], generation=key[1],
+                                                   call_id="call-1", ok=True, output={"done": True})
+        assert results and gate.attempt.state == "generating"
+        assert time.monotonic() - gate.attempt.last_activity_monotonic < 1  # counting again from the result
+        gate.attempt.last_activity_monotonic = time.monotonic() - 60
+        await asyncio.sleep(1.2)
+        assert cancelled and gate.attempt.state == "cancelling"  # silence after the result still times out
+        watchdog.cancel()
+    finally:
+        jarvis_coordinator._response_gates.pop(key, None)

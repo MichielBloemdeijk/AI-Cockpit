@@ -1208,7 +1208,10 @@ class JarvisCoordinator:
                     return
                 attempt.provider_response_id = response_id
             attempt.last_activity_monotonic = time.monotonic()
-            if event.kind == "assistant_generating":
+            if event.kind == "shell_call":
+                # A tool is running; its own timeout bounds it, not the response watchdog.
+                attempt.state = "tool"
+            elif event.kind == "assistant_generating":
                 attempt.state = "generating"
             elif event.kind in {"assistant_speaking", "assistant_transcript_delta"}:
                 attempt.state = "speaking"
@@ -1248,7 +1251,7 @@ class JarvisCoordinator:
                 response_id = attempt.provider_response_id
                 if attempt.cancel_requested_monotonic is not None:
                     should_close = now - attempt.cancel_requested_monotonic >= 2.0
-                else:
+                elif attempt.state != "tool":
                     timeout = 5.0 if attempt.state == "submitting" else 15.0
                     if now - attempt.last_activity_monotonic >= timeout:
                         attempt.state = "cancelling"
@@ -1626,7 +1629,7 @@ class JarvisCoordinator:
         event: VoiceProviderEvent,
     ) -> None:
         """Record one provider event, apply its transition, then run its effects after commit."""
-        if event.kind.startswith("assistant_"):
+        if event.kind.startswith("assistant_") or event.kind == "shell_call":
             await self._observe_controlled_response(session_id, generation, event)
         if event.kind == "user_speaking":
             self._schedule_barge_in_cancel(
@@ -2416,6 +2419,13 @@ class JarvisCoordinator:
             images = (await load_context_image(screenshot, str(output.get("captured_at") or "")),)
         await adapter.send_tool_result(session_id=session_id, generation=generation, call_id=call_id,
                                        output={"ok": ok, "result": output}, images=images)
+        gate = self._response_gates.get((session_id, generation))
+        if gate is not None:
+            async with gate.lock:
+                if gate.attempt is not None and gate.attempt.state == "tool":
+                    # The model continues from the result: the watchdog counts again from now.
+                    gate.attempt.state = "generating"
+                    gate.attempt.last_activity_monotonic = time.monotonic()
         if screenshot is not None:
             async with session_scope() as session:
                 await self._require_current_generation(session, session_id, generation)

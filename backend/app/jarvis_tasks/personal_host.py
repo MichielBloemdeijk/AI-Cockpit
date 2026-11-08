@@ -459,6 +459,8 @@ def services(releases: Releases, logs: Path) -> dict[str, Service]:
 
 def serve():
     STATE.parent.mkdir(parents=True, exist_ok=True)
+    # Logged, because at logon nobody watches: a failure before the first state write would be silent.
+    print(f"{now()} serve starting (pid {os.getpid()})", flush=True)
     with STATE.with_suffix(".lock").open("a+b") as lease:
         lease.seek(0); lease.write(b"0"); lease.flush(); lease.seek(0)
         try:

@@ -98,13 +98,25 @@ switch ($Action) {
     "Releases" { Invoke-Host @("releases") }
     "Run" {
         # The logon task's action: wait for Tailscale, then run the host in the foreground.
-        $deadline = [DateTime]::UtcNow.AddMinutes(5)
-        do {
-            Invoke-Host @("check") *> $null
-            if ($LASTEXITCODE -eq 0) { break }
-            Start-Sleep -Seconds 10
-        } while ([DateTime]::UtcNow -lt $deadline)
-        Start-Serve -Wait
+        # Each step is logged: at logon nobody sees this window, and a silent failure leaves Jarvis down.
+        New-Item -ItemType Directory -Path $logs -Force | Out-Null
+        $runLog = Join-Path $logs "jarvis-run.log"
+        function Write-Run([string]$text) { Add-Content -Path $runLog -Value "$([DateTime]::Now.ToString('s')) $text" }
+        try {
+            Write-Run "Run started (release $(Get-Release))"
+            $deadline = [DateTime]::UtcNow.AddMinutes(5)
+            do {
+                Invoke-Host @("check") *> $null
+                if ($LASTEXITCODE -eq 0) { break }
+                Start-Sleep -Seconds 10
+            } while ([DateTime]::UtcNow -lt $deadline)
+            Write-Run "Tailscale check exit $LASTEXITCODE; starting the host"
+            Start-Serve -Wait
+            Write-Run "Host exited (see personal-host.err.log)"
+        } catch {
+            Write-Run "Run failed: $($_.Exception.Message)"
+            throw
+        }
     }
     "Install" {
         $script = Join-Path $PSScriptRoot "jarvis.ps1"
