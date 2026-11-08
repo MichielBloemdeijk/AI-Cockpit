@@ -79,8 +79,10 @@ def _b64(value: str | None) -> bytes | None:
 class Services:
     """Platform calls a running function may make; subclasses serve them."""
 
-    def __init__(self, grants: list[str]) -> None:
+    def __init__(self, grants: list[str], *, secrets: list[str] = (), oauth: str | None = None) -> None:
         self.grants = grants
+        # The secrets the manifest grants and its OAuth provider, if any.
+        self.secret_names, self.oauth_provider = set(secrets), oauth
 
     async def call(self, method: str, params: dict[str, Any]) -> Any:
         if method == "fetch":
@@ -89,11 +91,22 @@ class Services:
             "data.get": self.data_get, "data.put": self.data_put, "data.delete": self.data_delete,
             "data.query": self.data_query, "files.list": self.files_list, "files.read": self.files_read,
             "files.write": self.files_write, "files.delete": self.files_delete,
-            "workflows.start": self.workflows_start,
+            "workflows.start": self.workflows_start, "secrets.get": self.secrets_get,
+            "oauth.token": self.oauth_token,
         }.get(method)
         if handler is None:
             raise FunctionError(f"Unknown platform call {method}")
         return await handler(**params)
+
+    def _granted_secret(self, name) -> str:
+        if name not in self.secret_names:
+            raise FunctionError(f"The app has no grant for the secret {name!r}; add it to grants.secrets")
+        return str(name)
+
+    def _granted_provider(self, provider) -> str:
+        if provider != self.oauth_provider:
+            raise FunctionError(f"The app declares no {provider!r} account; add \"oauth\" to its manifest")
+        return str(provider)
 
     async def fetch(self, params: dict[str, Any]) -> dict[str, Any]:
         return await network.fetch(self.grants, url=str(params.get("url") or ""), method=params.get("method") or "GET",
@@ -105,7 +118,9 @@ class AppServices(Services):
     """The real data, file store, network and workflows of one installed app."""
 
     def __init__(self, app: ActiveApp, run_id: str = "") -> None:
-        super().__init__(list((app.manifest.get("grants") or {}).get("network") or []))
+        grants = app.manifest.get("grants") or {}
+        super().__init__(list(grants.get("network") or []), secrets=grants.get("secrets") or [],
+                         oauth=(app.manifest.get("oauth") or {}).get("provider"))
         self.slug = app.slug
         self.run_id = run_id or str(uuid4())
         self.started = 0
@@ -135,6 +150,14 @@ class AppServices(Services):
     async def files_delete(self, name):
         return await app_files.delete_file(self.slug, name)
 
+    async def secrets_get(self, name):
+        from app.app_platform.secrets import get_secret
+        return await get_secret(self.slug, self._granted_secret(name))
+
+    async def oauth_token(self, provider):
+        from app.app_platform.oauth import token
+        return await token(self.slug, self._granted_provider(provider))
+
     async def workflows_start(self, workflow, goal):
         from app.services.app_workflows import start_app_workflow
         self.started += 1
@@ -158,8 +181,9 @@ class MemoryServices(Services):
     def __init__(self, *, grants: list[str], schemas: dict[str, dict], has_files: bool,
                  records: dict[str, dict[str, Any]], files: dict[str, tuple[bytes, str]],
                  mocks: list[FetchMock], read_only: set[str] = frozenset(),
-                 workflows: dict[str, bool] | None = None) -> None:
-        super().__init__(grants)
+                 workflows: dict[str, bool] | None = None, secrets: list[str] = (),
+                 oauth: str | None = None) -> None:
+        super().__init__(grants, secrets=secrets, oauth=oauth)
         self.schemas, self.has_files, self.mocks, self.read_only = schemas, has_files, mocks, set(read_only)
         # {workflow id: needs the phone's screen}; starts are recorded, never run.
         self.workflows = workflows or {}
@@ -210,6 +234,13 @@ class MemoryServices(Services):
             found.sort(key=lambda record: str(record["key"] if field == "key" else record["value"].get(field, "")),
                        reverse=order.startswith("-"))
         return found[:limit or 50]
+
+    async def secrets_get(self, name):
+        # Tests never see real secrets: a granted one reads as "test-<name>".
+        return f"test-{self._granted_secret(name)}"
+
+    async def oauth_token(self, provider):
+        return f"test-{self._granted_provider(provider)}-access-token"
 
     async def files_list(self, prefix=None):
         self._store()
@@ -356,6 +387,13 @@ async def run_function(slug: str, name: str, input: Any = None, *, trigger: str 
     spec = (app.manifest.get("functions") or {}).get(name)
     if spec is None:
         raise FunctionError(f"{app.title} has no function {name}")
+    if trigger in {"schedule", "event"}:
+        from app.app_platform.effects import background_allowed
+        if not await background_allowed(app, name):
+            message = (f"Function {name} has an external effect and was not run ({trigger}): only allowed "
+                       "functions run without the owner; allow it in Settings")
+            await record_error(slug, message)
+            return RunResult("error", error=message)
     started_at, run_id = utc_now(), str(uuid4())
     token = event_depth.set(depth + 1)
     try:

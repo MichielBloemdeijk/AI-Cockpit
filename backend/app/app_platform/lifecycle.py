@@ -314,6 +314,7 @@ async def status(slug: str) -> dict[str, Any]:
     from app.app_platform.errors import recent_errors
     from app.app_platform.files import usage
     from app.app_platform.function_host import recent_runs
+    from app.app_platform.access import app_access
     from app.app_platform.store import AppSchedule
 
     app = await get_active(slug)
@@ -331,7 +332,8 @@ async def status(slug: str) -> dict[str, Any]:
             "records": {name: counts.get(name, 0) for name in sorted(app.collections)},
             "functions": functions, "stored_files": await usage(slug) if app.manifest.get("files") else None,
             "grants": app.manifest.get("grants") or {}, "used_by": await consumers(slug),
-            "recent_runs": await recent_runs(slug), "recent_errors": await recent_errors(slug)}
+            "recent_runs": await recent_runs(slug), "recent_errors": await recent_errors(slug),
+            "access": await app_access(app)}
 
 
 async def data_catalog() -> dict[str, Any]:

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from app import app_platform
@@ -291,3 +291,120 @@ async def app_ui_file(slug: str, version: int, path: str) -> FileResponse:
     except app_platform.AppNotFound as exc:
         raise _not_found(exc) from exc
     return FileResponse(file, headers=HOST_HEADERS)
+
+
+# --- what apps need from the owner: secrets, account connections, permissions ---
+
+oauth_router = APIRouter(prefix="/api/app-oauth", tags=["app-platform"])
+
+
+class SecretValue(BaseModel):
+    value: str = Field(min_length=1, max_length=16_000)
+
+
+class GoogleClient(BaseModel):
+    client_id: str = Field(min_length=10, max_length=300)
+    client_secret: str = Field(min_length=6, max_length=300)
+
+
+class PermissionMode(BaseModel):
+    mode: str = Field(pattern=r"^(allow|ask_first|disabled)$")
+
+
+async def _app(slug: str) -> app_platform.ActiveApp:
+    try:
+        return await app_platform.get_active(slug)
+    except app_platform.AppNotFound as exc:
+        raise _not_found(exc) from exc
+
+
+@router.get("/access", dependencies=[Depends(require_jarvis_auth)])
+async def app_access_overview() -> dict[str, Any]:
+    """Every app that needs a secret, a sign-in or a permission, and the Google client they share."""
+    from app.app_platform.access import app_access
+    from app.app_platform import oauth
+    try:
+        redirect, redirect_error = oauth.redirect_uri(), None
+    except oauth.OAuthError as exc:
+        redirect, redirect_error = None, str(exc)
+    apps = []
+    for app in await app_platform.list_apps():
+        access = await app_access(app)
+        if access is not None:
+            apps.append({"slug": app.slug, "title": app.title, **access})
+    return {"google": {"client_configured": await oauth.client_configured(), "redirect_uri": redirect,
+                       "redirect_error": redirect_error}, "apps": apps}
+
+
+@router.put("/google-client", dependencies=[Depends(require_jarvis_auth)], status_code=204)
+async def set_google_client(body: GoogleClient) -> None:
+    from app.app_platform.oauth import CLIENT_ID, CLIENT_SECRET
+    from app.app_platform.secrets import set_platform_secret
+    await set_platform_secret(CLIENT_ID, body.client_id.strip())
+    await set_platform_secret(CLIENT_SECRET, body.client_secret.strip())
+
+
+@router.put("/apps/{slug}/secrets/{name}", dependencies=[Depends(require_jarvis_auth)], status_code=204)
+async def set_app_secret(slug: str, name: str, body: SecretValue) -> None:
+    from app.app_platform.secrets import set_secret
+    app = await _app(slug)
+    if name not in ((app.manifest.get("grants") or {}).get("secrets") or []):
+        raise HTTPException(404, f"{app.title} declares no secret {name}")
+    await set_secret(slug, name, body.value)
+
+
+@router.delete("/apps/{slug}/secrets/{name}", dependencies=[Depends(require_jarvis_auth)], status_code=204)
+async def delete_app_secret(slug: str, name: str) -> None:
+    from app.app_platform.secrets import delete_secret
+    await _app(slug)
+    await delete_secret(slug, name)
+
+
+@router.put("/apps/{slug}/permissions/{function}", dependencies=[Depends(require_jarvis_auth)], status_code=204)
+async def set_app_permission(slug: str, function: str, body: PermissionMode) -> None:
+    from app.app_platform.effects import set_mode
+    try:
+        await set_mode(await _app(slug), function, body.mode)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@router.post("/apps/{slug}/oauth/start", dependencies=[Depends(require_jarvis_auth)])
+async def start_app_oauth(slug: str) -> dict[str, str]:
+    """The link where the owner approves the app's access; opened in a real browser, not a WebView."""
+    from app.app_platform import oauth
+    app = await _app(slug)
+    spec = app.manifest.get("oauth")
+    if not spec:
+        raise HTTPException(404, f"{app.title} connects to no account")
+    try:
+        return {"url": await oauth.authorize_url(slug, spec["scopes"])}
+    except oauth.OAuthError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+
+@router.delete("/apps/{slug}/oauth", dependencies=[Depends(require_jarvis_auth)], status_code=204)
+async def disconnect_app_oauth(slug: str) -> None:
+    from app.app_platform.oauth import disconnect
+    await _app(slug)
+    await disconnect(slug)
+
+
+@oauth_router.get("/callback")
+async def app_oauth_callback(state: str = "", code: str = "", error: str = "") -> HTMLResponse:
+    """Google sends the owner's browser here. No session is needed: the phone's browser may have none;
+    the signed state names the app and the code is worthless without the client secret."""
+    from html import escape
+    from app.app_platform import oauth
+    try:
+        slug = oauth.app_from_state(state)
+        if error or not code:
+            raise oauth.OAuthError(f"Google did not grant access ({error or 'no code'})")
+        app = await _app(slug)
+        connected = await oauth.complete(slug, code)
+        title, text = "Connected", f"{app.title} now acts for {connected['account'] or 'your Google account'}."
+    except (oauth.OAuthError, HTTPException) as exc:
+        title, text = "Not connected", str(getattr(exc, "detail", exc))
+    return HTMLResponse(f"<!doctype html><meta name=viewport content='width=device-width'><title>{title}</title>"
+                        f"<body style='font-family:system-ui;padding:2rem'><h1>{escape(title)}</h1>"
+                        f"<p>{escape(text)}</p><p>You can close this tab.</p>")

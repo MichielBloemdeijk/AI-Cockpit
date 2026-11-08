@@ -394,6 +394,36 @@ asked again, deployed (the change answered live), asked to merge, and finished
 on "Not now" without touching the owner's branch. Not covered live: an approved
 merge (offline tests only), Codex as the worker.
 
+**Built 2026-11-08 (stage 7).** Secrets are encrypted with DPAPI
+(`app_platform/secrets.py`) and stored in `apps.db` (`app_secrets`, removed
+with the app; `platform_secrets` for the Google client). A manifest grants them
+in `grants.secrets`; functions read them with `cockpit.secrets.get(name)`. The
+owner sets them in Settings, App access, not through a task question: values
+never pass through a task, its history or a model. The builder says in its
+result what to set. `oauth: {provider: "google", scopes}` connects an account
+(`app_platform/oauth.py`): Settings opens Google's consent page in the browser
+(Google refuses embedded WebViews), and the callback
+(`/api/app-oauth/callback`, authorized by its signed state, since the phone's
+browser has no session) stores the refresh token as an app secret.
+`cockpit.oauth.token("google")` returns a cached or refreshed access token; a
+refused refresh token marks the connection `needs_sign_in`. A function with
+`effect: external` (`app_platform/effects.py`) is allow, ask first (default) or
+disabled per function, kept in `apps.db` (`app_permissions`) rather than the
+task-bound connector permissions. When Jarvis calls an ask-first function, the
+first `call_app_function` returns a single-use confirmation for that exact
+input, and Jarvis asks the owner before calling again. Schedules and events
+run an external function only when it is allowed. The app's own UI runs it,
+because the owner presses its button. `app_status` reports `access.missing`.
+Package tests see `test-<name>` secrets and a test token. The owner creates the
+OAuth client (a Web application with the redirect URI that Settings shows).
+Live on the personal host with a "Google check" test app: a secret saved
+through Settings, the owner's Google sign-in through the Tailscale callback, and
+a function calling Google's userinfo endpoint with the stored token (it read the
+account name and the secret). Asked by typed Jarvis to send a note with the
+ask-first function, Jarvis asked first and ran nothing; after "yes" it ran
+once. Not covered: a token refused by Google live (offline test only), and
+answering by voice.
+
 ## Stages
 
 | # | Stage | Done when |

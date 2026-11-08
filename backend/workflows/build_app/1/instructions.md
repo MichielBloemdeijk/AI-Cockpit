@@ -249,6 +249,28 @@ starts are recorded, never run: `"expect": {"workflows": [{"workflow":
 fine); `expect.error` is text the error must contain; `expect.records` and
 `expect.files` count what the store holds afterwards.
 
+## Secrets, accounts and external effects
+
+- **Secrets** (API keys, passwords): list their names in `grants.secrets`
+  (`["api_key"]`) and read them in functions with `cockpit.secrets.get("api_key")`
+  (None until set). Never ask for a value, put one in the package or show one
+  in the UI: the owner sets them in Settings, App access.
+- **A Google account**: declare `"oauth": {"provider": "google", "scopes":
+  ["https://www.googleapis.com/auth/calendar.readonly"]}` with the fewest scopes
+  that do the job, add the API hosts to `grants.network` (for example
+  `www.googleapis.com`), and send `Authorization: Bearer <token>` with
+  `token = cockpit.oauth.token("google")`. The owner connects the account in
+  Settings, App access.
+- **External effects**: a function that sends or changes something outside
+  Cockpit (sends mail, creates an event, posts a message) declares
+  `"effect": "external"`. Jarvis then asks the owner before running it, and
+  schedules and record events run it only when the owner allows it. Reads stay
+  plain functions.
+- In function tests a granted secret reads as `"test-<name>"` and the token as
+  `"test-google-access-token"`; mock the API calls with `fetch`.
+- In the published body, tell the owner what to set or connect in Settings, App
+  access, before the app fully works.
+
 ## Other apps' data
 
 An app can read, or read and write, another app's collection, and read

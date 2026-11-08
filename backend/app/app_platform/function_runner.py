@@ -129,6 +129,18 @@ class _Workflows:
         return _call("workflows.start", {"workflow": workflow, "goal": goal})
 
 
+class _Secrets:
+    def get(self, name):
+        """A secret the manifest grants (grants.secrets) and the owner set in Settings; None when not set yet."""
+        return _call("secrets.get", {"name": name})
+
+
+class _OAuth:
+    def token(self, provider):
+        """A fresh access token for the account the owner connected (manifest "oauth")."""
+        return _call("oauth.token", {"provider": provider})
+
+
 class Cockpit:
     """The platform as a function sees it: `handle(input, cockpit)`."""
 
@@ -138,6 +150,8 @@ class Cockpit:
         self.data = _Data()
         self.files = _Files()
         self.workflows = _Workflows()
+        self.secrets = _Secrets()
+        self.oauth = _OAuth()
 
     def fetch(self, url, method="GET", headers=None, body=None, json=None, timeout=20):
         if json is not None:

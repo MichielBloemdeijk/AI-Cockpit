@@ -259,13 +259,17 @@ class RestrictedBrainGateway:
             status = await app_platform.status(app.slug)
             return {"found": True, **{key: status[key] for key in (
                 "slug", "title", "version", "versions", "records", "functions", "stored_files", "grants", "used_by",
-                "recent_runs", "recent_errors")}}
+                "recent_runs", "recent_errors", "access")}}
         if tool_name == "write_app_data":
             return {"found": True, "app": app.title, **await self._write_app_data(app, arguments)}
         if tool_name == "call_app_function":
+            from app.app_platform.effects import jarvis_call
+            function = str(arguments.get("function") or "")
+            held = await jarvis_call(app, function, arguments.get("input"), arguments.get("confirmation"))
+            if held is not None:
+                return {"found": True, "app": app.title, **held}
             try:
-                result = await app_platform.run_function(app.slug, str(arguments.get("function") or ""),
-                                                         arguments.get("input"), trigger="call")
+                result = await app_platform.run_function(app.slug, function, arguments.get("input"), trigger="call")
             except app_platform.FunctionError as exc:
                 return {"found": True, "error": str(exc), "functions": app.summary()["functions"]}
             return {"found": True, "app": app.title, **result.view()}

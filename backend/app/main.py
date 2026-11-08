@@ -138,6 +138,7 @@ app.include_router(orchestration.router)
 app.include_router(knowledge.router)
 app.include_router(app_platform.router)
 app.include_router(app_platform.host_router)
+app.include_router(app_platform.oauth_router)
 app.include_router(notifications.router)
 app.include_router(devices.router)
 
@@ -167,7 +168,7 @@ async def private_result_responses(request, call_next):
         if (origin and origin not in allowed) or request.headers.get("sec-fetch-site") == "cross-site":
             return JSONResponse({"detail": "Cross-origin write rejected"}, status_code=403)
     response = await call_next(request)
-    if request.url.path.startswith(("/api/app-platform", "/api/auth/", "/api/jarvis/devices")):
+    if request.url.path.startswith(("/api/app-platform", "/api/app-oauth", "/api/auth/", "/api/jarvis/devices")):
         for key, value in PRIVATE_HEADERS.items():
             response.headers[key] = value
     return response

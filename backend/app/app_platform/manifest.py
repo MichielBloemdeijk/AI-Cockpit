@@ -61,6 +61,8 @@ class GrantSpec(_Strict):
     write: list[str] = Field(default_factory=list, max_length=32)
     # Hosts the app's functions may fetch from.
     network: list[str] = Field(default_factory=list, max_length=32)
+    # Secrets the owner sets in Settings that the app's functions may read.
+    secrets: list[str] = Field(default_factory=list, max_length=16)
 
     @field_validator("read", "write")
     @classmethod
@@ -77,6 +79,13 @@ class GrantSpec(_Strict):
     def system_data_is_read_only(cls, values: list[str]) -> list[str]:
         if any(value.startswith("system.") for value in values):
             raise ValueError("System collections are read-only; grant them under read")
+        return values
+
+    @field_validator("secrets")
+    @classmethod
+    def secret_names_are_plain(cls, values: list[str]) -> list[str]:
+        if len(values) != len(set(values)) or not all(re.fullmatch(NAME_PATTERN, value) for value in values):
+            raise ValueError("Secret names are unique lowercase identifiers, such as api_key")
         return values
 
     def readable(self) -> set[str]:
@@ -127,6 +136,22 @@ class FunctionSpec(_Strict):
     trigger: HttpTrigger | ScheduleTrigger | EventTrigger | None = None
     timeout_seconds: int = Field(default=30, ge=1, le=300)
     description: str = Field(default="", max_length=500)
+    # "external": it sends or changes something outside Cockpit (mail, events). Jarvis asks first.
+    effect: Literal["none", "external"] = "none"
+
+
+class OAuthSpec(_Strict):
+    """The account the app's functions act for; the owner signs in once in Settings."""
+    provider: Literal["google"]
+    scopes: list[str] = Field(min_length=1, max_length=20)
+
+    @field_validator("scopes")
+    @classmethod
+    def scopes_are_urls(cls, values: list[str]) -> list[str]:
+        if len(values) != len(set(values)) or not all(
+                re.fullmatch(r"https://www\.googleapis\.com/auth/[a-z0-9._/-]{1,120}", value) for value in values):
+            raise ValueError("Google scopes are unique https://www.googleapis.com/auth/... URLs")
+        return values
 
 
 class JarvisSpec(_Strict):
@@ -146,6 +171,7 @@ class AppManifest(_Strict):
     functions: dict[str, FunctionSpec] = Field(default_factory=dict, max_length=32)
     grants: GrantSpec = Field(default_factory=GrantSpec)
     jarvis: JarvisSpec = Field(default_factory=JarvisSpec)
+    oauth: OAuthSpec | None = None
     # Ids of the workflows in workflows/<id>/, which publish into result collections.
     workflows: list[str] = Field(default_factory=list, max_length=16)
 

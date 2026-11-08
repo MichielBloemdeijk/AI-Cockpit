@@ -414,6 +414,9 @@ def _canonical_tools() -> list[dict[str, Any]]:
                 "app": {"type": "string", "description": "The app's name or slug."},
                 "function": {"type": "string", "description": "The function's name."},
                 "input": {"description": "The function's input, as the app expects it; omit when it takes none."},
+                "confirmation": {"type": "string", "description": (
+                    "Only after the user said yes to a function that changes something outside Cockpit: the "
+                    "confirmation the first call returned, with the same input.")},
             }, "required": ["app", "function"], "additionalProperties": False}},
     ]
     if screen_definitions:

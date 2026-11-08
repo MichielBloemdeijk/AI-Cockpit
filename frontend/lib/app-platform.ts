@@ -30,6 +30,39 @@ export function listPlatformApps(): Promise<PlatformApp[]> {
   return apiRequest("/api/app-platform/apps");
 }
 
+/** What an app needs from the owner before it fully works (`GET /api/app-platform/access`). */
+export interface AppAccess {
+  slug: string;
+  title: string;
+  secrets: { name: string; set: boolean }[];
+  oauth: { provider: "google"; scopes: string[];
+    connection: { account: string; scopes: string[]; status: "connected" | "needs_sign_in" } | null } | null;
+  external_functions: { function: string; does: string; mode: AppPermissionMode }[];
+  missing: string[];
+}
+
+export type AppPermissionMode = "allow" | "ask_first" | "disabled";
+
+export interface AppAccessOverview {
+  google: { client_configured: boolean; redirect_uri: string | null; redirect_error: string | null };
+  apps: AppAccess[];
+}
+
+const appPath = (slug: string) => `/api/app-platform/apps/${encodeURIComponent(slug)}`;
+
+export const getAppAccess = () => apiRequest<AppAccessOverview>("/api/app-platform/access");
+export const setGoogleClient = (client_id: string, client_secret: string) =>
+  apiRequest<void>("/api/app-platform/google-client", { method: "PUT", body: { client_id, client_secret } });
+export const setAppSecret = (slug: string, name: string, value: string) =>
+  apiRequest<void>(`${appPath(slug)}/secrets/${encodeURIComponent(name)}`, { method: "PUT", body: { value } });
+export const deleteAppSecret = (slug: string, name: string) =>
+  apiRequest<void>(`${appPath(slug)}/secrets/${encodeURIComponent(name)}`, { method: "DELETE" });
+export const setAppPermission = (slug: string, fn: string, mode: AppPermissionMode) =>
+  apiRequest<void>(`${appPath(slug)}/permissions/${encodeURIComponent(fn)}`, { method: "PUT", body: { mode } });
+export const startAppSignIn = (slug: string) =>
+  apiRequest<{ url: string }>(`${appPath(slug)}/oauth/start`, { method: "POST" });
+export const disconnectApp = (slug: string) => apiRequest<void>(`${appPath(slug)}/oauth`, { method: "DELETE" });
+
 export function openAppSession(slug: string): Promise<AppSession> {
   return apiRequest(`/api/app-platform/apps/${encodeURIComponent(slug)}/session`, { method: "POST" });
 }

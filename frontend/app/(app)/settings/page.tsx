@@ -9,6 +9,7 @@ import { getJarvisPreferences, updateJarvisPreferences, type JarvisPreferences }
 import { enablePushNotifications, inspectPushNotifications, type PushNotificationState } from "@/lib/push-notifications";
 import { LinkPhone } from "@/components/LinkPhone";
 import { WorkerToolSettings } from "@/components/WorkerToolSettings";
+import { AppAccessSettings } from "@/components/AppAccessSettings";
 
 export default function SettingsPage() {
   const [access, setAccess] = useState<AccessSession | null>(null);
@@ -271,6 +272,7 @@ export default function SettingsPage() {
             Ordinary progress stays in the app. Only terminal task states and questions that block work create Push alerts.
           </p>
         </section>
+        <AppAccessSettings />
         <WorkerToolSettings />
         </>}
       </div>
