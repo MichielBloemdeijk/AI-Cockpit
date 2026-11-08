@@ -49,6 +49,13 @@ def offline_network_boundary(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def scripted_typed_jarvis(monkeypatch):
+    # Typed Jarvis turns use the scripted provider; the text adapter has its own tests.
+    from app.config import settings
+    monkeypatch.setattr(settings, "jarvis_typed_adapter", "fake")
+
+
+@pytest.fixture(autouse=True)
 def offline_task_titles(monkeypatch):
     # Dispatch names a task with a model call after commit; title tests call the
     # service directly with a substituted model.

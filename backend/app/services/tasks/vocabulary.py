@@ -10,6 +10,7 @@ from enum import StrEnum
 
 
 class TaskStatus(StrEnum):
+    briefing = "briefing"  # a build request being worked out with the owner; no worker takes it
     queued = "queued"
     waiting_for_worker = "waiting_for_worker"
     running = "running"
@@ -55,7 +56,7 @@ class ControlState(StrEnum):
 
 
 ACTIVE_TASK_STATUSES = frozenset({
-    TaskStatus.queued, TaskStatus.waiting_for_worker, TaskStatus.running,
+    TaskStatus.briefing, TaskStatus.queued, TaskStatus.waiting_for_worker, TaskStatus.running,
     TaskStatus.waiting_for_input, TaskStatus.waiting_until, TaskStatus.paused,
 })
 TERMINAL_TASK_STATUSES = frozenset({

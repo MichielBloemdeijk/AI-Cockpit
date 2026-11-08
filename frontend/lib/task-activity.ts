@@ -343,6 +343,9 @@ export function taskActivity(events: TaskEvent[], turns: TaskTurn[] = []): TaskA
       case "task.resumed":
         system(event, "Resumed as scheduled");
         break;
+      case "task.brief.started":
+        system(event, "Started from the brief");
+        break;
       case "task.control.requested": {
         const action = CONTROLS[string(payload.action)];
         const who = REQUESTERS[string(payload.requester)];

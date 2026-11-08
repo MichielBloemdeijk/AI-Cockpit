@@ -34,6 +34,7 @@ from app.models.tasks import (
     TaskPoolWorkerView,
     TaskPoolControlRequest,
     TaskPoolControlView,
+    TaskBriefRequest,
     TaskQuestionAnswerRequest,
     TaskQuestionCreateRequest,
     TaskQuestionView,
@@ -451,6 +452,16 @@ async def create_task_question(
     except ValueError as exc:
         raise _bad_request(exc) from exc
     return _question(question)
+
+
+@router.post("/{task_id}/brief", response_model=TaskSummaryView)
+async def update_task_brief(task_id: str, request: TaskBriefRequest) -> TaskSummaryView:
+    try:
+        snapshot = await task_service.update_brief(task_id, brief=request.brief, start=request.start,
+                                                   idempotency_key=request.idempotency_key)
+    except ValueError as exc:
+        raise _bad_request(exc) from exc
+    return present_task_summary(snapshot.task, snapshot.queue_position)
 
 
 @router.post("/{task_id}/questions/{question_id}/answer", response_model=TaskSummaryView)

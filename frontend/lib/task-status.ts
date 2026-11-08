@@ -2,6 +2,7 @@ import type { TaskSummary } from "@/lib/api/tasks";
 
 
 export const ACTIVE_TASK_STATUSES = new Set<TaskSummary["status"]>([
+  "briefing",
   "queued",
   "waiting_for_worker",
   "running",
@@ -42,6 +43,7 @@ function firstLine(text: string | null): string {
 /** One line on where the task stands: what it needs, or how it ended. */
 export function taskLine(task: TaskSummary, now = Date.now()): string {
   switch (task.status) {
+    case "briefing": return "Brief ready: start it when it's right";
     case "waiting_for_input": return "Waiting for your answer";
     case "running": return task.cancellation_requested_at ? "Stopping…" : "Working…";
     case "queued":

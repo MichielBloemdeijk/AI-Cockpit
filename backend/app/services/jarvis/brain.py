@@ -52,6 +52,7 @@ ALLOWED_SHELL_TOOLS = frozenset(
         "query_app_data",
         "app_status",
         "build_app",
+        "update_brief",
         "fix_app",
         "manage_app",
         "call_app_function",
@@ -127,15 +128,22 @@ class RestrictedBrainGateway:
         return result
 
     async def _start_app_build(self, goal: str, *, call_id: str, conversation_id: str,
-                               origin_turn_id: str | None) -> dict[str, Any]:
+                               origin_turn_id: str | None, brief: str | None = None) -> dict[str, Any]:
+        """Dispatch the build; with a brief it waits in briefing until the owner says go."""
         try:
             snapshot = await task_service.dispatch(
-                goal=goal, origin_surface="jarvis", origin_conversation_id=conversation_id,
+                goal=f"{goal}\n{brief}" if brief else goal, briefing=brief is not None,
+                origin_surface="jarvis", origin_conversation_id=conversation_id,
                 origin_turn_id=origin_turn_id, execution_kind="workflow",
                 execution_config={"definition": BUILD_WORKFLOW}, idempotency_key=f"jarvis-shell:{call_id}:build-app")
         except ValueError as exc:
             return {"started": False, "error": str(exc)}
         await natural_task_resolver.touch(snapshot.task.id)
+        if brief is not None:
+            return {"started": False, "briefing": True, "task_id": snapshot.task.id,
+                    "next": ("The brief is on the task page. Ask only what would change the build, update the brief "
+                             "with the answers, and start it when the user says go."),
+                    "internal_fields_are_not_user_facing": True}
         return {"started": True, "task_id": snapshot.task.id, "status": snapshot.task.status,
                 "queue_position": snapshot.queue_position, "internal_fields_are_not_user_facing": True}
 
@@ -212,10 +220,13 @@ class RestrictedBrainGateway:
         request = " ".join(str(arguments.get("request") or arguments.get("problem") or "").split())
         if len(request) > 4000:
             raise ValueError("App request is too long")
+        # A build opens a brief unless the owner said to start right away.
+        brief = None if arguments.get("start_now") is True else (
+            str(arguments.get("brief") or "").strip() or f"- {request}")
         if tool_name == "build_app" and not arguments.get("app"):
             if not request:
                 raise ValueError("Say what the app should do")
-            return await self._start_app_build(f"Build a new app: {request}", call_id=call_id,
+            return await self._start_app_build(f"Build a new app: {request}", brief=brief, call_id=call_id,
                 conversation_id=conversation_id, origin_turn_id=origin_turn_id)
         try:
             app = await app_platform.find_app(str(arguments.get("app") or ""))
@@ -228,13 +239,14 @@ class RestrictedBrainGateway:
                     raise ValueError("Say what should change")
                 goal = f"Change {current}: {request}"
             else:
+                brief = None  # a repair starts right away
                 errors = (await app_platform.status(app.slug))["recent_errors"]
                 if not request and not errors:
                     return {"found": True, "started": False,
                             "speak": f"{app.title} has reported no errors; ask what is wrong with it."}
                 goal = app_platform.repair_goal(app, errors, request)
             return {"found": True, "app": app.title, **await self._start_app_build(
-                goal, call_id=call_id, conversation_id=conversation_id, origin_turn_id=origin_turn_id)}
+                goal, brief=brief, call_id=call_id, conversation_id=conversation_id, origin_turn_id=origin_turn_id)}
         if tool_name == "app_status":
             status = await app_platform.status(app.slug)
             return {"found": True, **{key: status[key] for key in (
@@ -577,6 +589,16 @@ class RestrictedBrainGateway:
             )
             await natural_task_resolver.touch(task.id)
             return BrainResult(output={"title": task_title(task), "status": snapshot.task.status})
+
+        if tool_name == "update_brief":
+            task = await self._resolve_task(arguments, mutation=True)
+            request = task.goal.split("\n", 1)[0]  # the owner's request opens the brief
+            brief = str(arguments.get("brief") or "").strip()
+            snapshot = await task_service.update_brief(task.id, brief=f"{request}\n{brief}" if brief else None,
+                start=arguments.get("start") is True, idempotency_key=f"jarvis-shell:{call_id}:brief")
+            await natural_task_resolver.touch(task.id)
+            return BrainResult(output={"title": task_title(task), "status": snapshot.task.status,
+                                       "started": snapshot.task.status != "briefing"})
 
         if tool_name == "cancel_task":
             task = await self._resolve_task(arguments, mutation=True)

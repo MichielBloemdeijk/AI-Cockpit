@@ -242,7 +242,7 @@ async def test_build_workflow_checks_out_installs_on_publish_and_replays(monkeyp
 @pytest.mark.asyncio
 async def test_jarvis_builds_fixes_reports_and_manages_apps(monkeypatch) -> None:
     _build_workflow_enabled(monkeypatch)
-    started = await _app_tool("build_app", {"request": "A tic-tac-toe game that keeps score"})
+    started = await _app_tool("build_app", {"request": "A tic-tac-toe game that keeps score", "start_now": True})
     assert started["started"] is True
     task = (await task_service.get_task(started["task_id"])).task
     assert task.goal == "Build a new app: A tic-tac-toe game that keeps score"
@@ -250,7 +250,7 @@ async def test_jarvis_builds_fixes_reports_and_manages_apps(monkeypatch) -> None
 
     await app_platform.install_package(build())
     assert (await _app_tool("build_app", {"request": "x", "app": "calendar"}))["found"] is False
-    change = await _app_tool("build_app", {"request": "Add due dates", "app": "notes"})
+    change = await _app_tool("build_app", {"request": "Add due dates", "app": "notes", "start_now": True})
     assert (await task_service.get_task(change["task_id"])).task.goal == (
         "Change the installed app Notes (slug notes, version 1): Add due dates")
 
@@ -273,3 +273,52 @@ async def test_jarvis_builds_fixes_reports_and_manages_apps(monkeypatch) -> None
     monkeypatch.setattr(settings, "task_workflow_allowlist", "")
     disabled = await _app_tool("build_app", {"request": "A plant tracker"})
     assert disabled["started"] is False and "not enabled" in disabled["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_build_is_briefed_before_any_worker_takes_it(monkeypatch) -> None:
+    _build_workflow_enabled(monkeypatch)
+    opened = await _app_tool("build_app", {"request": "A plant tracker",
+        "brief": "- Tracks watering per plant\n- Assumes: one user, no photos"})
+    assert opened["briefing"] is True and opened["started"] is False
+    task_id = opened["task_id"]
+    detail = await task_service.get_task(task_id)
+    assert detail.task.status == "briefing"
+    assert detail.task.goal == "Build a new app: A plant tracker\n- Tracks watering per plant\n- Assumes: one user, no photos"
+    worker = await worker_coordinator.activate(process_identity="brief-worker")
+    assert (await worker_coordinator.claim_next(worker.worker_id)).task is None
+    with pytest.raises(ValueError, match="being briefed"):
+        await task_service.continue_task(task_id, content="Also photos", origin="test", idempotency_key="brief-follow")
+
+    revised = await _app_tool("update_brief", {"task_reference": "this task",
+        "brief": "- Tracks watering per plant\n- With a photo per plant"})
+    assert revised["started"] is False
+    detail = await task_service.get_task(task_id)
+    assert detail.task.goal.endswith("- With a photo per plant") and detail.turns[0].content == detail.task.goal
+    started = await _app_tool("update_brief", {"task_reference": "this task", "start": True})
+    assert started["started"] is True
+    claim = (await worker_coordinator.claim_next(worker.worker_id)).task
+    assert claim is not None and claim.goal.startswith("Build a new app: A plant tracker\n")
+    types = [event.event_type for event in (await task_service.get_task(task_id)).events]
+    assert types[:3] == ["task.briefing", "task.brief.updated", "task.brief.started"]
+    with pytest.raises(ValueError, match="not being briefed"):
+        await task_service.update_brief(task_id, brief="Too late", idempotency_key="late")
+
+
+@pytest.mark.asyncio
+async def test_a_brief_can_be_edited_and_started_from_the_task_page(monkeypatch) -> None:
+    from httpx import ASGITransport, AsyncClient
+    from app.main import app
+    _build_workflow_enabled(monkeypatch)
+    opened = await _app_tool("build_app", {"request": "A reading list"})
+    task_id = opened["task_id"]
+    assert (await task_service.get_task(task_id)).task.goal == "Build a new app: A reading list\n- A reading list"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        await client.post("/api/auth/login", json={"password": ""})
+        edited = await client.post(f"/api/tasks/{task_id}/brief", json={
+            "idempotency_key": "page-edit", "brief": "Build a new app: A reading list\n- Books and articles"})
+        assert edited.status_code == 200 and edited.json()["status"] == "briefing"
+        started = await client.post(f"/api/tasks/{task_id}/brief", json={"idempotency_key": "page-go", "start": True})
+        assert started.status_code == 200 and started.json()["status"] in {"queued", "waiting_for_worker"}
+    cancelled = await _app_tool("build_app", {"request": "Something else"})
+    assert (await task_service.cancel(cancelled["task_id"], idempotency_key="drop")).task.status == "cancelled"

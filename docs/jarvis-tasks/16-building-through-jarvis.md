@@ -105,6 +105,33 @@ The brief is the task's first turn, so the worker reads it like any request.
 Typed requests use the same tools through Jarvis text turns
 (`jarvis/daily.accept_text_turn`), so typing and voice behave the same.
 
+**Built 2026-11-08 (stage 4, voice and task page).** Tasks have a `briefing`
+status (active, never claimed: workers take only `queued` tasks).
+`task_service.dispatch(briefing=True)` admits the task there, keeping the
+brief's lines, and records `task.briefing`; `update_brief(brief=, start=)`
+rewrites the goal and the request turn and records `task.brief.updated`, or
+queues it and records `task.brief.started`. A follow-up to a briefing task is
+refused: the brief is where changes go. Jarvis's `build_app` opens a brief by
+default (a draft from Jarvis, or the request as one line); `start_now` skips
+it, and `fix_app` repairs start at once. The new `update_brief` tool revises
+the brief (the request line stays first) or starts it. The task page shows
+the brief instead of the activity, with Edit and Start building
+(`POST /api/tasks/{id}/brief`); the task list puts briefs with open questions
+at the top.
+
+Typed requests (built the same day): GPT-Live takes only audio, so a typed
+turn without a voice session goes to the `jarvis_text` adapter
+(`services/jarvis/text_adapter.py`). It runs the router voice delegates to:
+the same model, instructions, Jarvis tools and operation history
+(`ClientDelegation`), plus a note that the reply is read, not spoken. Tool
+calls cross the coordinator as `shell_call` events like voice, and the
+router's final reply becomes Jarvis's message. A recorded session that no
+process holds any more (after a restart) is replaced on the next typed turn.
+Tests keep the scripted adapter (`settings.jarvis_typed_adapter`). A live
+typed build request opened a brief and asked two questions; typed answers
+revised it without starting. Typing while a voice session is open still goes
+to GPT-Live, which cannot read text.
+
 **Steering (while it runs).** `continue_task` on a running agent task delivers
 the message into the running turn instead of queueing a new run:
 

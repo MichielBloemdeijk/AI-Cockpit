@@ -2,7 +2,7 @@
 
 import Link from "@/components/CockpitLink";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Ban, CheckCircle2, CircleHelp, Clock, Loader2, Mic, Pause, Send, XCircle, type LucideIcon } from "lucide-react";
+import { Ban, CheckCircle2, CircleHelp, ClipboardList, Clock, Loader2, Mic, Pause, Send, XCircle, type LucideIcon } from "lucide-react";
 
 import { controlTaskPool, dispatchTask, getTaskPool, getTaskWorkerHealth, listTasks, type TaskPool, type TaskPoolAction, type TaskSummary } from "@/lib/api/tasks";
 import { ACTIVE_TASK_STATUSES, relativeTime, taskLine, taskTitle } from "@/lib/task-status";
@@ -15,6 +15,7 @@ function StatusIcon({ status }: { status: TaskSummary["status"] }) {
   if (status === "running") return <Loader2 size={15} className="animate-spin text-sky-400" />;
   const icons: Partial<Record<TaskSummary["status"], [LucideIcon, string]>> = {
     waiting_for_input: [CircleHelp, "text-amber-300"],
+    briefing: [ClipboardList, "text-sky-300"],
     completed: [CheckCircle2, "text-zinc-500"],
     failed: [XCircle, "text-red-400"],
     interrupted: [XCircle, "text-red-400"],
@@ -27,7 +28,7 @@ function StatusIcon({ status }: { status: TaskSummary["status"] }) {
 
 function TaskRow({ task }: { task: TaskSummary }) {
   const line = taskLine(task);
-  const attention = task.status === "waiting_for_input";
+  const attention = task.status === "waiting_for_input" || task.status === "briefing";
   const failed = ["failed", "interrupted"].includes(task.status);
   return (
     <Link href={`/tasks/${task.id}`} className="flex items-start gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-zinc-900">
@@ -46,7 +47,7 @@ function TaskRow({ task }: { task: TaskSummary }) {
 
 /** Tasks that need the owner first, then running and queued work, then the rest by recency. */
 function order(tasks: TaskSummary[]): TaskSummary[] {
-  const rank = (task: TaskSummary) => task.status === "waiting_for_input" ? 0 : ACTIVE_TASK_STATUSES.has(task.status) ? 1 : 2;
+  const rank = (task: TaskSummary) => ["waiting_for_input", "briefing"].includes(task.status) ? 0 : ACTIVE_TASK_STATUSES.has(task.status) ? 1 : 2;
   const time = (task: TaskSummary) => Date.parse(task.finished_at ?? task.updated_at) || 0;
   return [...tasks].sort((a, b) => rank(a) - rank(b) || time(b) - time(a));
 }

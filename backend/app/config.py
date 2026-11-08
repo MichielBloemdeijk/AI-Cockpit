@@ -51,6 +51,8 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     openai_live_base_url: str = "https://api.openai.com/v1"
     openai_live_model: str = "gpt-live-1"
+    # Typed Jarvis turns without a voice session: the voice router answering in text.
+    jarvis_typed_adapter: str = "jarvis_text"
     openai_live_voice: str = "marin"
     openai_live_responses_model: str = "gpt-5.6-luna"
     pages_model: str = "gpt-6.1-terra"

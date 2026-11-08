@@ -12,7 +12,7 @@ export interface TaskSummary {
   goal: string;
   /** A short stable name, generated after dispatch when none was given. */
   title: string | null;
-  status: "queued" | "waiting_for_worker" | "running" | "waiting_for_input" | "waiting_until" | "paused" | "completed" | "failed" | "interrupted" | "cancelled";
+  status: "briefing" | "queued" | "waiting_for_worker" | "running" | "waiting_for_input" | "waiting_until" | "paused" | "completed" | "failed" | "interrupted" | "cancelled";
   execution_kind: "agent" | "workflow";
   status_reason: string | null;
   creation_order: number;
@@ -343,6 +343,13 @@ export function controlTask(
 }
 
 /** Answer in words, or with the chosen options per question. */
+/** Revise a build's brief while it is being briefed; `start` hands it to the builder. */
+export function updateTaskBrief(taskId: string, change: { brief?: string; start?: boolean }): Promise<TaskSummary> {
+  return apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/brief`, {
+    method: "POST", body: { ...change, idempotency_key: createUuid() },
+  });
+}
+
 export function answerTaskQuestion(taskId: string, questionId: string, answer: string | QuestionChoice[]): Promise<TaskSummary> {
   return apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/questions/${encodeURIComponent(questionId)}/answer`, {
     method: "POST", body: { ...(typeof answer === "string" ? { answer } : { answers: answer }), idempotency_key: createUuid() },

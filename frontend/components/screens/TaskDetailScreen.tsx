@@ -4,12 +4,13 @@ import Link from "@/components/CockpitLink";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Ban, Bot, ExternalLink, Loader2, RefreshCw, Send } from "lucide-react";
 
+import { BriefCard } from "@/components/BriefCard";
 import { QuestionCard } from "@/components/QuestionCard";
 import { TaskActivity } from "@/components/TaskActivity";
 import { TaskToolOverrides } from "@/components/TaskToolOverrides";
 import type { ToolOverrides, TaskResultIntent } from "@/lib/api/tasks";
 import { acknowledgePushDelivery } from "@/lib/api/push";
-import { answerTaskQuestion, continueTask, controlTask, getTask, type QuestionChoice, type TaskArtifact, type TaskDetail } from "@/lib/api/tasks";
+import { answerTaskQuestion, continueTask, controlTask, getTask, updateTaskBrief, type QuestionChoice, type TaskArtifact, type TaskDetail } from "@/lib/api/tasks";
 import { taskActivity } from "@/lib/task-activity";
 import { ACTIVE_TASK_STATUSES, RETRYABLE_TASK_STATUSES as RETRYABLE, relativeTime, taskStatusLabel, taskTitle } from "@/lib/task-status";
 
@@ -149,6 +150,20 @@ export function TaskDetailScreen({ taskId }: { taskId: string }) {
     }
   };
 
+  const changeBrief = async (change: { brief?: string; start?: boolean }) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await updateTaskBrief(taskId, change);
+      await refresh();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to change the brief");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const answer = async (questionId: string, content: string | QuestionChoice[]) => {
     if ((typeof content === "string" && !content.trim()) || busy) return;
     setBusy(true);
@@ -194,7 +209,10 @@ export function TaskDetailScreen({ taskId }: { taskId: string }) {
             {Boolean(task?.results?.length) && <div className="flex flex-wrap gap-2">
               {task?.results?.map(result => <Link key={result.result_id} href={result.url} className="inline-flex items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-3 py-1 text-sm text-sky-300 hover:bg-sky-500/20"><ExternalLink size={13} /> {result.title}</Link>)}
             </div>}
-            <TaskActivity activity={activity} running={task?.status === "running"} />
+            {/* While briefing nothing runs yet: the brief is the whole page, and changes go through it. */}
+            {task?.status === "briefing"
+              ? <BriefCard brief={task.goal} busy={busy} onSave={(brief) => void changeBrief({ brief })} onStart={() => void changeBrief({ start: true })} />
+              : <TaskActivity activity={activity} running={task?.status === "running"} />}
             {openQuestions.map((question) => (
               <QuestionCard key={question.id} question={question} busy={busy} highlighted={linkedQuestionId === question.id}
                 onAnswer={(content) => void answer(question.id, content)} />
@@ -220,7 +238,7 @@ export function TaskDetailScreen({ taskId }: { taskId: string }) {
                 </article>
               );
             })}
-            <section className="space-y-2 pt-2">
+            <section className={`space-y-2 pt-2 ${task?.status === "briefing" ? "hidden" : ""}`}>
               <div className="flex items-end gap-2 rounded-2xl border border-zinc-800 bg-zinc-900 p-2 focus-within:border-zinc-600">
                 <textarea value={followup} onChange={(event) => setFollowup(event.target.value)} rows={1}
                   onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void submitFollowup(); } }}

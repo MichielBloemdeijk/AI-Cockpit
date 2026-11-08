@@ -291,6 +291,12 @@ async def worker_health(session: AsyncSession, *, now: datetime | None = None) -
     return WorkerHealth(status="online" if fresh else "offline", worker_id=worker.id, heartbeat_at=worker.heartbeat_at)
 
 
+def hold_for_brief(task: Task, *, now: datetime) -> None:
+    """A build request waits while its brief is worked out; no worker takes it."""
+    task.status = TaskStatus.briefing
+    task.updated_at = now
+
+
 def hold_for_worker(task: Task, *, now: datetime) -> None:
     """A queued task waits for a worker; its run stays queued."""
     task.status = TaskStatus.waiting_for_worker

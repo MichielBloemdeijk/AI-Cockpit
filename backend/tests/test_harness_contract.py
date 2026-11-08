@@ -370,6 +370,32 @@ async def test_a_message_the_turn_never_took_in_becomes_the_next_run(scripted, i
     assert sessions[0].prompt.startswith("Use metric units")
 
 
+@pytest.mark.parametrize("identifier", ["codex", "claude"])
+@pytest.mark.asyncio
+async def test_a_message_reaches_a_running_app_build(scripted, identifier, worker, monkeypatch):
+    """A remark during an app build (a workflow run, started from its brief) reaches the builder mid-turn."""
+    from app.services.tasks.workflows import load_workflow
+    monkeypatch.setattr(settings, "task_workflow_allowlist", f"build_app@1:{load_workflow('build_app@1').digest}")
+    sessions = scripted(identifier, RENDER[identifier]([("message", "Scaffolding the app"), PAUSE,
+                                                        ("message", "Added the retire warning")]))
+    task = await task_service.dispatch(goal="Build a new app: running shoes\n- Track mileage per shoe",
+        origin_surface="jarvis", idempotency_key=f"build-steer-{identifier}", execution_kind="workflow",
+        execution_config={"definition": "build_app@1"}, briefing=True)
+    await task_service.update_brief(task.task.id, start=True, idempotency_key=f"build-steer-go-{identifier}")
+    running = asyncio.create_task(worker.run_once())
+    await started(sessions)
+    admitted = await task_service.continue_task(task.task.id, content="Also warn me near the retire mileage",
+                                                origin="jarvis", idempotency_key=f"build-steer-msg-{identifier}")
+    await asyncio.wait_for(running, 10)
+    assert sessions[0].steered == ["Message from the owner while you work: Also warn me near the retire mileage"]
+    detail = await task_service.get_task(task.task.id)
+    assert [event.payload_json["turn_id"] for event in detail.events
+            if event.event_type == "task.turn.steered"] == [admitted.turn.id]
+    # The remark joined the build's own run: no second run waits behind it.
+    assert [run.status for run in detail.runs if run.status == "pending"] == []
+    assert next(turn for turn in detail.turns if turn.id == admitted.turn.id).execution_run_id == detail.runs[0].id
+
+
 @pytest.mark.asyncio
 async def test_a_message_asking_for_its_own_result_waits_for_its_own_run(scripted, worker):
     sessions = scripted("codex", codex_native([PAUSE, ("message", "Done")]))

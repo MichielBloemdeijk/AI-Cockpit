@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   continueTask: vi.fn(),
   controlTask: vi.fn(),
   answerTaskQuestion: vi.fn(),
+  updateTaskBrief: vi.fn(),
   acknowledgePushDelivery: vi.fn(),
 }));
 
@@ -260,5 +261,22 @@ it("does not offer answer-only completion when the run cannot finish with an ans
   expect(intent.value).toBe("update");
   expect(intent.querySelector('option[value="answer"]')).toBeNull();
   await act(async () => { root.unmount(); });
+  container.remove();
+});
+
+it("shows a brief instead of activity until the owner starts it", async () => {
+  api.getTask.mockResolvedValue({ ...retainedTask, status: "briefing", terminal_summary: null,
+    goal: "Build a new app: A plant tracker\n- Tracks watering per plant" });
+  api.updateTaskBrief.mockResolvedValue({});
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(<Suspense fallback={null}><TaskDetailPage params={Promise.resolve({ taskId: "task-1" })} /></Suspense>); });
+  expect(container.querySelector("[aria-label='Brief']")?.textContent).toContain("Tracks watering per plant");
+  expect(container.querySelector("[aria-label='Activity']")).toBeNull();
+  const start = Array.from(container.querySelectorAll("button")).find(button => button.textContent?.includes("Start building"))!;
+  await act(async () => { start.click(); });
+  expect(api.updateTaskBrief).toHaveBeenCalledWith("task-1", { start: true });
+  await act(async () => root.unmount());
   container.remove();
 });

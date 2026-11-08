@@ -743,11 +743,14 @@ class JarvisCoordinator:
         if not accepted.created:
             return accepted
         active = await self.get_active_session()
-        if active is None or active.conversation_id != accepted.conversation.id:
+        # A session from before a restart is still recorded, but nothing holds it any more.
+        if (active is None or active.conversation_id != accepted.conversation.id
+                or not get_voice_session_adapter(active.provider_adapter).is_connected(
+                    session_id=active.id, generation=active.generation)):
             active = await self.open_controller(
                 conversation_id=accepted.conversation.id,
                 controller_id="typed-bridge",
-                adapter_name="fake",
+                adapter_name=settings.jarvis_typed_adapter,
             )
         adapter = get_voice_session_adapter(active.provider_adapter)
         await adapter.send_user_text(
@@ -1746,7 +1749,7 @@ class JarvisCoordinator:
             if activation is None or activation.verification_state == "accepted":
                 # The deterministic fake adapter models a tool call as a
                 # complete response. GPT-Live keeps the spoken turn open.
-                effects.response_finished = realtime.provider_adapter != "openai_live"
+                effects.response_finished = realtime.provider_adapter not in {"openai_live", "jarvis_text"}
                 effects.shell_call = _ShellCall.from_payload(payload, event.event_id)
                 effects.requeue_presentations = _presentation_ids(payload)
         return effects

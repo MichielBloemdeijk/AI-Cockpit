@@ -341,14 +341,30 @@ def _canonical_tools() -> list[dict[str, Any]]:
         {"type": "function", "name": "build_app", "description": (
             "Have an app built in the background, or an installed app changed, when the user asks for one, for "
             "example 'make me an app to track my plants' or 'add due dates to my notes'. The builder designs, "
-            "tests and installs it; confirm briefly that it has started. Apps can show a UI, store data and files, "
-            "and run code on request, on a schedule or when their data changes, with internet access to the "
-            "sites they declare. Only for something that must save data or run on its own: a small game, calculator "
-            "or other one-off that needs neither is a create_page."),
+            "tests and installs it. Apps can show a UI, store data and files, and run code on request, on a "
+            "schedule or when their data changes, with internet access to the sites they declare. Only for "
+            "something that must save data or run on its own: a small game, calculator or other one-off that "
+            "needs neither is a create_page. This first opens a brief the user sees on the task page: write a short "
+            "draft, then ask only the one to three details that would change what gets built (none if nothing "
+            "would), revise the brief with update_brief as they answer, and start it with update_brief when they "
+            "say go. When the user says to start right away, set start_now and say in a sentence what you assume."),
             "parameters": {"type": "object", "properties": {
                 "request": {"type": "string", "description": "What the app should do or what should change, in the user's words with any details they gave."},
+                "brief": {"type": "string", "description": (
+                    "The draft brief in a few short lines: what it will do, the choices that matter and what you "
+                    "assume. Markdown lines, no headings.")},
+                "start_now": {"type": "boolean", "description": "Skip the briefing because the user said to just start."},
                 "app": {"type": "string", "description": "The installed app to change; omit for a new app."},
             }, "required": ["request"], "additionalProperties": False}},
+        {"type": "function", "name": "update_brief", "description": (
+            "Revise the brief of a build that is still being briefed with what the user just told you, or start "
+            "it when they say go (start, with the final brief if it changed). Give the whole brief each time. "
+            "The brief describes only what to build; whether and when to start is the start flag, never a line in it."),
+            "parameters": {"type": "object", "properties": {
+                "task_reference": task_reference,
+                "brief": {"type": "string", "description": "The whole revised brief, in the same short lines."},
+                "start": {"type": "boolean", "description": "Hand it to the builder now."},
+            }, "required": ["task_reference"], "additionalProperties": False}},
         {"type": "function", "name": "fix_app", "description": (
             "Have an installed app repaired in the background when the user says it is broken, or when "
             "app_status shows errors the user wants fixed. Its reported errors are passed to the builder."),

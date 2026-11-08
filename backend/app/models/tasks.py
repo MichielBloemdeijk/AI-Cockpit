@@ -328,6 +328,12 @@ class TaskQuestionCreateRequest(TaskActionRequest):
     question: str = Field(min_length=1)
 
 
+class TaskBriefRequest(TaskActionRequest):
+    """A revised brief for a task being briefed; `start` hands it to a worker."""
+    brief: str | None = Field(default=None, min_length=1, max_length=8000)
+    start: bool = False
+
+
 class TaskQuestionAnswerRequest(TaskActionRequest):
     """Free text, or the chosen options per question (`{selected, other}` each, in order)."""
     answer: str | None = Field(default=None, min_length=1)

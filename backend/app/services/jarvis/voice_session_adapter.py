@@ -436,6 +436,9 @@ fake_voice_session_adapter = FakeVoiceSessionAdapter()
 def get_voice_session_adapter(name: str) -> VoiceSessionAdapter:
     if name == fake_voice_session_adapter.name:
         return fake_voice_session_adapter
+    if name == "jarvis_text":
+        from app.services.jarvis.text_adapter import text_jarvis_adapter
+        return text_jarvis_adapter
     if name == "openai_live":
         from app.services.jarvis.openai_live_adapter import openai_live_adapter
         return openai_live_adapter
