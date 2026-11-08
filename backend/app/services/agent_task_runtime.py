@@ -20,7 +20,9 @@ from app.services.harness.types import (
     AssistantText,
     AuthUnavailable,
     ItemCompleted,
+    ItemStarted,
     QuotaReport,
+    Steered,
     Signal,
     SubagentItem,
     ToolServer,
@@ -103,6 +105,13 @@ def task_mcp_arguments(context: AgentExecutionContext, *, workflow: dict | None 
         if answer_only:
             arguments.append("--answer-only")
     return arguments
+
+
+def steering_text(turn: Any) -> str:
+    """How a message reaches the running turn; an answer already says what it answers."""
+    if turn.origin == "question_answer":
+        return turn.content
+    return f"Message from the owner while you work: {turn.content}"
 
 
 def worker_instructions(workflow: dict | None, *, local_broker: bool) -> str:
@@ -354,10 +363,25 @@ class AgentTaskRuntime:
             interrupted = False
             policy_checked_at = 0.0
             loop = asyncio.get_running_loop()
+            fence = dict(attempt_id=context.attempt_id, execution_run_id=context.execution_run_id,
+                         claim_token=context.claim_token)
+            steering = True
+            steered: set[str] = set()
 
             while ended is None:
                 if loop.time() - policy_checked_at >= 0.5 and not interrupted and not workflow_terminal:
                     policy_checked_at = loop.time()
+                    if steering:
+                        # Messages sent while it works go into this turn; the rest wait for the next run.
+                        try:
+                            waiting = await task_service.steerable_turns(context.task_id, **fence)
+                        except ValueError:
+                            steering = False  # this attempt no longer owns the task
+                            waiting = []
+                        for turn in waiting:
+                            if turn.id not in steered:
+                                steered.add(turn.id)
+                                await session.steer(turn.id, steering_text(turn))
                     from app.services.tasks.worker_tool_policy import read_policy
                     revision, current_policy = await read_policy()
                     revoked = selected_tools & set(current_policy["disabled"])
@@ -376,6 +400,12 @@ class AgentTaskRuntime:
                     raise event
                 if isinstance(event, TurnEnded):
                     ended = event
+                elif isinstance(event, Steered):
+                    try:
+                        await task_service.record_steered(context.task_id, event.key, harness=harness.id, **fence)
+                    except ValueError:
+                        if not await cancellation_requested():
+                            raise
                 elif isinstance(event, UsageReport):
                     try:
                         await task_service.record_attempt_usage(context.task_id,
@@ -391,6 +421,10 @@ class AgentTaskRuntime:
                     final_messages.append(event.text)
                 elif isinstance(event, ActionStarted):
                     await action_started(event.item, thread_id, turn_id)
+                elif isinstance(event, ItemStarted):
+                    await record(event_type="agent.native.item.started",
+                        payload={"thread_id": thread_id, "turn_id": turn_id, "item": event.item},
+                        idempotency_key=f"native-item-started:{context.task_id}:{thread_id}:{event.item['id']}")
                 elif isinstance(event, ItemCompleted):
                     native_item_id = str(event.item["id"])
                     await record(native_item_id=native_item_id, event_type="agent.native.item",

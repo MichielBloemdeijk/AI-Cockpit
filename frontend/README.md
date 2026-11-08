@@ -47,7 +47,8 @@ lint, typecheck and Git ignore all of them.
 - `lib/jarvis/`: the Live session (`live.ts`, `voice-session.ts`,
   `use-jarvis.ts`), its replayable state (`feed.ts`, `live-state.ts`) and browser
   wake detection (`wake-*.ts`, `hey-buddy-inference.ts`)
-- `lib/task-status.ts`, `lib/task-trace.ts`, `lib/app-platform.ts`: shared task
+- `lib/task-status.ts` (status, title and list lines), `lib/task-activity.ts` (a
+  task's work grouped for the task page), `lib/app-platform.ts`: shared task
   and app logic
 - `components/screens/`: screens shared with the static `result-export` build;
   `components/`: other shared UI

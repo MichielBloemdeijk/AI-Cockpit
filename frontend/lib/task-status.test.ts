@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { TaskSummary } from "./api/tasks";
-import { ACTIVE_TASK_STATUSES, isOverdueReminder, taskStatusLabel } from "./task-status";
+import { ACTIVE_TASK_STATUSES, isOverdueReminder, relativeTime, taskLine, taskStatusLabel, taskTitle } from "./task-status";
 
 
 function task(overrides: Partial<TaskSummary> = {}): TaskSummary {
@@ -11,6 +11,7 @@ function task(overrides: Partial<TaskSummary> = {}): TaskSummary {
     origin_conversation_id: null,
     origin_turn_id: null,
     goal: "Take medicine",
+    title: null,
     execution_kind: "agent",
     status: "waiting_until",
     status_reason: null,
@@ -53,5 +54,30 @@ describe("task status presentation", () => {
     expect(taskStatusLabel(task(), now)).toBe("overdue reminder");
     expect(isOverdueReminder(task({ scheduled_delivery: null }), now)).toBe(false);
     expect(isOverdueReminder(task({ resume_at: "2026-09-03T09:00:00Z" }), now)).toBe(false);
+  });
+});
+
+describe("task list lines", () => {
+  it("names a task by its title, or the start of its request until it has one", () => {
+    expect(taskTitle(task({ title: "Medicine Reminder" }))).toBe("Medicine Reminder");
+    expect(taskTitle(task({ goal: "x".repeat(100) }))).toBe(`${"x".repeat(69)}…`);
+  });
+
+  it("says what a task needs or how it ended, in one line", () => {
+    expect(taskLine(task({ status: "waiting_for_input" }))).toBe("Waiting for your answer");
+    expect(taskLine(task({ status: "queued", queue_position: 2 }))).toBe("Queued · #2");
+    expect(taskLine(task({ status: "completed", terminal_summary: "Both tests pass.\nDetails follow." }))).toBe("Both tests pass.");
+    expect(taskLine(task({ status: "failed", status_reason: "Claude limit reached" }))).toBe("Claude limit reached");
+    expect(taskLine(task({ status: "completed", terminal_summary: "# Arsenal **XI**: `4-2-3-1`" }))).toBe("Arsenal XI: 4-2-3-1");
+  });
+
+  it("shows short relative times", () => {
+    const now = Date.parse("2026-11-08T12:00:00Z");
+    expect(relativeTime("2026-11-08T11:59:40Z", now)).toBe("now");
+    expect(relativeTime("2026-11-08T11:55:00Z", now)).toBe("5m");
+    expect(relativeTime("2026-11-08T09:00:00Z", now)).toBe("3h");
+    expect(relativeTime("2026-11-07T10:00:00Z", now)).toBe("Yesterday");
+    expect(relativeTime("2026-11-08T11:55:00", now)).toBe("5m");
+    expect(relativeTime("2026-11-08T12:55:00+01:00", now)).toBe("5m");
   });
 });

@@ -308,6 +308,8 @@ class TaskOrchestrationService:
             TaskQuestion.task_id == task.id, TaskQuestion.asking_run_id == task.current_run_id,
             TaskQuestion.state == "asked",
         ).order_by(TaskQuestion.asked_at.desc()).limit(1))).scalar_one_or_none()
+        if question is not None and question.owner_only:
+            return  # waits for the owner; the voice and notifications carry it
         kind = "question" if question else "failure" if task.status in UNSUCCESSFUL_TASK_STATUSES else None
         if kind is None:
             return

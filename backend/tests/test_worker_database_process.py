@@ -88,7 +88,7 @@ async def test_worker_process_clarification_and_stale_claim(monkeypatch):
     rejected = await call_worker_bridge(replace(context, claim_token="stale"), [("task_history", {})])
     assert rejected[0]["isError"] and rejected[0]["structuredContent"]["error"] != "OperationalError"
     question = (await call_worker_bridge(context, [("task_question", {
-        "question": "Which dish?", "operation_key": "process-question"})]))[0]
+        "questions": [{"question": "Which dish?"}], "operation_key": "process-question"})]))[0]
     assert not question["isError"], question
     assert (await task_service.get_task(task.task.id)).task.status == "waiting_for_input"
     await worker_coordinator.release_claim(worker.worker_id, context.attempt_id,

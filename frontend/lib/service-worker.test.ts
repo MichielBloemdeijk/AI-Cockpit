@@ -93,4 +93,32 @@ describe("Jarvis service worker", () => {
       },
     });
   });
+
+  it("offers one-tap answers for a one-choice question and answers without opening the app", async () => {
+    const { listeners, showNotification, openWindow } = loadWorker();
+    const payload = { task_id: "task-1", question_id: "question-1", delivery_id: "delivery-3", options: ["Personal", "Work", "Both"] };
+    let work: Promise<unknown> = Promise.resolve();
+    listeners.push({ data: { json: () => payload }, waitUntil: (promise: Promise<unknown>) => { work = promise; } });
+    await work;
+    expect(showNotification).toHaveBeenCalledWith("Jarvis update", expect.objectContaining({
+      actions: [{ action: "answer:0", title: "Personal" }, { action: "answer:1", title: "Work" }],
+    }));
+
+    const fetch = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal("fetch", fetch);
+    listeners.notificationclick({ action: "answer:1", notification: { close: vi.fn(), data: payload },
+      waitUntil: (promise: Promise<unknown>) => { work = promise; } });
+    await work;
+    expect(fetch).toHaveBeenCalledWith("/api/tasks/task-1/questions/question-1/answer", expect.objectContaining({
+      method: "POST", body: JSON.stringify({ answer: "Work", idempotency_key: "notification:delivery-3" }),
+    }));
+    expect(openWindow).not.toHaveBeenCalled();
+
+    fetch.mockResolvedValueOnce({ ok: false });
+    listeners.notificationclick({ action: "answer:0", notification: { close: vi.fn(), data: { ...payload, url: "/tasks/task-1?question=question-1" } },
+      waitUntil: (promise: Promise<unknown>) => { work = promise; } });
+    await work;
+    expect(openWindow).toHaveBeenCalledWith("https://jarvis.test/tasks/task-1?question=question-1");
+    vi.unstubAllGlobals();
+  });
 });

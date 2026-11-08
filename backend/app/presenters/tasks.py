@@ -11,6 +11,7 @@ def present_task_summary(task: Task, queue_position: int | None) -> TaskSummaryV
         origin_conversation_id=task.origin_conversation_id,
         origin_turn_id=task.origin_turn_id,
         goal=task.goal,
+        title=task.title,
         execution_kind=task.execution_kind,
         status=task.status,
         status_reason=task.status_reason,

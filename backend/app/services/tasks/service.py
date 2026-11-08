@@ -64,6 +64,8 @@ from app.timestamps import utc_now
 
 
 GENERIC_REMINDER_TEXT = "This is your reminder."
+# Workflows whose questions only the owner answers: building is the owner's call.
+OWNER_WORKFLOWS = frozenset({"build_app"})
 
 
 def execution_attempt_outcome(detail, run_id: str, attempt_id: str) -> str | None:
@@ -94,6 +96,24 @@ def workflow_attempt_outcome(detail, run_id: str, attempt_id: str) -> str | None
 def _fingerprint(value: dict[str, Any]) -> str:
     payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return sha256(payload.encode("utf-8")).hexdigest()
+
+
+_RUN_SPECIFIC = {"result", "resolved_tools"}
+
+
+def _steerable(current: TaskExecutionRun, waiting: TaskExecutionRun) -> bool:
+    """A waiting message the running run can take in: same execution request, no other result."""
+    config, request = current.configuration_json or {}, waiting.configuration_json or {}
+    return (waiting.execution_kind == current.execution_kind
+            and {key: value for key, value in request.items() if key not in _RUN_SPECIFIC}
+            == {key: value for key, value in config.items() if key not in _RUN_SPECIFIC}
+            and request.get("result") in (None, config.get("result")))
+
+
+def _question_of(turn: TaskTurn) -> str | None:
+    prefix = "question-answer:"
+    identity = turn.request_identity or ""
+    return identity.removeprefix(prefix) if turn.origin == "question_answer" and identity.startswith(prefix) else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,8 +308,10 @@ class TaskService:
         notification_intent: str | None = None,
         notification_reason: str | None = None,
         notification_authority: dict | None = None,
+        title: str | None = None,
     ) -> TaskSnapshot:
         normalized_goal = " ".join(goal.split()).strip()
+        normalized_title = " ".join((title or "").split())[:120] or None
         if not normalized_goal:
             raise ValueError("Task goal cannot be empty")
         normalized_kind = execution_kind.strip().casefold()
@@ -327,6 +349,7 @@ class TaskService:
                 origin_turn_id=origin_turn_id,
                 importance=importance,
                 presentation_policy=normalized_policy,
+                title=normalized_title,
             )
             task = await lifecycle.lock_task(session, task.id)
             prior_dispatch = (await session.execute(select(TaskEvent).where(TaskEvent.idempotency_key == f"task.dispatch:{idempotency_key}"))).scalar_one_or_none()
@@ -387,7 +410,12 @@ class TaskService:
             )
             await lifecycle.assign_worker_eligibility(session, task, idempotency_key=f"task.waiting-for-worker:{task.id}")
             await session.refresh(task)
-            return TaskSnapshot(task=task, queue_position=await self._queue_position(session, task))
+            snapshot = TaskSnapshot(task=task, queue_position=await self._queue_position(session, task))
+        if snapshot.task.title is None:
+            # Named after commit, so the stored task is there to receive it.
+            from app.services.tasks.titles import task_title_service
+            task_title_service.schedule(snapshot.task.id, normalized_goal)
+        return snapshot
 
     @timed("capture_binding_and_result_allocation")
     async def _bind_required_capture(self, session, task, run, attempt, collection, normalized_goal):
@@ -852,7 +880,8 @@ class TaskService:
                 for task in tasks
             ]
 
-    async def get_task(self, task_id: str) -> TaskDetailSnapshot | None:
+    async def get_task(self, task_id: str, *, events_after: int = 0) -> TaskDetailSnapshot | None:
+        """The task's full state; `events_after` limits events to those after a known sequence."""
         async with session_scope() as session:
             repo = TaskRepository(session)
             task = await repo.get_task(task_id)
@@ -885,7 +914,7 @@ class TaskService:
             )).scalars().all())
             events = tuple((await session.execute(
                 select(TaskEvent)
-                .where(TaskEvent.task_id == task_id)
+                .where(TaskEvent.task_id == task_id, TaskEvent.sequence > events_after)
                 .order_by(TaskEvent.sequence.asc())
             )).scalars().all())
             questions = tuple((await session.execute(
@@ -989,7 +1018,8 @@ class TaskService:
             idempotency_key: str, attempt_id: str, execution_run_id: str, claim_token: str,
             native_item_id: str | None = None) -> TaskEvent:
         """Retain trailing native observations after publication; grants no writer authority."""
-        if event_type not in {"agent.native.item", "agent.native.event", "agent.native.action.started", "agent.native.subagent.item"}:
+        if event_type not in {"agent.native.item", "agent.native.item.started", "agent.native.event",
+                              "agent.native.action.started", "agent.native.subagent.item"}:
             raise ValueError("Only native observations may outlive the active writer fence")
         from app.services.harness.items import observation_payload
         payload = observation_payload(payload)
@@ -1104,16 +1134,30 @@ class TaskService:
         self,
         task_id: str,
         *,
-        question: str,
         idempotency_key: str,
+        question: str | None = None,
+        questions: list[dict[str, Any]] | None = None,
         attempt_id: str | None = None,
         execution_run_id: str | None = None,
         claim_token: str | None = None,
         permission: dict[str, Any] | None = None,
+        blocking: bool = True,
     ) -> TaskQuestion:
-        normalized = " ".join(question.split()).strip()
-        if not normalized:
+        """One free-text `question`, or a group of `questions` with optional options.
+
+        A blocking question stops the run until it is answered. A non-blocking one
+        lets the worker continue on its recommendation; the answer reaches it as a
+        message (steering), or starts the next run once this one has ended.
+        """
+        from app.services.tasks.questions import normalize_questions, render_questions
+        if (question is None) == (questions is None):
+            raise ValueError("Ask either one question or a list of questions")
+        if question is not None and not " ".join(question.split()):
             raise ValueError("Task question cannot be empty")
+        if permission and not blocking:
+            raise ValueError("A permission request stops the run until it is decided")
+        group = normalize_questions(questions if questions is not None else [{"question": question}])
+        normalized = render_questions(group)
         async with session_scope() as session:
             repo = TaskRepository(session)
             task = await lifecycle.lock_task(session, task_id)
@@ -1123,7 +1167,8 @@ class TaskService:
                 question_id = str((existing.payload_json or {}).get("question_id") or "")
                 saved = await session.get(TaskQuestion, question_id)
                 if saved is not None:
-                    if saved.question != normalized or saved.permission_json != permission:
+                    if (saved.question != normalized or saved.permission_json != permission
+                            or (saved.questions_json or group) != group or saved.blocking != blocking):
                         raise ValueError("Question operation key conflicts with an earlier question")
                     if attempt_id is not None:
                         prior_attempt = await session.get(TaskAttempt, attempt_id)
@@ -1138,14 +1183,20 @@ class TaskService:
             )
             if task.status not in WAITING_TO_RUN_STATUSES | {TaskStatus.running}:
                 raise ValueError(f"Task in {task.status} cannot ask a question")
+            run = await lifecycle.current_run(session, task)
+            workflow = ((run.configuration_json or {}).get("workflow") or {}) if run else {}
             question_row = TaskQuestion(
                 id=str(uuid4()),
                 task_id=task.id,
                 asking_run_id=task.current_run_id,
                 asked_attempt_id=task.current_attempt_id,
                 question=normalized,
+                questions_json=group,
+                # Offered choices are the owner's preferences, and building is the owner's call.
+                owner_only=any("options" in item for item in group) or workflow.get("id") in OWNER_WORKFLOWS,
                 state="asked",
                 permission_json=permission,
+                blocking=blocking,
             )
             session.add(question_row)
             await session.flush()
@@ -1153,14 +1204,16 @@ class TaskService:
                 task_id=task.id,
                 attempt_id=task.current_attempt_id,
                 event_type="task.requires_input",
-                payload_json={"question_id": question_row.id, "question": normalized,
+                payload_json={"question_id": question_row.id, "question": normalized, "questions": group,
+                    "blocking": blocking,
                     **({"permission": permission, "human_only": True} if permission else {})},
                 idempotency_key=event_key,
             )
             question_row.source_task_event_id = event.id
-            now = utc_now()
-            lifecycle.wait_for_input(task, await lifecycle.current_run(session, task), now=now)
-            await lifecycle.end_current_attempt(session, task, reason="waiting_for_input", now=now)
+            if blocking:
+                now = utc_now()
+                lifecycle.wait_for_input(task, await lifecycle.current_run(session, task), now=now)
+                await lifecycle.end_current_attempt(session, task, reason="waiting_for_input", now=now)
             await session.flush()
             saved_question = question_row
         return saved_question
@@ -1170,77 +1223,177 @@ class TaskService:
         task_id: str,
         question_id: str,
         *,
-        answer: str,
         idempotency_key: str,
+        answer: str | None = None,
+        answers: list[dict[str, Any]] | None = None,
         decision_authority: DecisionAuthority | None = None,
     ) -> TaskSnapshot:
-        normalized = " ".join(answer.split()).strip()
-        if not normalized:
+        """Free text (voice, typing, orchestration) or the chosen options per question.
+
+        A blocking answer resumes the waiting run. A non-blocking answer reaches the
+        worker the way a message does: into the running turn, or as the next run.
+        """
+        from app.services.tasks.questions import match_text_answer, resolve_answers
+        if (answer is None) == (answers is None):
+            raise ValueError("Answer with either text or chosen options")
+        normalized = " ".join((answer or "").split()).strip()
+        if answer is not None and not normalized:
             raise ValueError("Task answer cannot be empty")
+        message: str | None = None
         async with session_scope() as session:
             repo = TaskRepository(session)
             task = await lifecycle.lock_task(session, task_id)
             if decision_authority is not None and idempotency_key != decision_authority.idempotency_key:
                 raise ValueError("Background idempotency identity is backend-owned")
             await begin_action(session, decision_authority, action="answer", task_id=task_id, arguments={
-                "question_id": question_id, "answer": normalized,
+                "question_id": question_id, "answer": normalized, **({"answers": answers} if answers is not None else {}),
             })
             event_key = f"task.answer:{task_id}:{question_id}:{idempotency_key}"
+            question = await session.get(TaskQuestion, question_id)
+            if question is None or question.task_id != task_id:
+                raise ValueError("Task question not found")
             if await self._event_by_key(session, event_key) is None:
-                question = await session.get(TaskQuestion, question_id)
-                if question is None or question.task_id != task_id:
-                    raise ValueError("Task question not found")
                 if question.permission_json and decision_authority is not None:
                     raise ValueError("Permission requests require an explicit human decision")
+                if question.owner_only and decision_authority is not None:
+                    raise ValueError("This question is for the owner to answer")
+                group = question.questions_json or [{"question": question.question}]
+                if answers is not None:
+                    if question.permission_json:
+                        raise ValueError("Permission answer must be approve or deny")
+                    normalized, choices = resolve_answers(group, answers)
+                else:
+                    choices = match_text_answer(group, normalized)
                 if question.permission_json and normalized.casefold() not in {"approve", "deny"}:
                     raise ValueError("Permission answer must be approve or deny")
                 if question.state != "asked" or question.answered_at is not None:
                     raise ValueError("Task question has already been answered")
-                if task.status != TaskStatus.waiting_for_input:
-                    raise ValueError(f"Task in {task.status} is not waiting for input")
-                run = await self._current_or_initial_run(session, task)
-                previous = await lifecycle.current_attempt(session, task)
-                attempt = await lifecycle.create_attempt(
-                    session, task, run, parent=previous, resume_reason="question_answered",
-                    checkpoint=lifecycle.inherited_checkpoint(previous),
-                )
-                now = utc_now()
-                question.answer = normalized
-                question.state = "answered"
-                question.answered_at = now
-                question.answered_attempt_id = attempt.id
-                task.control_revision += 1
-                question.resolution_revision = task.control_revision
-                lifecycle.requeue(task, run, now=now)
-                next_sequence = int((await session.execute(
-                    select(func.max(TaskTurn.sequence)).where(TaskTurn.task_id == task.id)
-                )).scalar_one_or_none() or 0) + 1
-                session.add(TaskTurn(
-                    id=str(uuid4()),
-                    task_id=task.id,
-                    sequence=next_sequence,
-                    role="user",
-                    content=normalized,
-                    origin="question_answer",
-                    request_identity=idempotency_key,
-                    input_fingerprint=_fingerprint({"answer": normalized, "question_id": question.id}),
-                    execution_run_id=task.current_run_id,
-                    question_id=question.id,
-                ))
-                await repo.append_event(
-                    task_id=task.id,
-                    attempt_id=attempt.id,
-                    event_type="task.question.answered",
-                    payload_json={
-                        "question_id": question.id,
-                        "answer": normalized,
-                        "attempt_number": attempt.attempt_number,
-                    },
-                    idempotency_key=event_key,
-                )
-                await lifecycle.assign_worker_eligibility(session, task, idempotency_key=f"task.answer-waiting-for-worker:{event_key}")
+                if question.blocking:
+                    await self._resume_with_answer(session, task, question, normalized, choices,
+                                                   idempotency_key=idempotency_key, event_key=event_key)
+                else:
+                    question.answer, question.answer_json = normalized, choices
+                    question.state, question.answered_at = "answered", utc_now()
+                    await repo.append_event(
+                        task_id=task.id, attempt_id=task.current_attempt_id, event_type="task.question.answered",
+                        payload_json={"question_id": question.id, "answer": normalized, "answers": choices,
+                                      "blocking": False},
+                        idempotency_key=event_key,
+                    )
+            if not question.blocking:
+                # A replay re-admits the message too, in case the first call stopped in between.
+                message = f"Answer to your question ({question.question}): {question.answer}"
             await session.flush()
-            return TaskSnapshot(task=task, queue_position=await self._queue_position(session, task))
+            snapshot = TaskSnapshot(task=task, queue_position=await self._queue_position(session, task))
+        if message is None:
+            return snapshot
+        admission = await self.continue_task(task_id, content=message, origin="question_answer",
+                                             idempotency_key=f"question-answer:{question_id}")
+        return TaskSnapshot(task=admission.task, queue_position=admission.queue_position)
+
+    async def _resume_with_answer(self, session: AsyncSession, task: Task, question: TaskQuestion, normalized: str,
+                                  choices: list[dict[str, Any]], *, idempotency_key: str, event_key: str) -> None:
+        if task.status != TaskStatus.waiting_for_input:
+            raise ValueError(f"Task in {task.status} is not waiting for input")
+        run = await self._current_or_initial_run(session, task)
+        previous = await lifecycle.current_attempt(session, task)
+        attempt = await lifecycle.create_attempt(
+            session, task, run, parent=previous, resume_reason="question_answered",
+            checkpoint=lifecycle.inherited_checkpoint(previous),
+        )
+        now = utc_now()
+        question.answer = normalized
+        question.answer_json = choices
+        question.state = "answered"
+        question.answered_at = now
+        question.answered_attempt_id = attempt.id
+        task.control_revision += 1
+        question.resolution_revision = task.control_revision
+        lifecycle.requeue(task, run, now=now)
+        next_sequence = int((await session.execute(
+            select(func.max(TaskTurn.sequence)).where(TaskTurn.task_id == task.id)
+        )).scalar_one_or_none() or 0) + 1
+        session.add(TaskTurn(
+            id=str(uuid4()),
+            task_id=task.id,
+            sequence=next_sequence,
+            role="user",
+            content=normalized,
+            origin="question_answer",
+            request_identity=idempotency_key,
+            input_fingerprint=_fingerprint({"answer": normalized, "question_id": question.id}),
+            execution_run_id=task.current_run_id,
+            question_id=question.id,
+        ))
+        await TaskRepository(session).append_event(
+            task_id=task.id,
+            attempt_id=attempt.id,
+            event_type="task.question.answered",
+            payload_json={
+                "question_id": question.id,
+                "answer": normalized,
+                "answers": choices,
+                "attempt_number": attempt.attempt_number,
+            },
+            idempotency_key=event_key,
+        )
+        await lifecycle.assign_worker_eligibility(session, task, idempotency_key=f"task.answer-waiting-for-worker:{event_key}")
+
+    async def steerable_turns(self, task_id: str, *, attempt_id: str, execution_run_id: str,
+                              claim_token: str) -> list[TaskTurn]:
+        """Messages waiting behind the running run that it can take in, oldest first.
+
+        A message with a different execution request (another result, other tools)
+        or required screen context needs its own run; it and everything after it wait.
+        """
+        async with session_scope() as session:
+            # Polled while a turn runs: take the write lock only when a message waits.
+            if (await session.execute(select(TaskExecutionRun.id).where(TaskExecutionRun.task_id == task_id,
+                    TaskExecutionRun.status == RunStatus.pending).limit(1))).scalar_one_or_none() is None:
+                return []
+            task = await lifecycle.lock_task(session, task_id)
+            await lifecycle.assert_fence(session, task, attempt_id=attempt_id,
+                                         execution_run_id=execution_run_id, claim_token=claim_token)
+            current = await session.get(TaskExecutionRun, execution_run_id)
+            if current is None or task.status != TaskStatus.running:
+                return []
+            waiting = (await session.execute(select(TaskExecutionRun).where(
+                TaskExecutionRun.task_id == task_id, TaskExecutionRun.status == RunStatus.pending,
+            ).order_by(TaskExecutionRun.ordinal.asc()))).scalars().all()
+            turns: list[TaskTurn] = []
+            for run in waiting:
+                context = (await session.execute(select(TaskContextRequest.id).where(
+                    TaskContextRequest.execution_run_id == run.id).limit(1))).scalar_one_or_none()
+                turn = await session.get(TaskTurn, run.input_turn_id)
+                if context is not None or turn is None or not _steerable(current, run):
+                    break
+                turns.append(turn)
+            return turns
+
+    async def record_steered(self, task_id: str, turn_id: str, *, attempt_id: str, execution_run_id: str,
+                             claim_token: str, harness: str) -> None:
+        """The running turn took in a waiting message: it becomes part of this run."""
+        async with session_scope() as session:
+            task = await lifecycle.lock_task(session, task_id)
+            await lifecycle.assert_fence(session, task, attempt_id=attempt_id,
+                                         execution_run_id=execution_run_id, claim_token=claim_token)
+            turn = await session.get(TaskTurn, turn_id)
+            if turn is None or turn.task_id != task_id:
+                raise ValueError("Task turn not found")
+            if turn.execution_run_id == execution_run_id:
+                return
+            waiting = await session.get(TaskExecutionRun, turn.execution_run_id) if turn.execution_run_id else None
+            if waiting is None or waiting.status != RunStatus.pending or waiting.input_turn_id != turn.id:
+                raise ValueError("Task turn is no longer waiting for this run")
+            turn.execution_run_id = execution_run_id
+            await session.delete(waiting)
+            await TaskRepository(session).append_event(
+                task_id=task.id, attempt_id=attempt_id, execution_run_id=execution_run_id,
+                event_type="task.turn.steered",
+                payload_json={"turn_id": turn.id, "origin": turn.origin, "question_id": _question_of(turn),
+                              "harness": harness},
+                idempotency_key=f"task.turn.steered:{turn.id}",
+            )
 
     async def publish_progress(
         self,

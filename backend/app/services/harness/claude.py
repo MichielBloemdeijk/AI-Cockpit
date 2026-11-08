@@ -22,8 +22,10 @@ from app.services.harness.types import (
     Emit,
     HarnessEvent,
     ItemCompleted,
+    ItemStarted,
     QuotaReport,
     Signal,
+    Steered,
     SubagentItem,
     ToolServer,
     TurnEnded,
@@ -197,6 +199,21 @@ def native_item(use: dict[str, Any], content: Any, failed: bool | None) -> dict[
     return base | {"type": "skill" if name == "Skill" else "toolCall", "tool": name, "arguments": use["input"], "result": text}
 
 
+def started_item(use: dict[str, Any]) -> dict[str, Any]:
+    """A Claude tool call that just began, in the stored item vocabulary."""
+    item = native_item(use, "", None) | {"status": "inProgress"}
+    item.pop("result", None)
+    return item
+
+
+def user_text(content: Any) -> str:
+    """The text of an echoed user message; tool results have none."""
+    if isinstance(content, str):
+        return content
+    return "".join(str(getattr(block, "text", "")) for block in content
+                   if type(block).__name__ == "TextBlock")
+
+
 def usage_report(result: Any) -> dict[str, Any] | None:
     """Whole-tree usage, including the helper models a search runs on."""
     models = result.model_usage or {}
@@ -219,6 +236,8 @@ class Translator:
         self.uses: dict[str, dict[str, Any]] = {}
         self.denial: str | None = None
         self.resets_at: int | None = None
+        # Messages sent into the running turn, by text; the CLI echoes each one as it takes it in.
+        self.steering: dict[str, str] = {}
 
     def _item(self, item: dict[str, Any], parent: str | None) -> HarnessEvent:
         return SubagentItem(parent, None, item) if parent else ItemCompleted(item)
@@ -244,12 +263,17 @@ class Translator:
                 identity = f"{message.uuid or message.message_id}:{index}"
                 if isinstance(block, ToolUseBlock):
                     self.uses[block.id] = {"id": block.id, "name": block.name, "input": block.input, "parent": parent}
+                    # Subagents already have a durable start from the pre-tool hook.
+                    if parent is None and block.name not in {"Agent", "Task"}:
+                        events.append(ItemStarted(started_item(self.uses[block.id])))
                 elif isinstance(block, ThinkingBlock) and block.thinking.strip():
                     events.append(self._item({"type": "reasoning", "id": identity, "summary": [block.thinking]}, parent))
                 elif isinstance(block, TextBlock) and block.text.strip():
                     if parent is None:
                         events.append(AssistantText(block.text.strip()))
                     events.append(self._item({"type": "agentMessage", "id": identity, "text": block.text.strip()}, parent))
+        elif isinstance(message, UserMessage) and (key := self.steering.pop(user_text(message.content), None)):
+            events.append(Steered(key))
         elif isinstance(message, UserMessage) and isinstance(message.content, list):
             for block in message.content:
                 if isinstance(block, ToolResultBlock) and block.tool_use_id in self.uses:
@@ -303,6 +327,7 @@ class ClaudeSession:
         self.turn_id = ""
         self.client: Any = None
         self.pump: asyncio.Task | None = None
+        self.translator: Translator | None = None
         self.builtin = builtin_tools(request.resolved)
         self.allowed = frozenset(self.builtin + [mcp_tool(request.server.name, tool) for tool in request.server.tools]
                                  + (["Task"] if "Agent" in self.builtin else []))
@@ -346,6 +371,8 @@ class ClaudeSession:
         self.client = ClaudeSDKClient(options=base_options(request.profile, request.workspace, route=request.route,
             instructions=instructions, model=model, server=request.server, tools=self.builtin, effort=effort,
             plugins=plugins, skills=skills, forward_subagent_text=True,
+            # Echoes each user message as the CLI takes it in: proof a steering message arrived.
+            extra_args={"replay-user-messages": None},
             hooks={"PreToolUse": [HookMatcher(hooks=[self._before_tool])]},
             resume=resume, session_id=None if resume else self.thread_id))
         await self.client.connect()
@@ -356,12 +383,21 @@ class ClaudeSession:
 
     async def start_turn(self, prompt: str, *, effort: str) -> str:
         self.turn_id = str(uuid4())
+        self.translator = Translator(thread_id=self.thread_id, allowed=self.allowed)
         await self.client.query(prompt)
         self.pump = asyncio.create_task(self._pump())
         return self.turn_id
 
+    async def steer(self, key: str, text: str) -> None:
+        # The CLI queues a message sent during a turn into it, at the next step.
+        if self.translator is None:
+            raise RuntimeError("No turn is running")
+        self.translator.steering[text] = key
+        await self.client.query(text)
+
     async def _pump(self) -> None:
-        translator = Translator(thread_id=self.thread_id, allowed=self.allowed)
+        translator = self.translator
+        assert translator is not None
         try:
             ended = False
             async for message in self.client.receive_response():

@@ -328,6 +328,7 @@ class RestrictedBrainGateway:
                 )
             snapshot = await task_service.dispatch(
                 goal=goal,
+                title=arguments.get("title") if isinstance(arguments.get("title"), str) else None,
                 origin_surface="jarvis",
                 execution_config=arguments.get("execution_preferences"),
                 result_request=arguments.get("result"),

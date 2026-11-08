@@ -59,9 +59,24 @@ def _result(payload: dict[str, Any], *, error: bool = False) -> dict[str, Any]:
 
 def _terminal_tools() -> list[dict[str, Any]]:
     return [
-    {"name": "task_question", "description": "Ask one material clarification and checkpoint this run. Stop tools after success.",
-     "inputSchema": {"type": "object", "properties": {"question": {"type": "string"}, "operation_key": {"type": "string"}},
-                     "required": ["question", "operation_key"], "additionalProperties": False}},
+    {"name": "task_question", "description": (
+        "Ask the owner what you cannot decide yourself. Ask everything you need at once (up to 4 questions). "
+        "Offer 2-4 options when the answer is a choice, your recommended option first; the owner can always "
+        "answer in their own words. A blocking question (the default) checkpoints the run: stop tools after "
+        "success. With blocking false you continue on your recommended option; the answer arrives later as a "
+        "message, and you adjust your work to it."),
+     "inputSchema": {"type": "object", "properties": {
+         "questions": {"type": "array", "minItems": 1, "maxItems": 4, "items": {"type": "object", "properties": {
+             "question": {"type": "string"},
+             "header": {"type": "string", "description": "A label of at most a few words, shown when there are several questions."},
+             "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {"type": "object", "properties": {
+                 "label": {"type": "string"}, "description": {"type": "string"}},
+                 "required": ["label"], "additionalProperties": False}},
+             "multi_select": {"type": "boolean"}},
+             "required": ["question"], "additionalProperties": False}},
+         "blocking": {"type": "boolean", "description": "False when you can sensibly continue on your recommendation."},
+         "operation_key": {"type": "string"}},
+         "required": ["questions", "operation_key"], "additionalProperties": False}},
     {"name": "task_finish", "description": "Answer a question without revising a result, or report failure. Stop tools after success.",
      "inputSchema": {"type": "object", "properties": {"summary": {"type": "string"}, "status": {"type": "string", "enum": ["completed", "failed"]}, "operation_key": {"type": "string"}},
                      "required": ["summary", "status", "operation_key"], "additionalProperties": False}},
@@ -242,16 +257,22 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
         args.command_mode = "trusted"
         return await call_project_tool(name, arguments, args)
     if name in {"task_question", "task_finish"}:
-        expected = {"question", "operation_key"} if name == "task_question" else {"summary", "status", "operation_key"}
-        if set(arguments) != expected or any(not isinstance(value, str) or not value.strip() for value in arguments.values()):
+        blocking = arguments.pop("blocking", True) if name == "task_question" else True
+        expected = {"questions", "operation_key"} if name == "task_question" else {"summary", "status", "operation_key"}
+        if not isinstance(blocking, bool) or set(arguments) != expected or any(
+                not isinstance(value, str) or not value.strip()
+                for field, value in arguments.items() if field != "questions"):
             raise ValueError("Question/finish arguments are invalid")
         key = arguments["operation_key"]
         if len(key) > 100:
             raise ValueError("Operation key is too long")
         fence = dict(attempt_id=args.attempt_id, execution_run_id=args.run_id, claim_token=args.claim_token)
         if name == "task_question":
-            question = await task_service.ask_question(args.task_id, question=arguments["question"],
-                idempotency_key=f"workflow:{args.run_id}:{key}", **fence)
+            question = await task_service.ask_question(args.task_id, questions=arguments["questions"],
+                blocking=blocking, idempotency_key=f"workflow:{args.run_id}:{key}", **fence)
+            if not blocking:
+                return {"status": "asked", "question_id": question.id,
+                        "next": "Continue on your recommended option; adjust when the answer arrives."}
             return {"status": "waiting_for_input", "question_id": question.id}
         if not workflow_schema and arguments["status"] == "completed":
             async with session_scope() as session:

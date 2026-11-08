@@ -7,9 +7,9 @@ const groups: [NativeToolGroup, string][] = [
   ["native.subagents", "Subagents"], ["native.skills", "Approved skills"],
 ];
 
-export function TaskToolOverrides({ value, onChange }: { value?: ToolOverrides; onChange: (value: ToolOverrides) => void }) {
-  return <details className="mt-3 text-xs text-zinc-400">
-    <summary className="cursor-pointer">Tool choices for this task</summary>
+export function TaskToolOverrides({ value, onChange, className = "" }: { value?: ToolOverrides; onChange: (value: ToolOverrides) => void; className?: string }) {
+  return <details className={`text-xs text-zinc-400 open:basis-full ${className}`}>
+    <summary className="cursor-pointer hover:text-zinc-300">Tools for this task</summary>
     <p className="mt-2">Inherit the workflow defaults, or choose tools for the next run. Globally disabled tools remain unavailable.</p>
     <div className="mt-2 grid gap-2 sm:grid-cols-2">{groups.map(([id, label]) => <label key={id} className="flex items-center justify-between gap-3">
       {label}<select aria-label={label} className="rounded border border-zinc-700 bg-zinc-950 p-1"

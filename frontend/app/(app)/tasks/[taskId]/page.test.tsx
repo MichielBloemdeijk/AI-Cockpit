@@ -21,7 +21,6 @@ vi.mock("@/lib/api/jarvis", () => api);
 vi.mock("@/lib/api/knowledge", () => api);
 vi.mock("@/lib/api/push", () => api);
 vi.mock("@/lib/api/tasks", () => api);
-vi.mock("@/components/ChatMessage", () => ({ ChatMessage: () => null }));
 vi.mock("next/link", () => ({
   default: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
     <a href={String(href)} {...props}>{children}</a>
@@ -65,6 +64,37 @@ it("shows exact connector arguments and submits an explicit human decision", asy
   container.remove();
 });
 
+it("answers a one-choice question with one tap and a group with chosen options", async () => {
+  const asked = (questions: unknown[]) => ({ ...retainedTask, status: "waiting_for_input", questions: [{
+    id: "question-1", state: "asked", question: "text", owner_only: true, source_task_event_id: "event-q", questions,
+  }] });
+  api.answerTaskQuestion.mockResolvedValue({});
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const button = (label: string) => Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.startsWith(label))!;
+
+  api.getTask.mockResolvedValue(asked([{ question: "Which account?", options: [{ label: "Personal" }, { label: "Work" }] }]));
+  await act(async () => { root.render(<Suspense fallback={null}><TaskDetailPage params={Promise.resolve({ taskId: "task-1" })} /></Suspense>); });
+  await act(async () => { button("Work").click(); });
+  expect(api.answerTaskQuestion).toHaveBeenLastCalledWith("task-1", "question-1", [{ selected: ["Work"] }]);
+  await act(async () => { root.unmount(); });
+
+  const again = createRoot(container);
+  api.getTask.mockResolvedValue(asked([
+    { question: "Which account?", header: "Account", options: [{ label: "Personal" }, { label: "Work" }] },
+    { question: "Which folders?", header: "Folders", options: [{ label: "Inbox" }, { label: "Sent" }], multi_select: true },
+  ]));
+  await act(async () => { again.render(<Suspense fallback={null}><TaskDetailPage params={Promise.resolve({ taskId: "task-1" })} /></Suspense>); });
+  await act(async () => { button("Personal").click(); });
+  await act(async () => { button("Inbox").click(); });
+  await act(async () => { button("Sent").click(); });
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Answer task question"]')!.click(); });
+  expect(api.answerTaskQuestion).toHaveBeenLastCalledWith("task-1", "question-1", [{ selected: ["Personal"] }, { selected: ["Inbox", "Sent"] }]);
+  await act(async () => { again.unmount(); });
+  container.remove();
+});
+
 it("reopens retained task history without starting another execution", async () => {
   api.getTask.mockResolvedValue(retainedTask);
   const params = Promise.resolve({ taskId: "task-1" });
@@ -83,7 +113,7 @@ it("reopens retained task history without starting another execution", async () 
   }
 
   expect(api.getTask).toHaveBeenCalledTimes(2);
-  expect(api.getTask).toHaveBeenCalledWith("task-1");
+  expect(api.getTask).toHaveBeenCalledWith("task-1", 0);
   expect(api.continueTask).not.toHaveBeenCalled();
   expect(api.controlTask).not.toHaveBeenCalled();
 });
@@ -185,7 +215,7 @@ it.each(["answer", "update", "new"] as const)("submits explicit %s association w
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "Follow-up");
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  const send = Array.from(container.querySelectorAll("button")).find(button => button.textContent === "Send")!;
+  const send = container.querySelector<HTMLButtonElement>('button[aria-label="Send follow-up"]')!;
   await act(async () => { send.click(); });
   expect(api.continueTask).toHaveBeenCalledWith("task-1", "Follow-up", mode === "new" ? { mode: "new" }
     : mode === "answer" ? { mode: "answer", result_id: "result-2" }

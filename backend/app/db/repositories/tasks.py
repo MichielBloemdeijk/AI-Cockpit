@@ -27,6 +27,7 @@ class TaskRepository:
         origin_turn_id: str | None = None,
         importance: str = "normal",
         presentation_policy: str = CRITICAL_ONLY,
+        title: str | None = None,
     ) -> Task:
         """Create a task once and return the original task on retries."""
         task_id = str(uuid4())
@@ -38,6 +39,7 @@ class TaskRepository:
                 origin_conversation_id=origin_conversation_id,
                 origin_turn_id=origin_turn_id,
                 goal=goal,
+                title=title,
                 status=TaskStatus.queued,
                 idempotency_key=idempotency_key,
                 importance=importance,

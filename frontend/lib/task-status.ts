@@ -25,3 +25,44 @@ export function taskStatusLabel(task: TaskSummary, now = Date.now()): string {
   if (isOverdueReminder(task, now)) return "overdue reminder";
   return task.status.replaceAll("_", " ");
 }
+
+/** The task's name; until one is generated, the start of its request. */
+export function taskTitle(task: Pick<TaskSummary, "title" | "goal">): string {
+  if (task.title) return task.title;
+  const goal = task.goal.trim();
+  return goal.length > 70 ? `${goal.slice(0, 69).trimEnd()}…` : goal;
+}
+
+/** The first line as plain text: summaries are often markdown. */
+function firstLine(text: string | null): string {
+  const line = (text ?? "").trim().split(/\r?\n/, 1)[0] ?? "";
+  return line.replace(/^(#+|>|[-*]|\d+\.)\s+/, "").replace(/\*\*|__|`/g, "");
+}
+
+/** One line on where the task stands: what it needs, or how it ended. */
+export function taskLine(task: TaskSummary, now = Date.now()): string {
+  switch (task.status) {
+    case "waiting_for_input": return "Waiting for your answer";
+    case "running": return task.cancellation_requested_at ? "Stopping…" : "Working…";
+    case "queued":
+    case "waiting_for_worker": return task.queue_position ? `Queued · #${task.queue_position}` : "Queued";
+    case "waiting_until": return isOverdueReminder(task, now) ? "Reminder overdue" : "Scheduled";
+    case "paused": return "Paused";
+    case "cancelled": return "Cancelled";
+    case "completed": return firstLine(task.terminal_summary) || "Done";
+    default: return firstLine(task.status_reason) || firstLine(task.terminal_summary) || "Stopped";
+  }
+}
+
+/** "now", "5m", "3h", "Yesterday", then a date. */
+export function relativeTime(iso: string, now = Date.now()): string {
+  // The API sends UTC times without a zone; read them as UTC, not local time.
+  const then = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(iso) ? iso : `${iso}Z`);
+  if (!Number.isFinite(then)) return "";
+  const minutes = Math.floor((now - then) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
+  if (minutes < 48 * 60) return "Yesterday";
+  return new Date(then).toLocaleDateString([], { day: "numeric", month: "short" });
+}

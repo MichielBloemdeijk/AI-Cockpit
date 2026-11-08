@@ -170,7 +170,6 @@ export function useConversationActions({
                   activityId: `assistant:${activeStreamRunIdRef.current}:final`,
                   runId: activeStreamRunIdRef.current,
                   role: "assistant",
-                  kind: "message",
                   content,
                   streaming: true,
                 });

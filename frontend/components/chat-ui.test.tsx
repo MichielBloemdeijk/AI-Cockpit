@@ -37,7 +37,6 @@ describe("chat UI components", () => {
           message={{
             id: "message-1",
             role: "user",
-            kind: "message",
             content: "Refactor this component",
             branchable: true,
           }}
@@ -65,7 +64,6 @@ describe("chat UI components", () => {
           message={{
             id: "assistant-markdown",
             role: "assistant",
-            kind: "message",
             content: "The app now displays:\n- **Title**: Hello World\n- **Status**: Ready",
           }}
         />

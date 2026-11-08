@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import difflib
 from hashlib import sha256
 import json
 import os
@@ -45,6 +46,13 @@ def project_tool_catalog() -> list[dict]:
               "argv": {"type": "array", "items": {"type": "string"}, "minItems": 1},
               "operation_key": {"type": "string"}}, ["argv", "operation_key"]),
     ]
+
+
+def line_changes(before: str, after: str) -> dict:
+    """Lines added and removed by a write, as `git diff --numstat` counts them."""
+    lines = list(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=0))[2:]  # no file header
+    return {"lines_added": sum(line.startswith("+") for line in lines),
+            "lines_removed": sum(line.startswith("-") for line in lines)}
 
 
 async def authorized_roots(args) -> dict[str, Path]:
@@ -211,6 +219,7 @@ async def call_project_tool(name: str, arguments: dict, args) -> dict:
     if (await authorized_roots(args)).get(target_id) != root:
         raise ValueError("Project authority changed before execution")
     if name == "project_write":
+        before = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.parent.resolve().is_relative_to(root):
             raise ValueError("Project path escaped its authorized root")
@@ -223,7 +232,8 @@ async def call_project_tool(name: str, arguments: dict, args) -> dict:
             os.replace(temp, path)
         finally:
             temp.unlink(missing_ok=True)
-        result = {"path": arguments["path"], "sha256": sha256(content.encode()).hexdigest()}
+        result = {"path": arguments["path"], "sha256": sha256(content.encode()).hexdigest(),
+                  **line_changes(before, content)}
     else:
         profile = settings.codex_profiles_path / args.task_id / "commands" / operation.id
         try:

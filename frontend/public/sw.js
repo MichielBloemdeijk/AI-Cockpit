@@ -18,13 +18,34 @@ self.addEventListener("push", (event) => {
       renotify: payload.importance === "urgent",
       badge: "/icon-192.svg",
       icon: "/icon-192.svg",
+      // A one-choice question can be answered from the notification; browsers show up to two buttons.
+      actions: payload.question_id ? (payload.options || []).slice(0, 2).map((label, index) => ({ action: `answer:${index}`, title: label })) : [],
     });
   })());
 });
 
+async function answerFromNotification(payload, label) {
+  const response = await fetch(`/api/tasks/${encodeURIComponent(payload.task_id)}/questions/${encodeURIComponent(payload.question_id)}/answer`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    // One delivery answers at most once, however often the button is pressed.
+    body: JSON.stringify({ answer: label, idempotency_key: `notification:${payload.delivery_id}` }),
+  });
+  return response.ok;
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const payload = event.notification.data || {};
+  const label = String(event.action || "").startsWith("answer:")
+    ? (payload.options || [])[Number(event.action.slice("answer:".length))] : undefined;
+  if (label) {
+    // Answered quietly; if that fails (signed out, already answered), the question opens instead.
+    event.waitUntil(answerFromNotification(payload, label).then((answered) => answered || self.clients.openWindow(
+      new URL(payload.url || `/tasks/${payload.task_id}`, self.location.origin).toString())));
+    return;
+  }
   const url = new URL(payload.url || "/jarvis", self.location.origin);
   if (payload.delivery_id) url.searchParams.set("delivery", payload.delivery_id);
   event.waitUntil((async () => {

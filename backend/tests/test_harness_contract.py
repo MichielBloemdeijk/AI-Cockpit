@@ -20,7 +20,8 @@ from app.services.harness import execution_model, harness, harness_order, route_
 from app.services.harness.claude import (ClaudeHarness, ClaudeSession, Translator, mcp_tool, native_item,
                                          runtime_environment, skill_plugin, usage_report)
 from app.services.harness.codex import CodexHarness, translate
-from app.services.harness.types import ActionStarted, AuthUnavailable, ItemCompleted, QuotaReport, SubagentItem, TurnEnded
+from app.services.harness.types import (ActionStarted, AuthUnavailable, ItemCompleted, QuotaReport, Steered,
+                                        SubagentItem, TurnEnded)
 from app.services.runtime_auth_routes import profile_revision, select_route, task_subscription_denials
 from app.services.tasks.service import task_service
 from app.services.tasks.worker import TaskWorker
@@ -30,6 +31,8 @@ TOOLS = ("task_history", "task_question", "task_finish")
 SOURCE = "https://example.com/source"
 WORK = [("message", "Looking"), ("reasoning", "Thinking it over"), ("mcp", "task_history"), ("search", "tomato"),
         ("subagent", "Check it"), ("message", "Finished: the result")]
+# The turn holds here until a message is steered into it.
+PAUSE = ("pause", None)
 
 
 def usage(tokens: int) -> dict:
@@ -43,6 +46,9 @@ def codex_native(steps, *, status="completed", error=None):
     frames = []
     for index, (kind, value) in enumerate(steps):
         item = {"id": f"i{index}"}
+        if kind == "pause":
+            frames.append(PAUSE)
+            continue
         if kind == "message":
             item |= {"type": "agentMessage", "text": value}
         elif kind == "reasoning":
@@ -53,6 +59,7 @@ def codex_native(steps, *, status="completed", error=None):
             item |= {"type": "webSearch", "query": value, "action": {"type": "search", "urls": [SOURCE]}}
         else:
             item |= {"type": "collabAgentToolCall", "prompt": value}
+        if kind in {"mcp", "search", "subagent"}:
             frames.append(("item/started", {"item": item}))
         frames.append(("item/completed", {"item": item}))
     frames.append(("thread/tokenUsage/updated", usage(80)))
@@ -70,7 +77,9 @@ def claude_native(steps, *, status="completed", error=None):
                 UserMessage(content=[ToolResultBlock(identifier, result)])]
     frames = [SystemMessage("init", {"tools": []})]
     for index, (kind, value) in enumerate(steps):
-        if kind == "message":
+        if kind == "pause":
+            frames.append(PAUSE)
+        elif kind == "message":
             frames.append(said(TextBlock(value)))
         elif kind == "reasoning":
             frames.append(said(ThinkingBlock(value, "signature")))
@@ -91,11 +100,12 @@ def claude_native(steps, *, status="completed", error=None):
 class FakeSession:
     """A real adapter translator over a scripted native stream."""
 
-    def __init__(self, identifier, frames, request, inventory=None):
+    def __init__(self, identifier, frames, request, inventory=None, *, accepts=True):
         self.identifier, self.frames, self.request = identifier, frames, request
         self.events = asyncio.Queue()
         self.thread_id, self.turn_id = "", ""
         self.inventory, self.opened, self.interrupted, self.closed = inventory, {}, False, False
+        self.accepts, self.steered, self.rest = accepts, [], []
 
     async def verify_boundary(self):
         return None
@@ -114,9 +124,29 @@ class FakeSession:
 
     async def start_turn(self, prompt, *, effort):
         self.turn_id, self.prompt = "turn", prompt
-        translator = Translator(thread_id=self.thread_id, allowed=frozenset(
+        self.translator = Translator(thread_id=self.thread_id, allowed=frozenset(
             ["Agent", "WebSearch", "WebFetch", *(mcp_tool("jarvis_task", name) for name in self.request.server.tools)]))
-        for frame in self.frames:
+        frames = list(self.frames)
+        if PAUSE in frames:
+            frames, self.rest = frames[:frames.index(PAUSE)], frames[frames.index(PAUSE) + 1:]
+        await self.play(frames)
+        return "turn"
+
+    async def steer(self, key, text):
+        """Each harness's own acceptance: Codex answers the steer call, Claude echoes the message."""
+        self.steered.append(text)
+        if self.accepts:
+            if self.identifier == "codex":
+                self.events.put_nowait(Steered(key))
+            else:
+                self.translator.steering[text] = key
+                await self.play([UserMessage(content=text)])
+        rest, self.rest = self.rest, []
+        await self.play(rest)
+
+    async def play(self, frames):
+        translator = self.translator
+        for frame in frames:
             if self.identifier == "codex":
                 method, payload = frame
                 if method == "turn/completed":
@@ -127,9 +157,8 @@ class FakeSession:
                 translated = await self.hooked(frame) + translator.translate(frame)
             for event in translated:
                 self.events.put_nowait(event)
-        if self.identifier == "codex":
+        if self.identifier == "codex" and hasattr(self, "ended") and not self.rest:
             self.events.put_nowait(TurnEnded(self.ended["status"], None, self.ended.get("denial")))
-        return "turn"
 
     async def hooked(self, frame):
         """What the real pre-tool hook records for this message."""
@@ -158,7 +187,7 @@ RENDER = {"codex": codex_native, "claude": claude_native}
 @pytest.fixture
 def scripted(monkeypatch, tmp_path):
     """Selects one harness and replaces how its host opens, nothing else."""
-    def install(identifier, frames, *, inventory=None, refuse=None):
+    def install(identifier, frames, *, inventory=None, refuse=None, accepts=True):
         sessions = []
         monkeypatch.setattr(settings, "task_harness_order", identifier)
         monkeypatch.setattr(settings, "task_command_mode", "trusted")
@@ -169,7 +198,8 @@ def scripted(monkeypatch, tmp_path):
         async def opened(self, request):
             if refuse and self.id == refuse:
                 raise AuthUnavailable("subscription_auth_unavailable")
-            sessions.append(FakeSession(self.id, frames if callable(frames) is False else frames(self.id), request, inventory))
+            sessions.append(FakeSession(self.id, frames if callable(frames) is False else frames(self.id), request,
+                                        inventory, accepts=accepts))
             return sessions[-1]
         for kind in (CodexHarness, ClaudeHarness):
             monkeypatch.setattr(kind, "open_worker", opened)
@@ -292,6 +322,68 @@ async def test_the_same_harness_resumes_its_thread(scripted, identifier, worker)
     await task_service.continue_task(detail.task.id, content="Again", origin="test", idempotency_key=f"resume-next-{identifier}")
     assert (await worker.run_once()).status == "completed"
     assert sessions[1].opened["resume"] == "thread"
+
+
+async def started(sessions):
+    while not sessions or not getattr(sessions[-1], "prompt", None):
+        await asyncio.sleep(0.05)
+
+
+@pytest.mark.parametrize("identifier", ["codex", "claude"])
+@pytest.mark.asyncio
+async def test_a_message_reaches_the_running_turn(scripted, identifier, worker):
+    from app.db.session import session_scope
+    from app.db.tables import TaskExecutionRun, TaskTurn
+    sessions = scripted(identifier, RENDER[identifier]([("message", "Looking"), PAUSE, ("message", "Done in metres")]))
+    task = await task_service.dispatch(goal="Measure it", origin_surface="test", idempotency_key=f"steer-{identifier}")
+    running = asyncio.create_task(worker.run_once())
+    await started(sessions)
+    admitted = await task_service.continue_task(task.task.id, content="Use metric units", origin="tasks_ui",
+                                                idempotency_key=f"steer-message-{identifier}")
+    assert (await asyncio.wait_for(running, 10)).status == "completed"
+    assert sessions[0].steered == ["Message from the owner while you work: Use metric units"]
+    detail = await task_service.get_task(task.task.id)
+    steered = next(event for event in detail.events if event.event_type == "task.turn.steered")
+    assert steered.payload_json["turn_id"] == admitted.turn.id and steered.payload_json["harness"] == identifier
+    assert detail.task.status == "completed" and detail.artifacts[0].content_text.endswith("Done in metres")
+    async with session_scope() as session:
+        turn = await session.get(TaskTurn, admitted.turn.id)
+        assert turn.execution_run_id == task.task.current_run_id
+        assert await session.get(TaskExecutionRun, admitted.run.id) is None
+
+
+@pytest.mark.parametrize("identifier", ["codex", "claude"])
+@pytest.mark.asyncio
+async def test_a_message_the_turn_never_took_in_becomes_the_next_run(scripted, identifier, worker):
+    sessions = scripted(identifier, RENDER[identifier]([PAUSE, ("message", "Done")]), accepts=False)
+    task = await task_service.dispatch(goal="Measure it", origin_surface="test", idempotency_key=f"late-{identifier}")
+    running = asyncio.create_task(worker.run_once())
+    await started(sessions)
+    await task_service.continue_task(task.task.id, content="Use metric units", origin="tasks_ui",
+                                     idempotency_key=f"late-message-{identifier}")
+    assert (await asyncio.wait_for(running, 10)).status == "completed"
+    detail = await task_service.get_task(task.task.id)
+    assert not any(event.event_type == "task.turn.steered" for event in detail.events)
+    assert detail.task.status == "queued"
+    sessions = scripted(identifier, RENDER[identifier]([("message", "Done")]))
+    assert (await worker.run_once()).status == "completed"
+    assert sessions[0].prompt.startswith("Use metric units")
+
+
+@pytest.mark.asyncio
+async def test_a_message_asking_for_its_own_result_waits_for_its_own_run(scripted, worker):
+    sessions = scripted("codex", codex_native([PAUSE, ("message", "Done")]))
+    task = await task_service.dispatch(goal="Measure it", origin_surface="test", idempotency_key="own-run")
+    running = asyncio.create_task(worker.run_once())
+    await started(sessions)
+    await task_service.continue_task(task.task.id, content="Now a page", origin="tasks_ui", idempotency_key="own-run-2",
+                                     execution_config={"tools": {"remove": ["native.research"]}})
+    await asyncio.sleep(0.8)
+    assert sessions[0].steered == []
+    sessions[0].accepts = False
+    await sessions[0].steer("nothing", "release the turn")
+    assert (await asyncio.wait_for(running, 10)).status == "completed"
+    assert (await task_service.get_task(task.task.id)).task.status == "queued"
 
 
 def fence_subscription(monkeypatch, tmp_path, identifier):

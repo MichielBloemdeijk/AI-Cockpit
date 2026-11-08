@@ -232,6 +232,12 @@ class CockpitApi(private val store: CredentialStore, private val client: OkHttpC
             .post(payload.toString().toRequestBody(json)).build()).close()
     }
 
+    suspend fun answerQuestion(taskId: String, questionId: String, answer: String, idempotencyKey: String) {
+        val payload = JSONObject().put("answer", answer).put("idempotency_key", idempotencyKey)
+        execute(authenticated("/api/tasks/$taskId/questions/$questionId/answer")
+            .post(payload.toString().toRequestBody(json)).build()).close()
+    }
+
     suspend fun acknowledgeDelivery(deliveryId: String, state: String = "opened") {
         val payload = JSONObject().put("state", state)
         execute(authenticated("/api/notifications/deliveries/$deliveryId/ack")

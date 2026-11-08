@@ -108,8 +108,12 @@ def _question(question: TaskQuestion) -> TaskQuestionView:
         answered_attempt_id=question.answered_attempt_id,
         source_task_event_id=question.source_task_event_id,
         question=question.question,
+        questions=question.questions_json,
+        owner_only=question.owner_only,
+        blocking=question.blocking,
         permission=question.permission_json,
         answer=question.answer,
+        answers=question.answer_json,
         state=question.state,
         asked_at=question.asked_at,
         answered_at=question.answered_at,
@@ -277,6 +281,7 @@ async def dispatch_task(request: TaskDispatchRequest) -> TaskSummaryView:
     try:
         snapshot = await task_service.dispatch(
             goal=request.goal,
+            title=request.title,
             idempotency_key=request.idempotency_key,
             origin_surface=request.origin_surface,
             origin_conversation_id=request.origin_conversation_id,
@@ -374,8 +379,8 @@ async def control_task_pool(request: TaskPoolControlRequest) -> TaskPoolControlV
 
 
 @router.get("/{task_id}", response_model=TaskDetailView)
-async def get_task(task_id: str) -> TaskDetailView:
-    snapshot = await task_service.get_task(task_id)
+async def get_task(task_id: str, events_after: int = Query(default=0, ge=0)) -> TaskDetailView:
+    snapshot = await task_service.get_task(task_id, events_after=events_after)
     if snapshot is None:
         raise HTTPException(status_code=404, detail="Task not found")
     view = _detail(snapshot)
@@ -459,6 +464,7 @@ async def answer_task_question(
             task_id,
             question_id,
             answer=request.answer,
+            answers=request.answers,
             idempotency_key=request.idempotency_key,
         )
     except ValueError as exc:

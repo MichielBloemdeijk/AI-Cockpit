@@ -21,6 +21,7 @@ class TaskSummaryView(BaseModel):
     origin_conversation_id: str | None = None
     origin_turn_id: str | None = None
     goal: str
+    title: str | None = None
     execution_kind: Literal["agent", "workflow"]
     status: str
     status_reason: str | None = None
@@ -98,8 +99,12 @@ class TaskQuestionView(BaseModel):
     answered_attempt_id: str | None = None
     source_task_event_id: str | None = None
     question: str
+    questions: list[dict] | None = None
+    owner_only: bool = False
+    blocking: bool = True
     permission: dict | None = None
     answer: str | None = None
+    answers: list[dict] | None = None
     state: str
     asked_at: datetime
     answered_at: datetime | None = None
@@ -266,6 +271,7 @@ class TaskDetailView(TaskSummaryView):
 
 class TaskDispatchRequest(BaseModel):
     goal: str = Field(min_length=1)
+    title: str | None = Field(default=None, max_length=120)
     idempotency_key: str = Field(min_length=1, max_length=255)
     origin_surface: str = Field(default="tasks_ui", min_length=1, max_length=32)
     origin_conversation_id: str | None = None
@@ -323,7 +329,9 @@ class TaskQuestionCreateRequest(TaskActionRequest):
 
 
 class TaskQuestionAnswerRequest(TaskActionRequest):
-    answer: str = Field(min_length=1)
+    """Free text, or the chosen options per question (`{selected, other}` each, in order)."""
+    answer: str | None = Field(default=None, min_length=1)
+    answers: list[dict] | None = None
 
 
 class TaskEventReplayResponse(BaseModel):

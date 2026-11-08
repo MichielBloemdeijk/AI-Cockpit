@@ -77,6 +77,20 @@ async def test_global_event_cursor_is_ordered_replayable_and_deduplicated() -> N
 
 
 @pytest.mark.asyncio
+async def test_task_detail_can_return_only_newer_events() -> None:
+    assert await worker_coordinator.activate(process_identity="events-after-worker") is not None
+    created = await task_service.dispatch(goal="Poll", origin_surface="test", idempotency_key="events-after")
+    full = await task_service.get_task(created.task.id)
+    await task_service.publish_progress(created.task.id, summary="Next step", idempotency_key="events-after-progress")
+    newer = await task_service.get_task(created.task.id, events_after=full.events[-1].sequence)
+    assert [event.event_type for event in newer.events] == ["task.progress"]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        await client.post("/api/auth/login", json={"password": ""})
+        response = await client.get(f"/api/tasks/{created.task.id}", params={"events_after": full.events[-1].sequence})
+    assert [event["event_type"] for event in response.json()["events"]] == ["task.progress"]
+
+
+@pytest.mark.asyncio
 async def test_question_answer_is_once_and_creates_new_attempt() -> None:
     created = await task_service.dispatch(
         goal="Need a choice",

@@ -76,11 +76,12 @@ def _canonical_tools() -> list[dict[str, Any]]:
         {
             "type": "function",
             "name": "dispatch_task",
-            "description": "After listening to the complete request, delegate substantial work to a durable background task and briefly confirm admission. Only goal and intent_id are required; omit optional fields unless the request needs them. When the user wants to see or keep the result, request result mode new: it becomes a page that opens when it is ready (visual by default, format document when they ask for a document or exact text). A quick answer needs no result; it stays in the task history. Never use it to change an existing result; continue that result's task instead.",
+            "description": "After listening to the complete request, delegate substantial work to a durable background task and briefly confirm admission. Give goal, a short title and intent_id; omit other optional fields unless the request needs them. When the user wants to see or keep the result, request result mode new: it becomes a page that opens when it is ready (visual by default, format document when they ask for a document or exact text). A quick answer needs no result; it stays in the task history. Never use it to change an existing result; continue that result's task instead.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "goal": {"type": "string"},
+                    "title": {"type": "string", "description": "A 2-6 word name for the task list, naming what it is about (for example: iPhone 18 vs Pixel 11)."},
                     "result": result_request_schema,
                     **execution_preferences,
                     "importance": {"type": "string", "enum": ["low", "normal", "high"]},
@@ -134,7 +135,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
         {
             "type": "function",
             "name": "answer_task_question",
-            "description": "Answer a pending question using a natural task reference. Permission questions require the user's explicit approve or deny decision about the displayed exact action; never approve them yourself.",
+            "description": "Answer a pending question using a natural task reference, with only what the user decided. When it offers options, read them briefly and pass the chosen option's exact label, or the user's own words; answer every question of a group in one text. Permission questions require the user's explicit approve or deny decision about the displayed exact action; never approve them yourself.",
             "parameters": {
                 "type": "object",
                 "properties": {"task_reference": task_reference,
@@ -152,7 +153,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
         {
             "type": "function",
             "name": "continue_task",
-            "description": "Add a follow-up to the same task. When the task has a result (a recipe, document or other record in one of the user's apps), omitting result revises that record in place (the way to edit, extend or correct an existing result). Select result mode answer for a question that changes nothing, or new for a separate additional result.",
+            "description": "Add a follow-up to the same task. While it is still working, the content reaches the agent at once, as a remark it takes into its current work; give only content then. When the task has a result (a recipe, document or other record in one of the user's apps), omitting result revises that record in place (the way to edit, extend or correct an existing result). Select result mode answer for a question that changes nothing, or new for a separate additional result.",
             "parameters": {
                 "type": "object",
                 "properties": {

@@ -10,14 +10,8 @@ export interface ChatMessage {
   activityId?: string;
   runId?: string | null;
   role: "user" | "assistant" | "system";
-  /** Chat and Jarvis messages are "message"; the other kinds are task-trace rows. */
-  kind?: "message" | "status" | "question" | "answer" | "summary" | "error";
-  label?: string;
-  title?: string;
   content: string;
   createdAt?: string | null;
-  tone?: "default" | "info" | "success" | "warning" | "error";
-  badges?: string[];
   branchable?: boolean;
   branchBlockReason?: string;
   councilData?: CouncilResponse;

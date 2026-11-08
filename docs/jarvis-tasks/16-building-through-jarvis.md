@@ -1,0 +1,362 @@
+# Building through Jarvis
+
+Status: **approved** 2026-11-08; stage 1 built the same day. Follows the [vision](../VISION.md)
+principles "modular add-ons that Jarvis builds and maintains" and "show, don't
+just tell", and the North Star's "needs no maintenance".
+
+## Goal
+
+The owner builds features (apps first, the core when needed) by talking or
+typing to Jarvis, about as well as in Codex or Claude Code today:
+
+- Jarvis works the request out with the owner first, or starts and takes
+  corrections while it works.
+- The agent can ask questions, with options, and keeps working where it can.
+  A pending question reaches the owner as a notification.
+- The owner can watch what the agent is doing without being flooded.
+- Jarvis can change its own core, rebuild, restart itself or parts of itself,
+  and roll back on its own when a change breaks it.
+
+The first real test after this plan is an email/calendar app built through
+Jarvis (the Pilot section).
+
+## Where it stands today
+
+| Need | Today | Gap |
+|---|---|---|
+| Build an app | `build_app@1`, `fix_app`, install, rollback | none for the build itself |
+| Questions | `task_question`: one free-text question; the run checkpoints and stops | no options, no multiple questions, always blocking |
+| Pending-question notification | Web Push with a deep link (`updates/notifications`) | answering from the notification itself |
+| Steering a running task | `continue_task` queues a *pending* run after the current one | a message never reaches the running agent |
+| Working it out first | the Live prompt asks one clarification when the outcome is undefined | no briefing step for build work |
+| Seeing the work | `TaskDetailScreen` polls every 3 s and lists every event as a chat message | crowded; no grouping, no change counts |
+| Secrets for apps | `grants.secrets` is in the manifest but not implemented; the function host passes on no secrets | an app can't hold a token |
+| OAuth | none | an app can't connect an account |
+| Core self-changes | trusted mode and `TASK_PROJECT_ROOTS` let a worker edit and commit this checkout | edits the live checkout; no restart path (workers die with the API); no rollback |
+| Host durability | `personal_host serve` stops everything when one service exits | no restart, no auto start after a reboot |
+
+## Workstreams
+
+Each stage lands separately, with its own tests, in the order in Stages.
+
+### A. Questions the owner can answer quickly
+
+**Question shape.** `task_question` takes 1–4 questions per call, each with:
+
+- `question`, a short `header`
+- `options`: 2–4 of `{label, description}`, optional (free text when absent);
+  the agent puts its recommendation first
+- `multi_select`; free text ("Other") is always allowed
+- `blocking`: `true` stops the run as today; `false` (default when options are
+  given) lets the agent continue on its recommended option and adjust when the
+  answer arrives (through steering, B)
+
+`TaskQuestion` gets `options_json` and `answer_json`; `answer` stays the text
+form the agent and the voice use. One call is one durable question group, so
+it's notified once.
+
+**Answering.**
+
+- Task page and phone: buttons per option, a text box for Other.
+- Voice: `answer_task_question` accepts the option label or free text. Jarvis
+  reads a question with its options briefly and only when the owner asks or
+  the question blocks.
+- Web Push: the notification carries the first question and up to two option
+  actions (the browser limit); tapping an option answers it without opening the
+  app. Other choices open the task page on the question.
+
+**Who answers.** Background orchestration may answer a worker question from
+known preferences today. Questions in build work (`build_app`, `fix_app`,
+`change_core`) are marked `owner_only`; orchestration may add context to them
+but never answers them.
+
+**Built 2026-11-08 (stage 2, blocking questions).** `task_question` takes
+`questions` (1-4, each with an optional `header`, 2-4 `options` and
+`multi_select`); `services/tasks/questions.py` checks them, renders the plain
+text the voice reads, and turns answers into text for the agent plus
+`answer_json` choices. `TaskQuestion` gained `questions_json`, `answer_json` and
+`owner_only` (set when options are offered or the workflow is `build_app`;
+orchestration skips such questions and may not answer them). The task page
+shows the open question as a card in the conversation: one tap for a single
+one-choice question, otherwise pick and Answer, always with room for the
+owner's own words. Notifications carry up to three `options` for a single
+one-choice question: Web Push shows two buttons and answers from the service
+worker; Android shows three, requires unlocking, and answers through
+`NotificationActionReceiver` (one answer per delivery). A live pilot (Claude
+worker, three options, answered on the page) resumed and finished correctly.
+Not yet tried live: answering by voice and from a real phone notification
+(the Android change needs a published app update). Non-blocking questions
+follow with steering (stage 3).
+
+### B. Working it out together, and steering
+
+**Briefing (before dispatch).** Build requests (new app, app change, core
+change) get a short briefing instead of an immediate start:
+
+1. Jarvis creates the task in a new `briefing` state with a draft brief: goal,
+   what it will build, the choices that matter, what it assumes.
+2. It asks only the 1–3 details that change the outcome, by voice or in text,
+   and updates the brief as the owner answers. The brief is visible on the task
+   page while they talk.
+3. "Go" (or an equivalent) starts it. When the owner says to start right away,
+   Jarvis starts with stated assumptions and treats later remarks as steering.
+
+The brief is the task's first turn, so the worker reads it like any request.
+Typed requests use the same tools through Jarvis text turns
+(`jarvis/daily.accept_text_turn`), so typing and voice behave the same.
+
+**Steering (while it runs).** `continue_task` on a running agent task delivers
+the message into the running turn instead of queueing a new run:
+
+- `WorkerSession` gains `steer(text)`. Claude: `client.query()` during a
+  response (the SDK queues it into the conversation). Codex: the App Server's
+  turn steering (verify against the pinned version in `codex_native`; when
+  absent, interrupt and resume the same thread with the message).
+- The message is a durable task turn first, then delivered; the worker records
+  `task.turn.steered` when the harness accepted it. A message not delivered
+  before the run ends becomes the next run's input (today's pending path), so
+  nothing is lost.
+- Answers to non-blocking questions use the same delivery.
+- `test_harness_contract.py` covers steering for both harnesses.
+
+**Built 2026-11-08 (stage 3).** A message sent while a task runs is a durable
+turn on a pending run first. The runtime polls for waiting turns (every 0.5 s)
+and steers each one the running run can take in: same execution request, no
+other result, no required screen context; anything after one that needs its
+own run waits too. `WorkerSession.steer(key, text)` delivers and the harness
+reports `Steered(key)` only once the turn took it in: Codex when `turn/steer`
+succeeds (it refuses an ended turn), Claude when the CLI echoes the message
+(`--replay-user-messages`), which a live probe showed happens at the next step
+and folds into the same turn. `task_service.record_steered` then moves the
+turn onto the running run (so recovery context includes it), deletes its
+pending run and records `task.turn.steered`. A message the turn never took in
+stays pending and becomes the next run. `task_question` takes `blocking`
+(default true; the agent sets false when it can continue on its
+recommendation); a non-blocking answer is admitted as a `question_answer`
+turn through `continue_task`, so it steers or starts the next run. Permission
+requests always block. The task page shows a steered message where the agent
+took it in, a waiting one as "Not read yet", and while the task is active the
+composer reads "Message the agent…" without result or tool options.
+
+### C. Seeing the work (live activity view)
+
+No diff viewer. A compact, live view of what the agent is doing, grouped the
+way Claude Code and Codex group it.
+
+**Grouping (`frontend/lib/task-activity.ts`).** The page groups the stored
+native items itself, because it already holds the task's events and only adds
+new ones; a backend projection can come later if voice or another client
+needs the same groups. The segments:
+
+- An agent message (a progress update, an explanation) is a visible line and
+  splits the tool calls into groups.
+- Consecutive tool items between two messages form one collapsed line, for
+  example "Ran 6 commands · edited 3 files · searched the web twice
+  · +142 −37". Expanding shows each item with a one-line summary; command output
+  and file contents only on a second expand.
+- While a group is active, only its current item is shown under the group line
+  (spinner, item summary, elapsed time). It folds into the group when done.
+- Subagents are one nested group each. Questions, answers and steering messages
+  appear inline where they happened.
+
+**Change counts.** Per group and per task: files changed and lines added and
+removed.
+
+- Core changes: `git diff --numstat` of the task's worktree against its base
+  commit, taken after each group (authoritative).
+- Apps: a numstat of the package source against the previous version.
+- Elsewhere: from `fileChange` items (Codex diffs; Claude Edit/Write inputs).
+
+**Header.** Status, current step, elapsed time, total +/− and files, tests
+passed or failed when the agent ran them, usage where known.
+
+**Live updates.** The task page fetches only new events
+(`GET /api/tasks/{id}?events_after=<sequence>`) every second while the task is
+active and every 5 s otherwise, instead of the full task every 3 s. A push
+stream can replace it later if polling isn't fast enough. The phone shows the
+same screen in its WebView. By voice, "what is it doing?" answering from the
+current group is left for stage 4.
+
+**Current step.** Both adapters record `agent.native.item.started` when a tool
+call begins (Claude: the tool-use block; Codex: `item/started` for MCP calls
+and web searches), in addition to the existing `agent.native.action.started`
+for commands, file changes and subagents. These are display records only.
+`project_write` returns `lines_added` and `lines_removed`.
+
+**Built 2026-11-08 (stage 1).** The task page reads as one conversation:
+agent messages (markdown; long ones fold), group lines without a frame that
+open to a left rule with a bullet per step, the owner's follow-ups and answers
+as message bubbles, and a one-word outcome ("Completed"; a failure adds its
+reason). Small grey lines explain a pause or a different agent: a switch to
+another agent, a subscription limit, a worker that stopped and was picked up
+again, and pause, resume or retry (with "by Jarvis" when Jarvis did it). Other
+lifecycle events, runtime progress and a plain result that the agent's messages
+already said are not shown; the raw event list was removed from the page (the
+task API still returns every event for debugging). A chat-style reply box ends
+the page. The side card shows only status, agent, importance and what needs
+attention.
+
+**Task names and the task list (2026-11-08).** Every task has a short stable
+`title`; `goal` keeps following the latest request. Jarvis's `dispatch_task`
+gives one (it knows the conversation); otherwise a small model names the task
+right after dispatch (`services/tasks/titles.py`, the chat title generator with
+a task prompt), the way Claude Code and Codex name sessions. The task page shows
+the title with status and age, and the first request opens its conversation.
+The list shows per task a status icon, the title, one plain-text line on where
+it stands (waiting for your answer, working, queued, or the start of its
+summary) and a short relative time, with a microphone for voice requests:
+tasks that need you first, then running work, then the rest by recency. Worker
+pool details sit behind "Workers ready".
+
+### D. Secrets and account connections for apps
+
+**Secret store.** `app_platform/secrets`: values encrypted with Windows DPAPI
+(current user), stored in `apps.db`. No key management.
+
+- A manifest's `grants.secrets` names the secrets an app may read.
+- The function host hands a granted secret to a function on request
+  (`secrets.get(name)` over the host bridge), never through the environment,
+  the app UI, task context or a model prompt.
+- When an app needs a secret, the worker asks a `secret` question. Its answer
+  form is a password field on the task page; the value goes straight to the
+  store, and the question records only "provided".
+- The owner can view the names, replace and delete them in Settings.
+
+**OAuth.** A platform service, so each app doesn't write its own:
+
+- The manifest declares `oauth: {provider, scopes}`. Google comes first.
+- The owner creates the Google Cloud OAuth client and enters its ID and secret
+  once (a `secret` question). Jarvis never creates accounts or clients.
+- Consent: Jarvis sends a link; the owner approves in the browser; the
+  callback on the Tailscale host stores the refresh token as a secret of that
+  app.
+- Functions call `oauth.token(provider)` and get a fresh access token; refresh
+  and revocation are handled by the platform. App status shows a connection
+  that needs signing in again.
+
+**External effects.** An app's Jarvis tool that sends or changes something
+outside Jarvis (send mail, create an event) declares `effect: external` in the
+manifest. Those tools go through the existing connector permissions
+(`connector_permissions`: allow, ask first, disabled; default ask first) and
+its uncertain-operation journal. Reads need no approval.
+
+### E. Changing the core safely: releases, restart and rollback
+
+**Principle.** Jarvis never edits or runs from the checkout the owner develops
+in. The running Jarvis runs from a release; every change, from Jarvis or from
+the owner, reaches it through the same deploy path, and every deploy can be
+undone in seconds.
+
+**Supervisor.** `personal_host` becomes a small, rarely changed supervisor:
+
+- It runs the backend (API and task pool) and the frontend as separate
+  services, restarts a crashed service with backoff, and reports a crash loop.
+- It owns deploys and rollbacks, so a restart never kills the process that
+  carries it out.
+- A Windows scheduled task starts it at logon. This also replaces the WMI
+  workaround for starting it outside a session.
+- The supervisor itself updates only on an explicit owner request (stop,
+  replace, start); everything else is updated by it.
+
+**Releases.** `releases/<commit>/` holds a built copy: a git worktree at that
+commit, the backend environment (`uv sync`, fast through the uv cache) and the
+built frontend. `releases/current` points to the active one; the last three are
+kept. Data stays in one shared `data/` folder outside the releases.
+
+**A core change (`change_core@1`).**
+
+1. The worker works in its own worktree on a branch `jarvis/<task-slug>` cut
+   from the deployed commit, and commits there. The owner's checkout is
+   untouched.
+2. It runs the checks that matter for the change (backend tests, frontend
+   types and tests, build) and reports them in the activity view.
+3. It requests a deploy through an MCP tool (`request_deploy`, with the commit
+   and which parts changed). The task waits in a `deploying` state.
+4. The owner approves the deploy (ask first, decided 2026-11-08).
+5. The supervisor builds the release, snapshots the SQLite databases
+   (`VACUUM INTO`) when the release migrates, and restarts only the changed
+   parts: the frontend alone for a frontend change, the backend (after letting
+   running tasks reach a checkpoint, up to a time limit) for a backend change.
+6. Health gate: the API's health, the task pool up, the frontend serving, the
+   Live session setup reachable (no paid call), and a few self-tests from L0.
+7. Failure within the gate or a crash loop in the first minutes: the supervisor
+   switches back to the previous release, restores the snapshot if the schema
+   changed, and records why. The owner gets a notification; the task resumes
+   (durable task recovery already handles restarts), reads the deploy outcome
+   and can fix and try again.
+8. Success: the task reports and asks whether to merge its branch into the
+   development branch; it merges when the owner agrees. It never pushes.
+
+Restoring a snapshot loses data written since the deploy; that's reported. The
+owner can also say "roll back" (`rollback_release` tool) or use Settings.
+
+**The owner's own changes** deploy the same way: `scripts/jarvis.ps1 Deploy`
+builds a release from a commit and goes through the same gate and rollback.
+Tested data migrations stay the normal way to change the schema.
+
+**Android.** A core change that touches the app can publish an update
+(`publish-update.py`), ask first. Android can't install a lower versionCode,
+so an Android rollback publishes the previous build with a new versionCode.
+
+**Apps** already have versions and rollback; the Settings page lists app and
+core releases together.
+
+## Stages
+
+| # | Stage | Done when |
+|---|---|---|
+| 1 | Activity view (C) | the task page shows grouped, live activity with +/− counts; existing tasks render correctly |
+| 2 | Questions with options and notification answers (A) | an agent asks a 2-question group with options; it's answered from a notification and by voice |
+| 3 | Steering and non-blocking questions (B) | a message reaches a running Claude and Codex turn; an undelivered one becomes the next run |
+| 4 | Briefing (B) | a voice and a typed build request each go through a brief before starting |
+| 5 | Supervisor and releases (E, without core self-change) | crash restart, `Deploy`, gated rollback of a deliberately broken release, logon start |
+| 6 | `change_core@1` (E) | Jarvis makes a small core change from a request, deploys it, and recovers from a forced failing deploy by rolling back |
+| 7 | Secrets and OAuth (D) | a test app stores a secret, connects a test Google account, and an external effect asks first |
+| 8 | Pilot | below |
+
+Stages 1–4 make building through Jarvis comfortable; 5–6 make it durable; 7 is
+needed only for apps that reach accounts. 1 comes first because every later
+stage is easier to watch and debug with it.
+
+## Testing
+
+- Offline first (AGENTS.md): presenter tests for grouping and counts, schema
+  and migration tests for questions and secrets, harness contract tests for
+  steering, supervisor tests with fake services (crash, crash loop, gate
+  failure, rollback, snapshot restore), browser tests of the task page and
+  question buttons, emulator checks for notification answers.
+- Paid pilots are small and targeted: one live steering turn per harness, one
+  briefing by voice, one `change_core@1` run.
+- Not autonomously testable: real Google consent (the owner signs in), the
+  scheduled task at logon after a real reboot, answering from a real phone's
+  notification. These are listed in each stage's report.
+
+## Pilot: an email and calendar app
+
+Once stages 1–7 pass, the owner builds the app through Jarvis, with Claude Code
+watching:
+
+- A briefing by voice, then typed corrections while it runs.
+- Read access first (inbox summary, upcoming events, search); sending and
+  creating events as ask-first tools.
+- Judged by: how many times the owner had to step in outside Jarvis, how
+  clear the activity view was, and whether questions and notifications arrived
+  when they should.
+
+## Final check on the Android emulator
+
+After the full plan, before the pilot counts as done, the main flows run once
+on the Android emulator with the existing harness (`android/scripts/`, debug
+audio input and playback recording): a spoken build request with a briefing, a
+question with options answered from the notification, a steering message while
+the task runs, the activity view in the phone's WebView, and a core deploy that
+is rolled back after a forced failure while the phone stays connected.
+
+## Owner decisions (2026-11-08)
+
+1. Core deploys ask first.
+2. Jarvis asks before merging its branch into the development branch and may
+   merge it when the owner agrees. It never pushes.
+3. The supervisor starts at logon through a scheduled task.
+4. For the pilot the owner creates the Google OAuth client; Jarvis says when
+   and how when stage 7 gets there.

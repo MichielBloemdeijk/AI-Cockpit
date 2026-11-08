@@ -32,7 +32,9 @@ from app.services.harness.types import (
     Emit,
     HarnessEvent,
     ItemCompleted,
+    ItemStarted,
     Signal,
+    Steered,
     SubagentItem,
     ToolServer,
     TurnEnded,
@@ -95,6 +97,8 @@ def translate(method: str, payload: Any, *, thread_id: str, turn_id: str) -> lis
         if item.get("id") and method == "item/started" and item.get("type") in {
                 "commandExecution", "fileChange", "collabAgentToolCall"}:
             events.append(ActionStarted(item))
+        elif item.get("id") and method == "item/started" and item.get("type") in {"mcpToolCall", "webSearch"}:
+            events.append(ItemStarted(item))
         if item.get("id") and method.endswith("completed"):
             events.append(ItemCompleted(item, method))
     events.append(Signal(method))
@@ -169,6 +173,14 @@ class CodexSession:
             policy=sandbox_policy(list(request.roots), local=request.local_enabled, network=request.resolved["command_network"]))
         self.pump = asyncio.create_task(self._pump())
         return self.handle.id
+
+    async def steer(self, key: str, text: str) -> None:
+        # The App Server accepts steering only while the turn is still active.
+        try:
+            await asyncio.to_thread(self.handle.steer, text)
+        except Exception:  # noqa: BLE001 - not delivered; it stays waiting for the next run
+            return
+        self.events.put_nowait(Steered(key))
 
     async def _pump(self) -> None:
         loop = asyncio.get_running_loop()

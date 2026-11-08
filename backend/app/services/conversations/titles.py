@@ -26,7 +26,8 @@ class ConversationTitleService:
     def __init__(self) -> None:
         self._pending_tasks: dict[str, asyncio.Task[None]] = {}
 
-    async def generate_title(self, user_content: str) -> str | None:
+    async def generate_title(self, user_content: str, *, subject: str = "conversation") -> str | None:
+        """A sidebar title for a conversation, or for a task (named after what it is about)."""
         normalized_prompt = " ".join(user_content.split()).strip()
         if not normalized_prompt:
             return None
@@ -34,15 +35,17 @@ class ConversationTitleService:
         from app.services.conversations.chat_settings import chat_settings_service
 
         model = await chat_settings_service.get_task_agent_model()
+        focus = ("Name what the task is about, such as the subject, product or outcome, not the action."
+                 if subject == "task" else "Summarize the user's request.")
         system_prompt = (
-            "You write short conversation titles for AI Cockpit. Return JSON only. "
-            "Summarize the user's request in 2-6 natural title-case words. "
+            f"You write short {subject} titles for AI Cockpit. Return JSON only. "
+            f"{focus} Use 2-6 natural title-case words. "
             "Do not copy the full prompt, do not start with filler like Create, Build, Help, or Question, "
             "and do not use surrounding quotes."
         )
         user_prompt = (
             f"First user message:\n{normalized_prompt}\n\n"
-            "Respond with a concise conversation title that would look natural in a sidebar."
+            f"Respond with a concise {subject} title that would look natural in a sidebar."
         )
 
         payload, _response = await chat_completion_structured(

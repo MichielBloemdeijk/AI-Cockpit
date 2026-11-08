@@ -91,8 +91,9 @@ async def enqueue_task_notification(
         "task_event_id": event.id,
         "task_id": task.id,
         "question_id": question_id,
-        "task_title": sanitize_summary(task.goal, limit=80) or "Jarvis task",
+        "task_title": sanitize_summary(task.title or task.goal, limit=80) or "Jarvis task",
         "summary": _summary(task, event, question),
+        "options": quick_answers(question),
         "importance": task.importance,
         "event_kind": event.event_type,
     }
@@ -122,6 +123,14 @@ async def enqueue_task_notification(
     return outbox_id
 
 
+def quick_answers(question: TaskQuestion | None) -> list[str]:
+    """Options the owner can answer with one tap: a single one-choice question only."""
+    group = (question.questions_json or []) if question is not None and not question.permission_json else []
+    if len(group) != 1 or group[0].get("multi_select"):
+        return []
+    return [option["label"] for option in group[0].get("options", [])][:3]
+
+
 def payload_for_task_notification(outbox: NotificationOutbox) -> dict[str, Any]:
     payload = dict(outbox.payload_json or {})
     return {
@@ -133,6 +142,7 @@ def payload_for_task_notification(outbox: NotificationOutbox) -> dict[str, Any]:
         "importance": payload.get("importance") or "normal",
         "event_kind": outbox.event_kind,
         "summary": payload.get("summary") or "There is a new Jarvis update.",
+        "options": payload.get("options") or [],
         "url": outbox.deep_link,
     }
 

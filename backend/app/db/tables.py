@@ -684,6 +684,8 @@ class Task(Base):
     )
     origin_turn_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     goal: Mapped[str] = mapped_column(Text, nullable=False)
+    # A short stable name; `goal` follows the latest request.
+    title: Mapped[str | None] = mapped_column(String(120), nullable=True)
     execution_kind: Mapped[str] = mapped_column(
         String(32), nullable=False, default="agent", server_default="agent"
     )
@@ -984,9 +986,16 @@ class TaskQuestion(Base):
     source_task_event_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("task_events.id", ondelete="SET NULL"), nullable=True
     )
+    # Plain text of the group (`services/tasks/questions.render_questions`); the voice reads it.
     question: Mapped[str] = mapped_column(Text, nullable=False)
+    questions_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Choices only the owner makes: background orchestration never answers these.
+    owner_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    # A non-blocking question lets the worker continue; its answer arrives as a message.
+    blocking: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="1")
     permission_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    answer_json: Mapped[list | None] = mapped_column(JSON, nullable=True)
     state: Mapped[str] = mapped_column(String(32), nullable=False, default="asked", server_default="asked")
     asked_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

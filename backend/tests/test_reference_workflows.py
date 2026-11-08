@@ -217,10 +217,10 @@ async def test_clear_partial_failure_replay_and_invalid_output(monkeypatch, defi
 @pytest.mark.parametrize("definition", WORKFLOWS)
 async def test_ambiguity_resumes_asking_run(monkeypatch, definition):
     args, worker = await admit(monkeypatch, definition)
-    question = await _call("task_question", {"question": "Which dish do you mean?", "operation_key": "clarify"}, args)
-    assert await _call("task_question", {"question": "Which dish do you mean?", "operation_key": "clarify"}, args) == question
+    question = await _call("task_question", {"questions": [{"question": "Which dish do you mean?"}], "operation_key": "clarify"}, args)
+    assert await _call("task_question", {"questions": [{"question": "Which dish do you mean?"}], "operation_key": "clarify"}, args) == question
     with pytest.raises(ValueError, match="conflicts"):
-        await _call("task_question", {"question": "Changed question", "operation_key": "clarify"}, args)
+        await _call("task_question", {"questions": [{"question": "Changed question"}], "operation_key": "clarify"}, args)
     detail = await task_service.get_task(args.task_id)
     assert detail.task.status == "waiting_for_input" and len(detail.runs) == 1
     with pytest.raises(ValueError):

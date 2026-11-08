@@ -31,7 +31,7 @@ import {
 } from "@/lib/jarvis/benchmark-preferences";
 import { useJarvis } from "@/lib/jarvis/use-jarvis";
 import { useConversationAutoScroll } from "@/lib/conversations/auto-scroll";
-import { ACTIVE_TASK_STATUSES, RETRYABLE_TASK_STATUSES, taskStatusLabel } from "@/lib/task-status";
+import { ACTIVE_TASK_STATUSES, RETRYABLE_TASK_STATUSES, taskStatusLabel, taskTitle } from "@/lib/task-status";
 import { createUuid } from "@/lib/uuid";
 
 function statusTone(status: string): string {
@@ -523,7 +523,7 @@ function TaskCard({
     <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <Link href={`/tasks/${task.id}`} className="line-clamp-2 text-sm font-medium text-zinc-100 hover:text-sky-300">{task.goal}</Link>
+          <Link href={`/tasks/${task.id}`} className="line-clamp-2 text-sm font-medium text-zinc-100 hover:text-sky-300">{taskTitle(task)}</Link>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className={`rounded-full border px-2 py-0.5 text-[10px] capitalize ${statusTone(task.status)}`}>{taskStatusLabel(task)}</span>
             {task.queue_position ? <span className="text-[10px] text-zinc-500">queue #{task.queue_position}</span> : null}

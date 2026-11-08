@@ -61,6 +61,12 @@ class ActionStarted:
 
 
 @dataclass(frozen=True, slots=True)
+class ItemStarted:
+    """A tool call that began, shown as the current step; not a recovery record."""
+    item: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
 class ItemCompleted:
     item: dict[str, Any]
     method: str = "item/completed"
@@ -95,6 +101,12 @@ class Signal:
 
 
 @dataclass(frozen=True, slots=True)
+class Steered:
+    """The running turn took in a message given to `steer`."""
+    key: str
+
+
+@dataclass(frozen=True, slots=True)
 class TurnEnded:
     status: str
     error: str | None = None
@@ -102,8 +114,8 @@ class TurnEnded:
     resets_at: int | None = None
 
 
-HarnessEvent = (ActionStarted | ItemCompleted | SubagentItem | AssistantText
-                | UsageReport | QuotaReport | Signal | TurnEnded)
+HarnessEvent = (ActionStarted | ItemStarted | ItemCompleted | SubagentItem | AssistantText
+                | UsageReport | QuotaReport | Signal | Steered | TurnEnded)
 
 
 class WorkerSession(Protocol):
@@ -117,6 +129,9 @@ class WorkerSession(Protocol):
     async def open_thread(self, *, resume: str | None, instructions: str, model: str, effort: str) -> str: ...
     async def tool_inventory(self) -> list[str]: ...
     async def start_turn(self, prompt: str, *, effort: str) -> str: ...
+    # Delivers a message into the running turn; `Steered(key)` follows once the
+    # turn took it in. A message the turn never took in is not delivered.
+    async def steer(self, key: str, text: str) -> None: ...
     async def interrupt(self) -> None: ...
     async def close(self) -> None: ...
 

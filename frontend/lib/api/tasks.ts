@@ -8,7 +8,10 @@ export interface TaskSummary {
   origin_surface: string;
   origin_conversation_id: string | null;
   origin_turn_id: string | null;
+  /** The latest request; follow-ups replace it. */
   goal: string;
+  /** A short stable name, generated after dispatch when none was given. */
+  title: string | null;
   status: "queued" | "waiting_for_worker" | "running" | "waiting_for_input" | "waiting_until" | "paused" | "completed" | "failed" | "interrupted" | "cancelled";
   execution_kind: "agent" | "workflow";
   status_reason: string | null;
@@ -76,6 +79,19 @@ export interface TaskEvent {
   created_at: string;
 }
 
+export interface QuestionItem {
+  question: string;
+  header?: string;
+  options?: { label: string; description?: string }[];
+  multi_select?: boolean;
+}
+
+/** The answer to one question: chosen option labels and/or the owner's own words. */
+export interface QuestionChoice {
+  selected: string[];
+  other?: string;
+}
+
 export interface TaskQuestion {
   id: string;
   asking_run_id: string | null;
@@ -83,9 +99,16 @@ export interface TaskQuestion {
   asked_attempt_id: string | null;
   answered_attempt_id: string | null;
   source_task_event_id: string | null;
+  /** The whole group as plain text, the way the voice reads it. */
   question: string;
+  questions: QuestionItem[] | null;
+  /** Choices only the owner makes; background decisions never answer these. */
+  owner_only: boolean;
+  /** False when the agent continues on its recommendation until the answer arrives. */
+  blocking: boolean;
   permission?: { connector: string; account: string; tool: string; arguments: Record<string, unknown> } | null;
   answer: string | null;
+  answers: QuestionChoice[] | null;
   state: string;
   asked_at: string;
   answered_at: string | null;
@@ -253,8 +276,10 @@ export function listTasks(statuses: string[] = []): Promise<TaskSummary[]> {
   return apiRequest(`/api/tasks${params.size ? `?${params}` : ""}`);
 }
 
-export function getTask(taskId: string): Promise<TaskDetail> {
-  return apiRequest(`/api/tasks/${encodeURIComponent(taskId)}`);
+/** A task's state; with `eventsAfter`, only the events after that sequence. */
+export function getTask(taskId: string, eventsAfter = 0): Promise<TaskDetail> {
+  const query = eventsAfter ? `?events_after=${eventsAfter}` : "";
+  return apiRequest(`/api/tasks/${encodeURIComponent(taskId)}${query}`);
 }
 
 export function getTaskEvents(after = 0): Promise<TaskEventReplayResponse> {
@@ -317,9 +342,10 @@ export function controlTask(
   });
 }
 
-export function answerTaskQuestion(taskId: string, questionId: string, answer: string): Promise<TaskSummary> {
+/** Answer in words, or with the chosen options per question. */
+export function answerTaskQuestion(taskId: string, questionId: string, answer: string | QuestionChoice[]): Promise<TaskSummary> {
   return apiRequest(`/api/tasks/${encodeURIComponent(taskId)}/questions/${encodeURIComponent(questionId)}/answer`, {
-    method: "POST", body: { answer, idempotency_key: createUuid() },
+    method: "POST", body: { ...(typeof answer === "string" ? { answer } : { answers: answer }), idempotency_key: createUuid() },
   });
 }
 

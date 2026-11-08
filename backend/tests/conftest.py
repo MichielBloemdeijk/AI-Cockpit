@@ -49,6 +49,14 @@ def offline_network_boundary(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def offline_task_titles(monkeypatch):
+    # Dispatch names a task with a model call after commit; title tests call the
+    # service directly with a substituted model.
+    from app.services.tasks.titles import task_title_service
+    monkeypatch.setattr(task_title_service, "schedule", lambda task_id, goal: None)
+
+
+@pytest.fixture(autouse=True)
 def offline_conversation_observer(monkeypatch):
     # The application lifespan starts the conversation observer. Tests never reach
     # the paid Responses assessment; observer tests substitute their own infer().

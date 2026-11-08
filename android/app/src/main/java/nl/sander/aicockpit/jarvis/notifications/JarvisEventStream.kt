@@ -125,6 +125,7 @@ class JarvisEventStream(private val context: Context, private val onConnected: (
                 notificationId,
                 taskPath,
                 deliveryId,
+                QuickAnswers.from(payload),
             ),
         )
     }

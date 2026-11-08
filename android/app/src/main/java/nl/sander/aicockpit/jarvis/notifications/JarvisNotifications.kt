@@ -80,6 +80,7 @@ object JarvisNotifications {
         notificationId: Int,
         taskPath: String? = null,
         deliveryId: String? = null,
+        answers: QuickAnswers? = null,
     ): Notification {
         val builder = NotificationCompat.Builder(context, UPDATE_CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -88,7 +89,23 @@ object JarvisNotifications {
             .setStyle(NotificationCompat.BigTextStyle().bigText(summary))
             .setAutoCancel(true)
             .setContentIntent(open(context, taskPath, deliveryId, notificationId))
-            .addAction(0, ResultNavigation.actionLabel(taskPath), open(context, taskPath, deliveryId, notificationId))
+        // A one-choice question gets its options as buttons; tapping the text still opens the task.
+        if (answers == null) {
+            builder.addAction(0, ResultNavigation.actionLabel(taskPath), open(context, taskPath, deliveryId, notificationId))
+        } else answers.options.forEachIndexed { index, label ->
+            val intent = Intent(context, NotificationActionReceiver::class.java)
+                .setAction(NotificationActionReceiver.ACTION_ANSWER)
+                .setData(android.net.Uri.parse("jarvis-answer://${answers.questionId}/$index"))
+                .putExtra(NotificationActionReceiver.EXTRA_TASK_ID, answers.taskId)
+                .putExtra(NotificationActionReceiver.EXTRA_QUESTION_ID, answers.questionId)
+                .putExtra(NotificationActionReceiver.EXTRA_LABEL, label)
+                .putExtra(NotificationActionReceiver.EXTRA_KEY, answers.idempotencyKey)
+                .putExtra(NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
+            val pending = PendingIntent.getBroadcast(context, notificationId * 4 + index, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            // Answering acts for the owner, so the phone must be unlocked first.
+            builder.addAction(NotificationCompat.Action.Builder(0, label, pending).setAuthenticationRequired(true).build())
+        }
         return builder.build()
     }
 
