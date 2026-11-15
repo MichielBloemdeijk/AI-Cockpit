@@ -94,7 +94,7 @@ async def test_an_isolated_test_turn_reads_for_real_and_writes_nothing(client, r
     assert listed["name"] == "list_apps" and listed["real"] is True
     assert "Clippings" in json.dumps(listed["result"])
     assert dispatched["real"] is False and dispatched["result"]["result"]["would_have"]["tool"] == "dispatch_task"
-    assert turn["usage"]["input_tokens"] == 220
+    assert turn["usage"]["input_tokens"] == 220 and "Not covered: the coordinator" in turn["covers"]
     # Nothing reached the owner: no task, no conversation, no delegation history.
     from sqlalchemy import func, select
     from app.db.session import session_scope

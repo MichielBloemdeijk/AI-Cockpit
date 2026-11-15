@@ -26,6 +26,10 @@ ROUNDS = 6
 REAL_TOOLS = frozenset({"list_tasks", "get_task", "list_reminders", "history_grep", "list_apps", "query_app_data",
                         "app_status", "check_health", "call_app_function"})
 _conversations: dict[str, list[dict[str, Any]]] = {}
+COVERS = ("Only the router, Jarvis's tools and their results. Not covered: the coordinator (sessions, the "
+          "response watchdog, delivery of the reply, voice). A problem with timing, a missing or late reply, or a "
+          "closed session can't show here: reproduce it on a test instance (core_instance, then debug_jarvis_turn "
+          "with instance test) before concluding it doesn't happen.")
 
 
 async def isolated_turn(text: str, *, conversation: str) -> dict[str, Any]:
@@ -74,7 +78,8 @@ async def isolated_turn(text: str, *, conversation: str) -> dict[str, Any]:
     history += exchange
     del history[:-20]
     return {"reply": reply, "seconds": round(time.monotonic() - started, 2), "tool_calls": calls_made,
-            "usage": _total(usage), "model": config["model"], "instance": "running", "isolated": True}
+            "usage": _total(usage), "model": config["model"], "instance": "running", "isolated": True,
+            "covers": COVERS}
 
 
 async def _tool(name: str, arguments: dict[str, Any], *, call_id: str, conversation: str) -> dict[str, Any]:

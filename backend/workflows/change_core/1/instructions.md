@@ -57,7 +57,9 @@ The debug_* tools read the running Jarvis (default) or your test instance
 
 1. Start from the request and debug_findings: the incidents, their evidence
    and when they happened. Pin down **when** it happened; every other source
-   is read for that window (since/until, a few minutes around it).
+   is read for that window (since/until, a few minutes around it). When nobody
+   says when and no incident matches, look back a week: debug_live_events with
+   kinds like disconnected or error, and debug_logs for warnings and errors.
 2. Put the sources side by side for that window:
    - debug_live_events: what Jarvis did and how the turn ended (a tool call,
      a response, a provider disconnect and its reason);
@@ -72,9 +74,13 @@ The debug_* tools read the running Jarvis (default) or your test instance
    - something stopped after a restart or reboot: releases, then the host and
      run logs;
    - a task stuck: debug_tasks.
-4. Reproduce before fixing. Prefer an offline test with the scripted adapters
-   (tests/test_jarvis_text_adapter.py shows typed turns, tests with a fake
-   adapter show voice). When the problem needs the real path, start the test
+4. Reproduce before fixing. The running Jarvis's isolated test turns cover
+   only the router and the tools, not the coordinator (sessions, the response
+   watchdog, delivery), so "it answered there" never rules out a missing or
+   late reply. Reproduce such problems on a test instance of ./core (the code
+   the release runs) with the whole path. Prefer an offline test with the
+   scripted adapters (tests/test_jarvis_text_adapter.py shows typed turns,
+   tests with a fake adapter show voice). When the problem needs the real path, start the test
    instance (core_instance start) and reproduce it there with
    debug_jarvis_turn instance test; the running Jarvis is never used to try an
    unreleased version. A failing regression test comes first; then fix the
@@ -88,3 +94,4 @@ The debug_* tools read the running Jarvis (default) or your test instance
    task_finish failed.
 7. A problem that turns out not to be a fault (a one-off provider outage,
    expected behavior): say why with task_finish completed, changing nothing.
+   Conclude that only after reproducing it on a test instance failed too.

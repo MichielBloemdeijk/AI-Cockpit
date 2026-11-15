@@ -210,9 +210,11 @@ def _debug_tools() -> list[dict[str, Any]]:
         {"name": "debug_jarvis_turn", "description": (
             "Send Jarvis a typed test turn and see what happened: the reply (or that none came in time), each "
             "tool call with its result and duration, and on a test instance the live events and incidents it "
-            "caused. On running (default) the turn is isolated: reads run for real, anything that would change "
-            "something only reports what it would have done, and nothing reaches the owner. On test it is an "
-            "ordinary typed turn on the copy, through the whole path (coordinator, watchdog, late replies). "
+            "caused. On running (default) the turn is isolated: only the router and the tools run (reads for "
+            "real; anything that would change something only reports what it would have done), not the "
+            "coordinator, so a missing or late reply, a closed session or a timing problem can't show there. On "
+            "test it is an ordinary typed turn on the copy, through the whole path (coordinator, watchdog, late "
+            "replies). "
             "Use it to reproduce a problem before fixing and to check the fix after. Each turn costs a small "
             "model call; use as many as you need."),
          "inputSchema": {"type": "object", "properties": {
