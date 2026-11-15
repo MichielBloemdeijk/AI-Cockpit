@@ -106,6 +106,26 @@ async def test_a_fix_that_gives_up_is_mentioned_once_and_not_retried(builders) -
 
 
 @pytest.mark.asyncio
+async def test_a_fix_cut_off_by_a_restart_starts_again_within_the_limit(builders) -> None:
+    healer = Healer()
+    await incidents.record("deploy_failed", "releases", "The deploy failed: self-tests", key="d1")
+    await healer.classify_new()
+    await healer.heal_core()
+    first = (await _incident("deploy_failed")).task_id
+    await _set_task(first, "interrupted")
+    await healer.follow_up()
+    row = await _incident("deploy_failed")
+    assert row.status == "open" and row.task_id is None and not row.owner_facing
+    await healer.heal_core()
+    row = await _incident("deploy_failed")
+    assert row.status == "fixing" and row.task_id != first and row.fix_attempts == 2
+    await _set_task(row.task_id, "interrupted")
+    await healer.follow_up()
+    assert await healer.heal_core() == []  # two attempts used: the owner hears about it
+    assert (await _incident("deploy_failed")).status == "unfixed"
+
+
+@pytest.mark.asyncio
 async def test_without_change_core_enabled_the_healer_waits() -> None:
     healer = Healer()
     await incidents.record("response_watchdog_closed", "jarvis_coordinator", "x", key="x")

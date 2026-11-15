@@ -175,6 +175,10 @@ class Healer:
                     continue
                 if task is not None and task.status == "completed":
                     row.status, row.resolved_at = "resolved", now
+                elif task is not None and task.status == "interrupted":
+                    # A restart (often a deploy) cut it off, which isn't giving up: start it again; the
+                    # attempt still counts, so this can't loop.
+                    row.status, row.task_id = "open", None
                 else:
                     row.status = "unfixed"
                     background = row.kind not in APP_KINDS or (row.evidence_json or {}).get("background")
