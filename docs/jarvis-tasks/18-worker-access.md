@@ -192,8 +192,8 @@ browser layer.
   - Settings → App access lists the allowed sites, with a remove button.
   - Passwords, payments, CAPTCHAs and new-account terms are never covered by
     "always".
-- **Downloads** go to the task workspace. Uploads only from the workspace and
-  anywhere outside the deny list.
+- **Downloads** go to the task workspace. Uploads from anywhere outside the
+  deny list.
 - **Cost.** Snapshots are accessibility trees, not screenshots, by default;
   screenshots on request.
 
