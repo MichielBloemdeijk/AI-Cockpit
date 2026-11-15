@@ -102,6 +102,14 @@ def _app_package_tools() -> list[dict[str, Any]]:
             "with each collection's JSON Schema, record count and one example record, plus the read-only system "
             "collections (system.tasks, system.results, system.conversations)."),
          "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+        {"name": "start_core_change", "description": (
+            "When the evidence shows the cause is in Jarvis itself (the function host, OAuth, the coordinator, "
+            "the platform), not in the app: start a change_core task that fixes it there, instead of patching "
+            "around it in the package. It starts at once; nobody is asked. Then finish this repair and say so."),
+         "inputSchema": {"type": "object", "properties": {
+             "summary": {"type": "string", "description": "What is wrong in the core and how you know, in a few sentences."},
+             "evidence": {"type": "string", "description": "Times, function runs, log lines and incidents that show it."}},
+             "required": ["summary", "evidence"], "additionalProperties": False}},
         {"name": "app_check", "description": (
             "Check ./app the way installation will: manifest, compatibility with the installed version and "
             "stored data, and the UI in headless Chromium under the real sandbox, running tests/ui.json. "
@@ -112,25 +120,169 @@ def _app_package_tools() -> list[dict[str, Any]]:
 
 
 def _core_change_tools() -> list[dict[str, Any]]:
-    ask_again = {"type": "boolean", "description": "Ask the owner again after they answered in their own words."}
     return [
         {"name": "core_checkout", "description": (
             "Make ./core: a git worktree of Jarvis's code on this task's own branch, cut from the release Jarvis "
             "runs, with the backend environment and frontend packages installed (a minute or two the first time). "
             "Returns the branch and the check commands to run with project_command."),
          "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
-        {"name": "core_deploy", "description": (
-            "Commit ./core on the branch and deploy it. The first call asks the owner to approve; after the "
-            "approval the next call hands it to the supervisor and the task waits; the call after that returns "
-            "the outcome (deployed, rolled_back or failed, with the reason). Stop tools whenever it says so."),
+        {"name": "core_instance", "description": (
+            "A test instance of ./core: its backend on a free local port, with a copy of the running Jarvis's "
+            "data (fresh_data copies it again) and its own logs, fenced so nothing reaches the owner or the "
+            "outside world. Debug an unreleased version here: reproduce with debug_jarvis_turn and the debug_* "
+            "tools with instance test, then check the fix before deploying. start leaves a running instance as "
+            "it is; after changing backend code, stop and start again."),
          "inputSchema": {"type": "object", "properties": {
-             "summary": {"type": "string", "description": "For the owner and the commit: what changes and why, in a few sentences."},
-             "ask_again": ask_again}, "required": ["summary"], "additionalProperties": False}},
+             "action": {"type": "string", "enum": ["start", "stop", "status"]},
+             "fresh_data": {"type": "boolean"}}, "required": ["action"], "additionalProperties": False}},
+        {"name": "core_deploy", "description": (
+            "Commit ./core on the branch and deploy it to the running Jarvis; nobody is asked. The supervisor "
+            "builds the release, runs the self-tests, switches, checks its health and watches it, and rolls back "
+            "on its own on failure. The first call starts it and the task waits (stop tools); the next call "
+            "returns the outcome (deployed, rolled_back or failed, with the reason)."),
+         "inputSchema": {"type": "object", "properties": {
+             "summary": {"type": "string", "description": "For the commit and the task: what changes and why, in a few sentences."},
+             "retry": {"type": "boolean", "description": "Deploy the same commit again after a failure whose cause was outside it."}},
+             "required": ["summary"], "additionalProperties": False}},
         {"name": "core_merge", "description": (
-            "After a successful deploy: ask the owner whether to merge the branch into their development branch, "
-            "and merge it on the next call when they agreed. Never pushes."),
-         "inputSchema": {"type": "object", "properties": {"ask_again": ask_again}, "additionalProperties": False}},
+            "After a successful deploy: merge the branch into the owner's current branch (no-ff), without asking. "
+            "Only onto a clean checkout without conflicts; otherwise the branch waits and Jarvis tells the owner. "
+            "Never pushes."),
+         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     ]
+
+
+def _debug_tools() -> list[dict[str, Any]]:
+    window = {
+        "since": {"type": "string", "description": "Start of the window: ISO (local time) or relative like -30m, -2h, -1d."},
+        "until": {"type": "string", "description": "End of the window; default now."},
+        "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+        "cursor": {"description": "From the previous page's cursor, to continue."},
+        "instance": {"type": "string", "enum": ["running", "test"], "description": (
+            "running (default): the Jarvis the owner uses, where problems happened. test: this task's test "
+            "instance (core_instance).")},
+    }
+
+    def schema(**properties):
+        return {"type": "object", "properties": {**window, **properties}, "additionalProperties": False}
+
+    return [
+        {"name": "debug_findings", "description": (
+            "Problems Jarvis recorded: incidents (a dropped reply, a watchdog close, a failed typed turn, a "
+            "service that died at start, a failed deploy) with their full evidence and the fix task, if any. "
+            "Start here when debugging. Default window: the last 7 days."),
+         "inputSchema": schema(include_resolved={"type": "boolean"})},
+        {"name": "debug_logs", "description": (
+            "Search Jarvis's logs in a time window: backend (API, Jarvis, task pool), frontend, host (supervisor), "
+            "run (logon start), worker, release (deploy builds). Returns matching entries with their time; a "
+            "traceback stays with its line. Default window: the last hour; narrow it to when the problem happened."),
+         "inputSchema": schema(
+             query={"type": "string", "description": "Text to find (case-insensitive); empty lists every entry."},
+             regex={"type": "boolean", "description": "Treat query as a regular expression."},
+             sources={"type": "array", "items": {"type": "string"}, "description": (
+                 "Some of backend, frontend, host, host_out, run, worker, release, or release:<commit>; default all.")},
+             context_lines={"type": "integer", "minimum": 0, "maximum": 20})},
+        {"name": "debug_live_events", "description": (
+            "Jarvis's live events in a window: turns, tool calls, responses, provider disconnects (with their "
+            "reason) as the clients saw them. With session_id: that session's provider events instead. Shows "
+            "what Jarvis did and how a turn ended."),
+         "inputSchema": schema(
+             session_id={"type": "string"},
+             kinds={"type": "array", "items": {"type": "string"}, "description": "Event type fragments to keep."})},
+        {"name": "debug_tasks", "description": (
+            "Other tasks: a list by window and status (default the last day), or one task's events with task_id "
+            "(a prefix is enough)."),
+         "inputSchema": schema(
+             task_id={"type": "string"}, status={"type": "string"},
+             kinds={"type": "array", "items": {"type": "string"}})},
+        {"name": "debug_app_runs", "description": (
+            "Installed apps' function runs (input, output, error, logs, duration) and the errors apps reported, "
+            "in a window (default the last day)."),
+         "inputSchema": schema(app={"type": "string"}, function={"type": "string"},
+                               failed_only={"type": "boolean"})},
+        {"name": "debug_app_call", "description": (
+            "Run an installed app's function for real, as Jarvis's call_app_function does (its real secrets and "
+            "Google token), and get the output, duration and any error. Functions with an external effect (send "
+            "mail, create an event) never run here. On instance test it runs on the test instance's copy."),
+         "inputSchema": {"type": "object", "properties": {
+             "app": {"type": "string"}, "function": {"type": "string"}, "input": {},
+             "instance": window["instance"]}, "required": ["app", "function"], "additionalProperties": False}},
+        {"name": "debug_jarvis_turn", "description": (
+            "Send Jarvis a typed test turn and see what happened: the reply (or that none came in time), each "
+            "tool call with its result and duration, and on a test instance the live events and incidents it "
+            "caused. On running (default) the turn is isolated: reads run for real, anything that would change "
+            "something only reports what it would have done, and nothing reaches the owner. On test it is an "
+            "ordinary typed turn on the copy, through the whole path (coordinator, watchdog, late replies). "
+            "Use it to reproduce a problem before fixing and to check the fix after. Each turn costs a small "
+            "model call; use as many as you need."),
+         "inputSchema": {"type": "object", "properties": {
+             "text": {"type": "string", "description": "What the owner would type."},
+             "instance": window["instance"]}, "required": ["text"], "additionalProperties": False}},
+        {"name": "debug_releases", "description": (
+            "The running release, the deploy and rollback history with reasons, the supervisor's status, and with "
+            "log a release build log's tail."),
+         "inputSchema": schema(log={"type": "string", "description": "A release commit (12 characters) to read its log."})},
+    ]
+
+
+async def _debug_call(name: str, arguments: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    from app.services import debug_reads
+
+    instance = arguments.pop("instance", "running")
+    if name in {"debug_app_call", "debug_jarvis_turn"}:
+        return await _live_check(name, arguments, args, instance)
+    if instance == "test":
+        from app.services.test_instance import TestInstance
+        home = TestInstance(args.workspace, args.task_id).debug_home()
+    elif instance == "running":
+        home = debug_reads.DebugHome.running()
+    else:
+        raise ValueError("instance is running or test")
+    return await asyncio.to_thread(debug_reads.TOOLS[name], home, arguments)
+
+
+async def _live_check(name: str, arguments: dict[str, Any], args: argparse.Namespace,
+                      instance: str) -> dict[str, Any]:
+    from uuid import uuid4
+
+    from app.services.test_instance import RUNNING_URL, TestInstance, request
+
+    if instance == "test":
+        target = TestInstance(args.workspace, args.task_id)
+        if not target.running():
+            raise ValueError("The test instance is not running; call core_instance with action start")
+        base = target.base_url
+    elif instance == "running":
+        base = RUNNING_URL
+    else:
+        raise ValueError("instance is running or test")
+    if name == "debug_app_call":
+        if not isinstance(arguments.get("app"), str) or not isinstance(arguments.get("function"), str):
+            raise ValueError("debug_app_call needs app and function")
+        body = {"app": arguments["app"], "function": arguments["function"], "input": arguments.get("input"),
+                "task_id": args.task_id}
+        return await asyncio.to_thread(request, "POST", f"{base}/api/debug/app-call", body, timeout=120)
+    text = arguments.get("text")
+    if not isinstance(text, str) or not text.strip() or set(arguments) != {"text"}:
+        raise ValueError("debug_jarvis_turn needs only text")
+    body = {"text": text, "task_id": args.task_id, "idempotency_key": f"test-turn:{args.task_id}:{uuid4().hex}"}
+    result = await asyncio.to_thread(request, "POST", f"{base}/api/debug/test-turn", body, timeout=300)
+    _count_test_turn(args.workspace, result)
+    return result
+
+
+def _count_test_turn(workspace: Path, result: dict[str, Any]) -> None:
+    """Test turns are counted per task and reported in its result: no budget, but visible cost."""
+    path = workspace / "test-turns.json"
+    try:
+        total = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        total = {"turns": 0, "input_tokens": 0, "output_tokens": 0}
+    total["turns"] += 1
+    for key in ("input_tokens", "output_tokens"):
+        total[key] += int((result.get("usage") or {}).get(key) or 0)
+    path.write_text(json.dumps(total), encoding="utf-8")
+    result["task_test_turns"] = total
 
 
 async def _tool_catalog(workflow_schema: str | None = None, capabilities: list[str] | None = None, answer_only: bool = False, local_broker: bool = False) -> list[dict[str, Any]]:
@@ -176,7 +328,7 @@ async def _tool_catalog(workflow_schema: str | None = None, capabilities: list[s
         schema = await publish_schema(workflow_schema)
         properties = schema["properties"] | {"operation_key": {"type": "string"},
             "base_revision": {"type": "integer", "minimum": 0, "description": "Expected current revision from task_history; required when updating an existing result."}}
-        tools = common + _app_package_tools() + _core_change_tools() + [{
+        tools = common + _app_package_tools() + _core_change_tools() + _debug_tools() + [{
             "name": "result_publish",
             "description": ("Check and install ./app, then publish what you built and complete this run. If the "
                             "check fails nothing is installed and the problems are returned."
@@ -312,10 +464,29 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
             final_text=arguments["summary"] if arguments["status"] == "completed" else None,
             workflow_answer=True, idempotency_key=f"workflow:{args.run_id}:{key}", **fence)
         return {"status": arguments["status"]}
+    if name == "core_instance":
+        await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
+            execution_run_id=args.run_id, claim_token=args.claim_token)
+        from app.services.test_instance import TestInstance
+        target = TestInstance(args.workspace, args.task_id)
+        action = arguments.get("action")
+        if set(arguments) - {"action", "fresh_data"} or action not in {"start", "stop", "status"}:
+            raise ValueError("core_instance takes action start, stop or status")
+        if action == "start":
+            return await asyncio.to_thread(target.start, fresh_data=arguments.get("fresh_data") is True)
+        return target.stop() if action == "stop" else target.status()
     if name in {"core_checkout", "core_deploy", "core_merge"}:
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)
         return await _core_change_call(name, arguments, args)
+    if name.startswith("debug_"):
+        await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
+            execution_run_id=args.run_id, claim_token=args.claim_token)
+        return await _debug_call(name, dict(arguments), args)
+    if name == "start_core_change":
+        await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
+            execution_run_id=args.run_id, claim_token=args.claim_token)
+        return await _start_core_change(arguments, args)
     if name in {"app_checkout", "app_check", "app_catalog"}:
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)
@@ -488,22 +659,45 @@ async def _core_change_call(name: str, arguments: dict[str, Any], args: argparse
 
     change = CoreChange(args.workspace, args.task_id)
     fence = dict(attempt_id=args.attempt_id, execution_run_id=args.run_id, claim_token=args.claim_token)
-    ask_again = arguments.get("ask_again", False)
-    if not isinstance(ask_again, bool):
-        raise ValueError("ask_again must be a boolean")
     if name == "core_checkout":
         if arguments:
             raise ValueError("core_checkout takes no arguments")
         task = (await task_service.get_task(args.task_id)).task
         return await asyncio.to_thread(change.checkout, task.title or task.goal)
     if name == "core_deploy":
-        summary = arguments.get("summary")
-        if set(arguments) - {"summary", "ask_again"} or not isinstance(summary, str) or not summary.strip():
-            raise ValueError("core_deploy needs a summary")
-        return await change.deploy(summary, fence=fence, ask_again=ask_again)
-    if set(arguments) - {"ask_again"}:
-        raise ValueError("core_merge takes only ask_again")
-    return await change.merge(fence=fence, ask_again=ask_again)
+        summary, retry = arguments.get("summary"), arguments.get("retry", False)
+        if (set(arguments) - {"summary", "retry"} or not isinstance(summary, str) or not summary.strip()
+                or not isinstance(retry, bool)):
+            raise ValueError("core_deploy needs a summary (and optionally retry)")
+        return await change.deploy(summary, fence=fence, retry=retry)
+    if arguments:
+        raise ValueError("core_merge takes no arguments")
+    return await change.merge()
+
+
+async def _start_core_change(arguments: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    """An app repair found the cause in the core: a change_core task fixes it there (no question asked)."""
+    summary, evidence = arguments.get("summary"), arguments.get("evidence")
+    if (set(arguments) != {"summary", "evidence"} or not isinstance(summary, str) or not summary.strip()
+            or not isinstance(evidence, str)):
+        raise ValueError("start_core_change needs summary and evidence")
+    fence = dict(attempt_id=args.attempt_id, execution_run_id=args.run_id, claim_token=args.claim_token)
+    key = sha256("|".join((summary.strip(), evidence.strip())).encode("utf-8")).hexdigest()[:16]
+    snapshot = await task_service.dispatch(
+        goal=(f"Fix Jarvis itself. An app repair (task {args.task_id[:8]}) found that the cause of an app's "
+              f"problem is in the core: {summary.strip()} Evidence: {evidence.strip()[:3000]} Fix it in the core, "
+              "with a regression test; decide everything yourself and ask the owner only for a significant "
+              "subjective decision."),
+        origin_surface="healer", execution_kind="workflow", execution_config={"definition": "change_core@1"},
+        presentation_policy="silent", idempotency_key=f"escalate:{args.task_id}:{key}",
+        title="Fix: " + " ".join(summary.split())[:100])
+    await task_service.publish_progress(args.task_id, summary=(
+        f"The cause is in Jarvis itself; started a core fix ({snapshot.task.id[:8]})."),
+        idempotency_key=f"escalate:{args.task_id}:{key}", **fence)
+    return {"status": "started", "task_id": snapshot.task.id, "next": (
+        "Finish this repair with result_publish (or task_finish when nothing in the app changed): say that the "
+        "cause is in the core and a core fix was started. Change the app only when a safe app-side step is "
+        "still worth it.")}
 
 
 def _package_identity(args: argparse.Namespace) -> dict[str, Any]:

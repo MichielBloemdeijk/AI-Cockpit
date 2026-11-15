@@ -383,6 +383,12 @@ def _canonical_tools() -> list[dict[str, Any]]:
             "parameters": {"type": "object", "properties": {
                 "app": {"type": "string", "description": "The app's name or slug."},
             }, "required": ["app"], "additionalProperties": False}},
+        {"type": "function", "name": "check_health", "description": (
+            "Jarvis's own health: problems it noticed in itself or the apps (a reply that didn't arrive, a failed "
+            "deploy, an app needing setup) and the fixes running for them. Use it when the user asks whether "
+            "everything is all right, why something didn't work, or what Jarvis is fixing. Most problems are "
+            "fixed in the background without the user; mention only what the result says needs them."),
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False}},
         {"type": "function", "name": "manage_app", "description": (
             "Roll an app back to its previous version, reset (delete) its data, or uninstall it. Only when the "
             "user asks for exactly that. Reset and uninstall delete data permanently: confirm with the user "

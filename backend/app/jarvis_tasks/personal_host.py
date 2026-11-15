@@ -24,6 +24,7 @@ from uuid import uuid4
 from app.config import HOME_ROOT, settings
 from app.jarvis_tasks.releases import Releases, now
 from app.services.auth import create_session_token
+from app.services.incidents import append_host_incident
 from app.services.windows_job import (
     close_job, contain_child_process, contain_current_process_tree, process_creation_stamp, process_has_exited)
 
@@ -153,6 +154,7 @@ class Service:
         self.release: str | None = None
         self.crashes: list[float] = []
         self.restart_at: float | None = None
+        self.started_monotonic: float | None = None
 
     def start(self, release: str) -> None:
         argv, cwd = self.command(release)
@@ -166,6 +168,13 @@ class Service:
                 output.close()
         self.job = self.contain(self.process.pid)
         self.release, self.restart_at = release, None
+        self.started_monotonic = time.monotonic()
+
+    def log_tail(self, lines: int = 20) -> list[str]:
+        try:
+            return (self.logs / f"personal-{self.name}.log").read_text(encoding="utf-8", errors="replace").splitlines()[-lines:]
+        except (OSError, TypeError):
+            return []
 
     def exited(self) -> bool:
         return self.process is not None and self.process.poll() is not None
@@ -192,8 +201,10 @@ class Supervisor:
     def __init__(self, releases: Releases, services: dict[str, Service], *, check: Callable[[], None] = health,
                  clock: Callable[[], float] = time.monotonic, requests: Path = REQUESTS,
                  save: Callable[[dict], None] = write_state, state: dict | None = None,
-                 own_release: str | None = None):
+                 own_release: str | None = None, incident: Callable[..., None] | None = None):
         self.releases, self.services, self.check, self.clock = releases, services, check, clock
+        # Supervisor incidents go to a file the backend imports (services/incidents.py); off in tests.
+        self.incident = incident or (lambda *args, **kwargs: None)
         self.requests, self.save = requests, save
         self.state = state if state is not None else {}
         self.own_release = own_release
@@ -232,9 +243,22 @@ class Supervisor:
         for service in self.services.values():
             if service.exited():
                 code = service.process.returncode
+                ran = time.monotonic() - service.started_monotonic if service.started_monotonic else None
                 service.stop(graceful=False)
                 service.crashes = [at for at in service.crashes if moment - at < CRASH_WINDOW] + [moment]
                 looping = len(service.crashes) >= CRASH_LOOP
+                tail = service.log_tail()
+                if ran is not None and ran < 30:
+                    self.incident("service_start_failed", service.name,
+                                  f"The {service.name} exited {round(ran, 1)} s after starting (exit {code})"
+                                  + ("" if tail else " without any output"), key=f"{service.name}:{code}",
+                                  severity="high", evidence={"exit": code, "release": service.release,
+                                                             "seconds": round(ran, 1), "log_tail": tail})
+                if looping:
+                    self.incident("service_crash_loop", service.name,
+                                  f"The {service.name} crashed {len(service.crashes)} times within {CRASH_WINDOW} s "
+                                  f"(exit {code})", key=f"{service.name}:{service.release}", severity="critical",
+                                  evidence={"exit": code, "release": service.release, "log_tail": tail})
                 if self.deploy is not None and self.deploy["phase"] in {"gating", "watching"} and looping:
                     self._fail(f"The {service.name} crashed {len(service.crashes)} times (exit {code}) after the switch")
                     return
@@ -444,6 +468,7 @@ def services(releases: Releases, logs: Path) -> dict[str, Service]:
         raise RuntimeError("Node.js is not on PATH.")
     environment = {key: value for key, value in os.environ.items() if key not in {"VIRTUAL_ENV", "AI_COCKPIT_HOME"}}
     environment["AI_COCKPIT_HOME"] = str(ROOT)
+    environment["PYTHONIOENCODING"] = "utf-8"  # logs stay readable UTF-8, not the console code page
     contain = lambda pid: contain_child_process(pid, memory_bytes=None)  # noqa: E731
     return {
         "backend": Service("backend", lambda commit: (
@@ -484,7 +509,8 @@ def serve():
         state = {"status": "Starting", "pid": os.getpid(), "creation_stamp": process_creation_stamp(os.getpid()),
                  "access_mode": settings.jarvis_access_mode, "password_configured": bool(settings.auth_password.get_secret_value()),
                  "command_mode": settings.task_command_mode, "transport": transport, "supervisor_release": own_release()}
-        supervisor = Supervisor(releases, services(releases, logs), state=state, own_release=own_release())
+        supervisor = Supervisor(releases, services(releases, logs), state=state, own_release=own_release(),
+                                incident=append_host_incident)
         started = time.monotonic()
         try:
             supervisor.start()
@@ -498,6 +524,10 @@ def serve():
                 time.sleep(.5)
         except Exception as error:
             write_state(supervisor.state | {"status": "Needs attention", "message": str(error)})
+            append_host_incident("host_start_failed" if "owned_listeners" not in transport else "host_stopped",
+                                 "personal_host", f"The Jarvis host stopped: {error}", key=str(error)[:200],
+                                 severity="critical", evidence={"error": str(error)})
+            error.incident_recorded = True
             raise
         finally:
             supervisor.shutdown()
@@ -570,4 +600,8 @@ if __name__ == "__main__":
         else: raise RuntimeError("Use serve, stop, status, check, deploy, rollback or releases")
     except Exception as error:
         print(str(error), file=sys.stderr)
+        if action == "serve" and not getattr(error, "incident_recorded", False):
+            # A start that fails before the supervisor runs (Tailscale, ports, settings) is otherwise silent.
+            append_host_incident("host_start_failed", "personal_host", f"The Jarvis host did not start: {error}",
+                                 key=str(error)[:200], severity="critical", evidence={"error": str(error)})
         sys.exit(1)

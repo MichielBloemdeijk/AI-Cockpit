@@ -20,6 +20,7 @@ from pathlib import Path
 import sys
 from time import monotonic
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 import weakref
 
@@ -188,6 +189,7 @@ class MemoryServices(Services):
         # {workflow id: needs the phone's screen}; starts are recorded, never run.
         self.workflows = workflows or {}
         self.started: list[dict[str, str]] = []
+        self.fetched: list[str] = []  # each request's host, so a check can count them
         self.records = {(collection, key): {"key": key, "value": value, "revision": 1}
                         for collection, values in records.items() for key, value in values.items()}
         self.files = dict(files)
@@ -278,6 +280,7 @@ class MemoryServices(Services):
     async def fetch(self, params):
         url, method = str(params.get("url") or ""), str(params.get("method") or "GET").upper()
         network.check_url(url, self.grants)  # a test fails when the real call would be refused
+        self.fetched.append(urlsplit(url).hostname or "")
         for mock in self.mocks:
             if mock.url == url and mock.method.upper() == method:
                 return {"status": mock.status, "url": url, "headers": mock.headers,
@@ -378,7 +381,8 @@ async def run_function(slug: str, name: str, input: Any = None, *, trigger: str 
                        depth: int = 0) -> RunResult:
     """Run an installed app's function for real and log it.
 
-    trigger is "call" (Jarvis or the UI), "schedule" or "event". `depth` is the
+    trigger is "call" (Jarvis or the UI), "schedule", "event" or "worker" (a debugging worker's own
+    call, which records no app error). `depth` is the
     event chain depth of what triggered it; the run's own writes are one deeper.
     """
     from app.app_platform.errors import record_error
@@ -387,6 +391,10 @@ async def run_function(slug: str, name: str, input: Any = None, *, trigger: str 
     spec = (app.manifest.get("functions") or {}).get(name)
     if spec is None:
         raise FunctionError(f"{app.title} has no function {name}")
+    from app.app_platform.effects import is_external
+    from app.config import settings
+    if settings.jarvis_instance == "test" and is_external(app, name):
+        return RunResult("error", error=f"Function {name} has an external effect; a test instance never runs it")
     if trigger in {"schedule", "event"}:
         from app.app_platform.effects import background_allowed
         if not await background_allowed(app, name):
@@ -412,7 +420,7 @@ async def run_function(slug: str, name: str, input: Any = None, *, trigger: str 
         stale = select(AppFunctionRun.id).where(AppFunctionRun.app_slug == slug).order_by(
             AppFunctionRun.started_at.desc()).offset(RUNS_KEPT_PER_APP)
         await session.execute(delete(AppFunctionRun).where(AppFunctionRun.id.in_(stale)))
-    if not result.ok:
+    if not result.ok and trigger != "worker":  # a debugging worker's own call must not start a repair of it
         await record_error(slug, f"Function {name} failed ({trigger}): {result.error}",
                            "\n".join(part for part in (result.traceback, result.logs) if part))
     return result

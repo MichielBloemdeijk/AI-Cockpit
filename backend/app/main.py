@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from app.config import settings
 from app.api import app_platform, auth, chat, devices, jarvis, notifications, orchestration, task_context, tasks
 from app.api.private import PRIVATE_HEADERS
-from app.api import conversations, knowledge, worker_tools
+from app.api import conversations, debug, knowledge, worker_tools
 from app.app_platform import app_runtime, close_apps_engine, ensure_apps_database, install_builtin_apps
 from app.db.session import close_engine, initialize_engine, run_migrations
 from app.services.conversations.store import conversation_store
@@ -90,14 +90,22 @@ async def lifespan(application: FastAPI):
         stack.push_async_callback(jarvis_live_telemetry.stop)
         stack.push_async_callback(openai_live_adapter.shutdown)
         openai_live_adapter.start_keep_warm()
-        await reminder_scheduler.start()
-        stack.push_async_callback(reminder_scheduler.stop)
+        # A worker's test instance (services/test_instance.py) runs nothing on its own schedule.
+        test_instance = settings.jarvis_instance == "test"
+        if not test_instance:
+            await reminder_scheduler.start()
+            stack.push_async_callback(reminder_scheduler.stop)
         await jarvis_coordinator.start()
         stack.push_async_callback(jarvis_coordinator.stop)
-        await conversation_observer.start()
-        stack.push_async_callback(conversation_observer.stop)
+        if not test_instance:
+            await conversation_observer.start()
+            stack.push_async_callback(conversation_observer.stop)
         await runtime_health_service.start()
         stack.push_async_callback(runtime_health_service.stop)
+        if settings.healer_enabled:
+            from app.services.healer import healer
+            await healer.start()
+            stack.push_async_callback(healer.stop)
         if settings.task_orchestration_enabled:
             await task_orchestration_service.start()
             stack.push_async_callback(task_orchestration_service.stop)
@@ -134,6 +142,7 @@ app.include_router(jarvis.router)
 app.include_router(task_context.router)
 app.include_router(tasks.router)
 app.include_router(worker_tools.router)
+app.include_router(debug.router)
 app.include_router(orchestration.router)
 app.include_router(knowledge.router)
 app.include_router(app_platform.router)

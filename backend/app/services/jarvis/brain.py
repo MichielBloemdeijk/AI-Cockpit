@@ -38,6 +38,7 @@ ALLOWED_SHELL_TOOLS = frozenset(
         "create_reminder",
         "list_reminders",
         "get_attention_checklist",
+        "check_health",
         "history_grep",
         "set_jarvis_voice",
         "start_new_jarvis_log",
@@ -240,6 +241,25 @@ class RestrictedBrainGateway:
             app = await app_platform.find_app(str(arguments.get("app") or ""))
         except app_platform.AppNotFound:
             return {"found": False, "speak": "No installed app matches that name; say so briefly."}
+        if tool_name in {"call_app_function", "open_app", "app_status", "query_app_data"}:
+            # What only the owner can fix about this app is said when they use it, once.
+            from app.services.app_repair import setup_needs
+            needs = await setup_needs(app.slug)
+            if needs:
+                output = await self._app_tool_for(tool_name, app, arguments, call_id=call_id, session_id=session_id,
+                                                  generation=generation)
+                return {**output, "needs_you": needs, "speak_also": (
+                    "Tell the user in one sentence what they need to do (needs_you), then answer.")}
+        return await self._app_tool_for(tool_name, app, arguments, call_id=call_id, session_id=session_id,
+                                        generation=generation, conversation_id=conversation_id,
+                                        origin_turn_id=origin_turn_id, request=request, brief=brief)
+
+    async def _app_tool_for(self, tool_name: str, app, arguments: dict[str, Any], *, call_id: str,
+                            session_id: str | None, generation: int | None, conversation_id: str = "",
+                            origin_turn_id: str | None = None, request: str = "", brief: str | None = None
+                            ) -> dict[str, Any]:
+        from app import app_platform
+
         if tool_name in {"build_app", "fix_app"}:
             current = f"the installed app {app.title} (slug {app.slug}, version {app.version})"
             if tool_name == "build_app":
@@ -759,6 +779,10 @@ class RestrictedBrainGateway:
                 "total_pending": checklist.total_pending,
                 "next_cursor": checklist.next_cursor,
             })
+
+        if tool_name == "check_health":
+            from app.services.incidents import health_report
+            return BrainResult(output=await health_report())
 
         if tool_name == "history_grep":
             matches, truncated, elapsed_ms = await history_retrieval_service.search(

@@ -10,8 +10,8 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
 
-from app.db.tables import (AssistantPromise, ConversationObservation, NotificationOutbox, RuntimeComponentHealth,
-    TaskPresentation)
+from app.db.tables import (AssistantPromise, ConversationObservation, Incident, NotificationOutbox,
+    RuntimeComponentHealth, TaskPresentation)
 
 STALE_HEARTBEAT = timedelta(minutes=2)
 UNDELIVERED_REQUEST = timedelta(minutes=15)
@@ -91,4 +91,14 @@ async def diagnose(db, *, now: datetime | None = None, observer=None, live: bool
             {"dropped_promises": dropped},
             "Review the promise texts and their conversations; if Jarvis keeps over-promising, tighten the Live update "
             "policy (services/jarvis/task_updates.py) and add an adaptive scenario reproducing it."))
+
+    # Failures that leave no state behind are recorded as incidents (services/incidents.py).
+    from app.services.incidents import ACTIVE, SHOWN_DAYS, as_finding
+    try:
+        rows = (await db.execute(select(Incident).where(Incident.status.in_(ACTIVE),
+            Incident.last_seen_at >= now - timedelta(days=SHOWN_DAYS)).order_by(Incident.last_seen_at.desc())
+            .limit(20))).scalars().all()
+    except OperationalError:  # databases recorded before incidents
+        rows = []
+    findings.extend(as_finding(row) for row in rows)
     return findings

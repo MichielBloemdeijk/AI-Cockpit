@@ -135,6 +135,9 @@ class _ResponseAttempt:
     input_item_id: str | None = None
     cancel_requested_monotonic: float | None = None
     watchdog_task: asyncio.Task[None] | None = None
+    # Evidence for an incident when the watchdog gives up on this response.
+    last_event_kind: str | None = None
+    tool_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1208,13 +1211,35 @@ class JarvisCoordinator:
                     return
                 attempt.provider_response_id = response_id
             attempt.last_activity_monotonic = time.monotonic()
+            attempt.last_event_kind = event.kind
             if event.kind == "shell_call":
                 # A tool is running; its own timeout bounds it, not the response watchdog.
                 attempt.state = "tool"
+                attempt.tool_name = str(event.payload.get("name") or "") or None
             elif event.kind == "assistant_generating":
                 attempt.state = "generating"
             elif event.kind in {"assistant_speaking", "assistant_transcript_delta"}:
                 attempt.state = "speaking"
+
+    async def _record_lost_response(self, session_id: str, generation: int, event: VoiceProviderEvent) -> None:
+        """A session that ends with a response in flight loses it; the watchdog records its own closes."""
+        reason = str(event.payload.get("reason") or event.payload.get("error") or event.kind)
+        gate = self._response_gates.get((session_id, generation))
+        if gate is None or reason in {"response_watchdog_timeout", "explicit_fresh_start", "superseded",
+                                                           "shell_requested", "developer_immediate", "wake_gate_timeout"}:
+            return
+        async with gate.lock:
+            attempt = gate.attempt
+            if attempt is None or attempt.state == "cancelling":
+                return
+            evidence = {"session_id": session_id, "generation": generation, "request_id": attempt.request_id,
+                        "response_id": attempt.provider_response_id, "state": attempt.state, "reason": reason,
+                        "last_event": attempt.last_event_kind, "last_tool": attempt.tool_name,
+                        "response_seconds": round(time.monotonic() - attempt.started_monotonic, 1)}
+        from app.services import incidents
+        await incidents.record("response_lost", "jarvis_coordinator", (
+            f"A Jarvis response was lost when the session ended ({reason}) while it was {evidence['state']}"),
+            key=f"{reason}:{evidence['state']}", severity="medium", evidence=evidence)
 
     async def _ensure_response_watchdog(
         self,
@@ -1243,6 +1268,7 @@ class JarvisCoordinator:
             should_cancel = False
             should_close = False
             response_id: str | None = None
+            evidence: dict[str, Any] | None = None
             async with gate.lock:
                 attempt = gate.attempt
                 if attempt is None or attempt.request_id != request_id:
@@ -1254,9 +1280,22 @@ class JarvisCoordinator:
                 elif attempt.state != "tool":
                     timeout = 5.0 if attempt.state == "submitting" else 15.0
                     if now - attempt.last_activity_monotonic >= timeout:
+                        evidence = {"session_id": session_id, "generation": generation, "request_id": request_id,
+                                    "response_id": response_id, "state": attempt.state, "reason": attempt.reason,
+                                    "silent_seconds": round(now - attempt.last_activity_monotonic, 1),
+                                    "response_seconds": round(now - attempt.started_monotonic, 1),
+                                    "last_event": attempt.last_event_kind, "last_tool": attempt.tool_name}
                         attempt.state = "cancelling"
                         attempt.cancel_requested_monotonic = now
                         should_cancel = True
+            if evidence is not None:
+                from app.services import incidents
+                await incidents.record("response_watchdog_closed", "jarvis_coordinator", (
+                    f"Jarvis gave up on a response after {evidence['silent_seconds']} s without progress "
+                    f"(state {evidence['state']}, last event {evidence['last_event'] or 'none'}"
+                    + (f", last tool {evidence['last_tool']}" if evidence["last_tool"] else "") + ")"),
+                    key=f"{evidence['state']}:{evidence['last_event']}:{evidence['last_tool']}",
+                    severity="high", evidence=evidence)
             session = await self.get_session(session_id)
             if session is None:
                 return
@@ -1278,6 +1317,33 @@ class JarvisCoordinator:
                     emit_event=True,
                 )
                 return
+
+    async def deliver_late_reply(self, session_id: str, *, response_id: str, transcript: str,
+                                 input_item_id: str | None = None) -> str | None:
+        """A typed reply whose session closed first: add it to that conversation instead of losing it."""
+        if not transcript.strip():
+            return None
+        async with session_scope() as session:
+            realtime = await session.get(LiveSession, session_id)
+            if realtime is None:
+                return None
+            repo = ConversationRepository(session)
+            event = await repo.append_event(
+                conversation_id=realtime.conversation_id, run_id=None, actor_kind="assistant",
+                event_type="conversation.assistant.message.completed",
+                payload_json={"generated_transcript": transcript, "heard_transcript": transcript, "late": True,
+                              "response_id": response_id, "input_item_id": input_item_id},
+                branch_key="main", idempotency_key=f"late-reply:{response_id}")
+            existing = str((event.payload_json or {}).get("turn_id") or "")
+            if existing:
+                return existing
+            message = await repo.create_message(
+                conversation_id=realtime.conversation_id, source_event_id=event.id, role="assistant",
+                author_label="Jarvis", content=transcript, modality="text", execution_mode="jarvis_shell",
+                communication_state="completed")
+            await record_message_timeline_item(repo, message)
+            event.payload_json = {**(event.payload_json or {}), "turn_id": message.id}
+            return message.id
 
     async def start_fresh_log(self, *, idempotency_key: str):
         current = await self.get_active_session()
@@ -1631,6 +1697,8 @@ class JarvisCoordinator:
         """Record one provider event, apply its transition, then run its effects after commit."""
         if event.kind.startswith("assistant_") or event.kind == "shell_call":
             await self._observe_controlled_response(session_id, generation, event)
+        if event.kind in {"disconnected", "provider_error"}:
+            await self._record_lost_response(session_id, generation, event)
         if event.kind == "user_speaking":
             self._schedule_barge_in_cancel(
                 session_id,

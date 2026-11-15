@@ -57,7 +57,7 @@ PAGE_TOOL_TIMEOUT_SECONDS = 170
 PAGE_TOOLS = frozenset({"create_page", "change_page"})
 
 READ_TOOLS = frozenset({"list_tasks", "get_task", "list_reminders", "get_attention_checklist",
-    "history_grep", "look_at_screen", "list_apps", "query_app_data", "app_status"})
+    "history_grep", "look_at_screen", "list_apps", "query_app_data", "app_status", "check_health"})
 
 
 @dataclass(frozen=True)

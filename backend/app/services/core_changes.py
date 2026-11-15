@@ -1,10 +1,14 @@
-"""change_core@1: a worker changes the core on its own branch; the owner approves the deploy and the merge.
+"""change_core@1: a worker changes the core on its own branch, deploys it and merges it.
 
 The worker works in `<workspace>/core`, a git worktree of the home checkout on
 `jarvis/<task>`, cut from the release Jarvis runs. Deploys go through the
-supervisor (`personal_host.submit`) after the owner picks Deploy; the task
-waits meanwhile and is woken when the outcome is in the deploy history. The
-state of each deploy and merge lives in `<workspace>/core-change.json`.
+supervisor (`personal_host.submit`) without asking the owner (decision
+2026-11-15, docs/jarvis-tasks/17-self-debugging.md): the self-tests, the health
+gate and the automatic rollback guard them. The task waits meanwhile and is
+woken when the outcome is in the deploy history. A deployed branch is merged
+into the owner's current branch only onto a clean checkout without conflicts;
+otherwise it waits and Jarvis mentions it. The state of each deploy and merge
+lives in `<workspace>/core-change.json`.
 """
 from __future__ import annotations
 
@@ -22,7 +26,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.db.session import session_scope
-from app.db.tables import Task, TaskQuestion
+from app.db.tables import Task
 from app.jarvis_tasks.releases import Releases
 from app.services.tasks import lifecycle
 from app.services.tasks.service import task_service
@@ -34,8 +38,10 @@ STATE_FILE = "core-change.json"
 DEPLOY_REASON = "Deploying a core change"
 # Woken earlier once the outcome is recorded; these only bound a lost wake-up.
 DEPLOY_WAIT = timedelta(minutes=12)
+# Acceptance runs (docs/jarvis-tasks/17-self-debugging.md) pin a task's base and send its deploy to the test
+# instance and its merge to a scratch branch: {task id: {"base", "deploy": "test_instance", "merge_into"}}.
+OVERRIDES = ".cockpit/jarvis/core-overrides.json"
 RECHECK_WAIT = timedelta(minutes=3)
-DEPLOY, MERGE = "Deploy", "Merge"
 
 
 def outcome_text(outcome: str) -> str:
@@ -78,6 +84,13 @@ class CoreChange:
         except (OSError, ValueError):
             self.state = {}
 
+    @property
+    def override(self) -> dict[str, Any]:
+        try:
+            return json.loads((self.releases.home / OVERRIDES).read_text(encoding="utf-8")).get(self.task_id) or {}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
     def save(self) -> None:
         temporary = self.file.with_suffix(".new")
         temporary.write_text(json.dumps(self.state, indent=2), encoding="utf-8")
@@ -90,7 +103,8 @@ class CoreChange:
         if not self.state.get("ready"):
             home = self.releases.home
             current = self.releases.current()
-            base = current["commit"] if current else self.releases.resolve("HEAD")
+            base = self.override.get("base") or (current["commit"] if current else self.releases.resolve("HEAD"))
+            base = self.releases.resolve(base)
             slug = re.sub(r"[^a-z0-9]+", "-", title.casefold()).strip("-")[:40].strip("-") or "change"
             branch = self.state.get("branch") or f"jarvis/{slug}-{self.task_id[:8]}"
             self.state.update(branch=branch, base=base)
@@ -134,66 +148,66 @@ class CoreChange:
 
     # --- deploy -----------------------------------------------------------------
 
-    async def deploy(self, summary: str, *, fence: dict[str, str], ask_again: bool) -> dict[str, Any]:
+    async def deploy(self, summary: str, *, fence: dict[str, str], retry: bool = False) -> dict[str, Any]:
+        """Deploy without asking (owner decision 2026-11-15): the self-tests, health gate and rollback guard it."""
         commit = await asyncio.to_thread(self.commit, summary)
         if commit == self.state["base"]:
             return {"status": "nothing_to_deploy", "detail": "The branch has no changes against the running release."}
         deploys = self.state.setdefault("deploys", [])
         entry = next((item for item in deploys if item["commit"] == commit), None)
         if entry is None:
-            entry = {"commit": commit, "questions": []}
+            entry = {"commit": commit}
             deploys.append(entry)
         entry["summary"] = summary  # the latest, which may explain a retry
-        if entry.get("outcome") in {"rolled_back", "failed"} and ask_again:
-            # The same commit again, for a failure from outside it: a new request after a new approval.
+        if entry.get("outcome") in {"rolled_back", "failed"} and retry:
+            # The same commit again, for a failure from outside it.
             for key in ("request", "outcome", "reason"):
                 entry.pop(key, None)
-            entry["questions"] = []
         if entry.get("request"):
             return await self._deploy_outcome(entry, fence)
-        answer = await self._answer(entry["questions"][-1]) if entry["questions"] else None
-        if answer is None and entry["questions"] and not ask_again:
-            return {"status": "waiting_for_input", "question_id": entry["questions"][-1]}
-        if answer is not None and answer["approved"]:
-            from app.jarvis_tasks.personal_host import submit
-            entry["request"] = uuid4().hex
-            self.save()
-            # Wait first: the backend may restart before this tool call returns.
-            await task_service.wait_until(self.task_id, resume_at=utc_now() + DEPLOY_WAIT,
-                                          reason=deploy_reason(entry["request"]),
-                                          idempotency_key=f"core-deploy:{entry['request']}", **fence)
-            submit("deploy", commit, task=self.task_id, identifier=entry["request"])
-            return {"status": "deploying", "commit": commit[:12],
-                    "next": "Stop tools. The task resumes when the deploy has an outcome; then call core_deploy again."}
-        if answer is not None and not ask_again:
-            return {"status": "declined", "answer": answer["text"],
-                    "next": ("Stop, or change what the answer asks for and call core_deploy again. If the owner "
-                             "agreed in their own words, call core_deploy with ask_again true.")}
-        return await self._ask(entry, fence)
-
-    async def _ask(self, entry: dict, fence: dict[str, str]) -> dict[str, Any]:
-        changes = await asyncio.to_thread(self.releases.changes, self.state["base"], entry["commit"])
-        restarts = " and ".join(changes["parts"]) or "nothing"
-        failed = self.state.get("last_failure")
-        text = f"Deploy this change to Jarvis? {entry['summary'].strip()}"
-        text += f"\n\nRestarts: {restarts}" + ("; it changes the database schema." if changes["migrates"] else ".")
-        if failed:
-            text += f"\nThe last deploy {outcome_text(failed['outcome'])}: {failed.get('reason') or 'no reason recorded'}"
-        question = await task_service.ask_question(self.task_id, questions=[{
-            "question": text, "header": "Deploy",
-            "options": [{"label": DEPLOY, "description": "Build, test and switch; rolls back on failure."},
-                        {"label": "Not now"}]}],
-            idempotency_key=f"core-deploy:{entry['commit']}:{entry.get('asked', 0)}", **fence)
-        entry["questions"].append(question.id)
-        entry["asked"] = entry.get("asked", 0) + 1
+        if self.override.get("deploy") == "test_instance":
+            return await self._deploy_to_test_instance(entry)
+        from app.jarvis_tasks.personal_host import submit
+        changes = await asyncio.to_thread(self.releases.changes, self.state["base"], commit)
+        entry["request"] = uuid4().hex
         self.save()
-        return {"status": "waiting_for_input", "question_id": question.id,
-                "next": "Stop tools; the owner decides whether to deploy."}
+        restarts = " and ".join(changes["parts"]) or "nothing"
+        await task_service.publish_progress(
+            self.task_id, summary=f"Deploying {commit[:12]}: {summary.strip().splitlines()[0][:200]} (restarts "
+                                  f"{restarts}{'; migrates the database' if changes['migrates'] else ''})",
+            idempotency_key=f"core-deploy-start:{entry['request']}", **fence)
+        # Wait first: the backend may restart before this tool call returns.
+        await task_service.wait_until(self.task_id, resume_at=utc_now() + DEPLOY_WAIT,
+                                      reason=deploy_reason(entry["request"]),
+                                      idempotency_key=f"core-deploy:{entry['request']}", **fence)
+        submit("deploy", commit, task=self.task_id, identifier=entry["request"])
+        return {"status": "deploying", "commit": commit[:12], "restarts": changes["parts"],
+                "next": "Stop tools. The task resumes when the deploy has an outcome; then call core_deploy again."}
+
+    async def _deploy_to_test_instance(self, entry: dict) -> dict[str, Any]:
+        """An acceptance run deploys to its test instance: restart it on the commit and check that it answers."""
+        from app.services.test_instance import TestInstance
+        instance = TestInstance(self.workspace, self.task_id)
+        await asyncio.to_thread(instance.stop)
+        try:
+            await asyncio.to_thread(instance.start)
+        except RuntimeError as error:
+            entry.update(request="test-instance", outcome="failed", reason=str(error)[:1000])
+            self.save()
+            return {"status": "failed", "commit": entry["commit"][:12], "reason": str(error)[:1000],
+                    "next": "Fix the cause and call core_deploy again."}
+        entry.update(request="test-instance", outcome="deployed", reason=None)
+        self.save()
+        return {"status": "deployed", "commit": entry["commit"][:12], "to": "the test instance (acceptance run)",
+                "next": "Check it with debug_jarvis_turn instance test, then core_merge."}
 
     async def _deploy_outcome(self, entry: dict, fence: dict[str, str]) -> dict[str, Any]:
         from app.jarvis_tasks.personal_host import read_history
         outcome = next((item for item in read_history(self.releases.root / "history.jsonl")
                         if item.get("id") == entry["request"]), None)
+        if entry.get("request") == "test-instance":
+            return {"status": entry["outcome"], "commit": entry["commit"][:12], "reason": entry.get("reason"),
+                    "to": "the test instance (acceptance run)"}
         if outcome is None:
             await task_service.wait_until(self.task_id, resume_at=utc_now() + RECHECK_WAIT,
                                           reason=deploy_reason(entry["request"]),
@@ -214,61 +228,75 @@ class CoreChange:
                 "parts": outcome.get("parts"), "restored_databases": outcome.get("restored")}
         if result != "deployed":
             view["logs"] = str(self.releases.logs)
-            view["next"] = ("Fix the cause and call core_deploy again; to deploy this same commit again (the cause "
-                            "was outside it), call core_deploy with ask_again true.")
+            view["next"] = ("Read the reason (debug_releases with log, debug_logs), fix the cause and call "
+                            "core_deploy again; to deploy this same commit again (the cause was outside it), call "
+                            "core_deploy with retry true.")
         return {key: value for key, value in view.items() if value is not None}
-
-    async def _answer(self, question_id: str) -> dict[str, Any] | None:
-        async with session_scope() as session:
-            question = await session.get(TaskQuestion, question_id)
-        if question is None or question.state != "answered":
-            return None
-        choices = question.answer_json or [{}]
-        selected = choices[0].get("selected") or []
-        return {"approved": bool(selected) and selected[0] in {DEPLOY, MERGE}, "text": question.answer or ""}
 
     # --- merge ------------------------------------------------------------------
 
-    async def merge(self, *, fence: dict[str, str], ask_again: bool) -> dict[str, Any]:
-        merge = self.state.setdefault("merge", {"questions": []})
-        if merge.get("result"):
+    async def merge(self) -> dict[str, Any]:
+        """Merge the deployed branch into the owner's current branch, without asking, only onto a clean checkout."""
+        merge = self.state.setdefault("merge", {})
+        if (merge.get("result") or {}).get("status") == "merged":
             return merge["result"]
         self._require_checkout()
         if not any(item.get("outcome") == "deployed" for item in self.state.get("deploys", [])):
             return {"status": "not_deployed", "detail": "Deploy the change before merging it."}
         home = self.releases.home
-        target = (await asyncio.to_thread(_git, home, "branch", "--show-current")).stdout.strip()
-        answer = await self._answer(merge["questions"][-1]) if merge["questions"] else None
-        if answer is None and merge["questions"] and not ask_again:
-            return {"status": "waiting_for_input", "question_id": merge["questions"][-1]}
-        if answer is not None and answer["approved"]:
-            result = await asyncio.to_thread(self._merge_now, target)
-            if result["status"] == "merged":  # a refused merge can be tried again once the cause is gone
-                merge["result"] = result
-                self.save()
+        if self.override.get("merge_into"):
+            result = await asyncio.to_thread(self._merge_scratch, self.override["merge_into"])
+            merge["result"] = result
+            self.save()
             return result
-        if answer is not None and not ask_again:
-            return {"status": "declined", "answer": answer["text"]}
-        question = await task_service.ask_question(self.task_id, questions=[{
-            "question": (f"The change is deployed and running. Merge {self.state['branch']} into "
-                         f"{target or 'your checked-out commit'}? It's merged locally, never pushed."),
-            "header": "Merge", "options": [{"label": MERGE}, {"label": "Not now"}]}],
-            idempotency_key=f"core-merge:{self.task_id}:{len(merge['questions'])}", **fence)
-        merge["questions"].append(question.id)
+        target = (await asyncio.to_thread(_git, home, "branch", "--show-current")).stdout.strip()
+        result = await asyncio.to_thread(self._merge_now, target)
+        merge["result"] = result
         self.save()
-        return {"status": "waiting_for_input", "question_id": question.id,
-                "next": "Stop tools; the owner decides whether to merge."}
+        if result["status"] != "merged":
+            from app.services import incidents
+            await incidents.record("core_unmerged", "core_changes", (
+                f"{self.state['branch']} is deployed but not merged into {target or 'a branch'}: "
+                f"{result.get('detail', '')[:200]}"), key=self.state["branch"], severity="low", owner_facing=True,
+                evidence={"branch": self.state["branch"], "into": target, "task": self.task_id, **result,
+                          "mention": (f"A change I deployed is on branch {self.state['branch']} and not merged into "
+                                      f"{target or 'your branch'} yet: {result.get('reason') or 'see the task'}.")})
+        return result
+
+    def _merge_scratch(self, target: str) -> dict[str, Any]:
+        """An acceptance run merges into a scratch branch cut from its base, never the owner's branch."""
+        home, branch = self.releases.home, self.state["branch"]
+        _git(home, "branch", "-f", target, self.state["base"])
+        scratch = self.workspace / "merge-scratch"
+        _git(home, "worktree", "add", "--force", str(scratch), target)
+        try:
+            result = _git(scratch, "-c", "user.name=Jarvis", "-c", "user.email=jarvis@localhost", "merge", "--no-ff",
+                          "--no-edit", branch, check=False)
+            if result.returncode:
+                _git(scratch, "merge", "--abort", check=False)
+                return {"status": "not_merged", "into": target, "reason": "the merge has conflicts",
+                        "detail": (result.stderr or result.stdout).strip()[-800:]}
+            return {"status": "merged", "into": target, "branch": branch,
+                    "commit": _git(scratch, "rev-parse", "HEAD").stdout.strip()}
+        finally:
+            _git(home, "worktree", "remove", "--force", str(scratch), check=False)
 
     def _merge_now(self, target: str) -> dict[str, Any]:
         home, branch = self.releases.home, self.state["branch"]
         if not target:
-            return {"status": "not_merged", "detail": "The owner's checkout is not on a branch."}
+            return {"status": "not_merged", "reason": "your checkout is not on a branch",
+                    "detail": "The owner's checkout is not on a branch."}
+        dirty = _git(home, "status", "--porcelain", "--untracked-files=no", check=False).stdout.strip()
+        if dirty:
+            # Never merge onto the owner's uncommitted work; they merge it when they are ready.
+            return {"status": "not_merged", "into": target, "reason": "your checkout has uncommitted changes",
+                    "detail": "Uncommitted changes in the owner's checkout: " + " ".join(dirty.split())[:300]}
         result = _git(home, "-c", "user.name=Jarvis", "-c", "user.email=jarvis@localhost", "merge", "--no-ff",
                       "--no-edit", branch, check=False)
         if result.returncode:
             if (home / ".git/MERGE_HEAD").exists():
                 _git(home, "merge", "--abort", check=False)
-            return {"status": "not_merged", "into": target,
+            return {"status": "not_merged", "into": target, "reason": "the merge has conflicts",
                     "detail": (result.stderr or result.stdout).strip()[-800:]}
         _git(home, "worktree", "remove", "--force", str(self.path), check=False)
         return {"status": "merged", "into": target, "branch": branch,

@@ -1,7 +1,7 @@
 schema: workflow-definition.v2
 id: change_core
 version: 1
-purpose: Change Jarvis or Cockpit itself on a branch, deploy it after the owner approves, and merge it when they agree.
+purpose: Change or fix Jarvis or Cockpit itself on a branch, debug it on a test instance, deploy it and merge it.
 routing_examples:
   - Make Jarvis say the time in 24-hour format.
   - Add a button to the task page that copies the result.
@@ -13,6 +13,8 @@ required_initial_context: []
 capabilities:
   - task.context.read@1
   - core.change@1
+  - debug.read@1
+  - debug.live@1
   - task.question.ask@1
   - task.result.publish@1
   - task.finish@1

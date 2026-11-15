@@ -43,6 +43,10 @@ class CockpitError(Exception):
     """A platform call failed: invalid data, missing grant, network error."""
 
 
+class SetupError(Exception):
+    """Only the owner can fix this (an API to enable, an account to connect); no code change helps."""
+
+
 _protocol_in = sys.stdin.buffer
 _protocol_out = sys.stdout.buffer
 _next_id = 0
@@ -165,6 +169,10 @@ class Cockpit:
 
     def log(self, *values):
         print(*values)
+
+    def setup_error(self, message, fix=None):
+        """Stop: the owner must change a setting (enable an API, connect an account). fix says how, plainly."""
+        raise SetupError(f"{message}" + (f" | fix: {fix}" if fix else ""))
 
 
 def _json_dumps(value):

@@ -11,6 +11,7 @@ import asyncio
 from copy import deepcopy
 import json
 import logging
+import time
 from typing import Any
 from uuid import uuid4
 
@@ -87,12 +88,23 @@ class TextJarvisAdapter:
     async def _answer(self, key: tuple[str, int], response_id: str, pending: tuple[str, str],
                       context: dict[str, Any], *, request_id: str, response_kind: str,
                       presentation_ids: tuple[str, ...]) -> None:
+        from app.services import incidents
         turn_id, text = pending
+        started = time.monotonic()
+        mentions: list[dict[str, Any]] = []
         try:
-            reply = await self._route(key, response_id, text, context)
+            mentions = await incidents.due_mentions()
+            reply = await self._route(key, response_id, text, context, mentions=mentions)
         except Exception as error:  # noqa: BLE001 - the owner sees that it failed, the log says why
-            logging.getLogger(__name__).warning("Typed Jarvis turn failed: %s: %s", type(error).__name__, error)
+            logging.getLogger(__name__).warning("Typed Jarvis turn failed: %s: %s", type(error).__name__, error,
+                                                exc_info=True)
+            await incidents.record("typed_turn_failed", "jarvis_text", (
+                f"A typed turn failed with {type(error).__name__}: {str(error)[:300]}"),
+                key=f"{type(error).__name__}:{str(error)[:120]}", severity="high", evidence={
+                    "session_id": key[0], "generation": key[1], "response_id": response_id, "turn_id": turn_id,
+                    "request": text[:500], "error": f"{type(error).__name__}: {error}"[:2000]})
             reply = "I couldn't verify whether that was handled."
+            mentions = []
         conversation = self._conversation.setdefault(key, [])
         conversation += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
         del conversation[:-40]
@@ -101,8 +113,33 @@ class TextJarvisAdapter:
                 "response_id": response_id, "item_id": f"{response_id}:item", "transcript": reply,
                 "presentation_ids": list(presentation_ids), "response_kind": response_kind,
                 "request_id": request_id, "input_item_id": turn_id})
+            await incidents.mark_mentioned([item["id"] for item in mentions])
+            return
+        # The session closed while the router worked: keep the reply instead of dropping it.
+        seconds = round(time.monotonic() - started, 1)
+        delivered = await self._deliver_late(key[0], response_id, reply, turn_id)
+        await incidents.record("typed_reply_dropped", "jarvis_text", (
+            f"A typed reply was ready after {seconds} s but its session had closed"
+            + ("; it was added to the conversation late." if delivered else " and it could not be delivered.")),
+            key="session_closed_before_reply", severity="high", owner_facing=bool(delivered), evidence={
+                "session_id": key[0], "generation": key[1], "response_id": response_id, "turn_id": turn_id,
+                "request": text[:500], "reply_characters": len(reply), "seconds": seconds,
+                "late_message_id": delivered,
+                "mention": (f'My answer to "{text[:80]}" came late; it is in the conversation now.'
+                            if delivered else None)})
 
-    async def _route(self, key: tuple[str, int], response_id: str, text: str, context: dict[str, Any]) -> str:
+    @staticmethod
+    async def _deliver_late(session_id: str, response_id: str, reply: str, turn_id: str) -> str | None:
+        try:
+            from app.services.jarvis.coordinator import jarvis_coordinator
+            return await jarvis_coordinator.deliver_late_reply(session_id, response_id=response_id,
+                                                               transcript=reply, input_item_id=turn_id)
+        except Exception:  # noqa: BLE001 - the incident still records the drop
+            logging.getLogger(__name__).exception("Could not deliver a late typed reply")
+            return None
+
+    async def _route(self, key: tuple[str, int], response_id: str, text: str, context: dict[str, Any],
+                     *, mentions: list[dict[str, Any]] = ()) -> str:
         from app.services.jarvis.client_delegation import CLARIFICATION_POLICY, FINISH_TOOL
         from app.services.jarvis.openai_live_adapter import OpenAILiveAdapter, openai_live_adapter
         delegation = openai_live_adapter.client_delegation
@@ -114,7 +151,11 @@ class TextJarvisAdapter:
         marker = {"role": "developer", "content": (
             "Previous backend exchanges are private operation history. Already accepted outcomes are handled; "
             "do not admit them again. Handle only the typed request immediately following this marker.")}
-        inputs = deepcopy(history) + deepcopy(self._conversation.get(key, [])) + [marker, *deepcopy(exchange)]
+        notes = [{"role": "developer", "content": (
+            "Once, briefly and naturally, at the start or end of your reply, tell the user: "
+            + " ".join(item["mention"] for item in mentions))}] if mentions else []
+        inputs = (deepcopy(history) + deepcopy(self._conversation.get(key, [])) + notes
+                  + [marker, *deepcopy(exchange)])
         previous = None
         async with delegation.backend_lock:
             for _ in range(ROUNDS):

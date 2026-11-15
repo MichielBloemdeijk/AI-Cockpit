@@ -6,7 +6,8 @@ it names. The result must work on a phone screen and on a desktop.
 
 1. **Existing app:** call app_checkout first. It copies the current package to
    ./app and returns the next version number, stored record counts and recent
-   errors the app reported. Fix the cause of those errors when asked to repair.
+   errors the app reported. Fix the cause of those errors when asked to repair;
+   debug it first (see "Debugging a problem").
    **New app:** create ./app yourself, starting at version 1. Pick a short,
    lowercase slug (letters, digits, hyphens) and a plain title.
 2. Write the package, including UI tests in ./app/tests/ui.json and, when it
@@ -214,6 +215,21 @@ the internet, processing uploaded files, periodic jobs.
   ```
 
   A failed call raises `CockpitError` with the reason.
+- **Few requests.** A function Jarvis calls should answer within a few
+  seconds: Jarvis waits for it while the owner waits for Jarvis. Never make one
+  request per item when the API can do it in one: use the provider's batch
+  endpoint (Google: `https://www.googleapis.com/batch/gmail/v1` and
+  `.../batch/calendar/v3`, multipart/mixed with one part per request), ask
+  only for the fields you need (`fields=`, Gmail `format=metadata` with
+  `metadataHeaders`), and prefer list endpoints that already return what you
+  show. app_check warns when one test makes more than 5 requests to one host
+  and fails above 20.
+- **Setup errors.** When an API answers that only the owner can fix it (an API
+  not enabled for the project, `accessNotConfigured` or `SERVICE_DISABLED`; an
+  account to connect again), call `cockpit.setup_error(message, fix)` with a
+  plain fix ("Enable the Gmail API: <link from the error>"). It stops the
+  function, starts no repair, and Jarvis tells the owner the fix when they use
+  the app.
 - Use only the standard library and other files in `functions/` (import them
   by module name). Functions run in a separate process with a time limit (30 s
   by default, at most 300), 512 MiB of memory and no direct network, process
@@ -270,6 +286,8 @@ fine); `expect.error` is text the error must contain; `expect.records` and
   `"test-google-access-token"`; mock the API calls with `fetch`.
 - In the published body, tell the owner what to set or connect in Settings, App
   access, before the app fully works.
+- A missing setting is a setup error, not a bug: raise it with
+  `cockpit.setup_error` (see Functions), never retry around it.
 
 ## Other apps' data
 
@@ -365,3 +383,28 @@ finds a recipe for the dish on the phone's screen and saves it as a record.
   when the owner asks or a schedule clearly calls for it, never per record or
   per event. The result arrives as a record in the workflow's collection and
   the owner is notified.
+
+## Debugging a problem
+
+When you repair an app, find the cause before changing code. The debug_*
+tools read the running Jarvis; they are read-only and paged.
+
+1. Start from the request, the errors app_checkout returned and
+   debug_findings. Pin down **when** it went wrong.
+2. debug_app_runs for that window: each run's input, output, error, logs and
+   duration. debug_app_call runs a function for real (with the real account)
+   to reproduce it; functions with an external effect never run there.
+   debug_logs and debug_live_events show what Jarvis did around a call
+   (a slow function can cut off Jarvis's reply).
+3. Reproduce it in a function test (tests/functions.json) that fails, then fix
+   the cause, and check it with app_check. After publishing, debug_app_call
+   shows the installed version working.
+4. A setup error (an API not enabled, an account to connect) is not a code
+   problem: make the function raise `cockpit.setup_error` with the fix, change
+   nothing else, and say what the owner must do.
+5. When the evidence shows the cause is in Jarvis itself (the function host,
+   OAuth, the coordinator, the platform), don't patch around it in the app:
+   call start_core_change with what you found, then finish this repair and say
+   so. Change the app only when a safe app-side step is still worth it.
+6. Decide yourself when you have tested enough and when to stop trying. Ask the
+   owner only for a significant subjective decision.

@@ -67,8 +67,12 @@ Android companion ────────────────────�
   watch, database snapshot), checks the session secret, listener ownership and
   Tailscale, and refuses a second instance. Jarvis changes itself with the
   `change_core@1` workflow (`app/services/core_changes.py`): a worktree on a
-  `jarvis/` branch in the task workspace, deployed through the supervisor and
-  merged into the owner's branch, each only after the owner approves.
+  `jarvis/` branch in the task workspace, optionally run as a fenced test
+  instance on a copy of the data (`app/services/test_instance.py`), deployed
+  through the supervisor and merged into the owner's branch without asking
+  (the self-tests, health gate and rollback guard deploys; a merge lands only
+  on a clean checkout). The supervisor and the logon script append failures
+  to `.cockpit/jarvis/incidents.jsonl`.
 
 Shared configuration preconditions run in `Settings` (`app/config.py`) for
 every launch path; the personal host adds its host-specific checks.
@@ -96,7 +100,7 @@ only see presenter output.
 | Background orchestration | The `services/orchestration/` package: `service` (feedback intake and single-flight decisions), `runtime` (the restricted Codex host), `attention`, `authority`, `context`, `recovery`, `telemetry`, `visibility` (off unless `TASK_ORCHESTRATION_ENABLED`) |
 | Worker tools | `tasks/worker_tool_policy`, `tasks/project_tools`, `connector_permissions`, `native_research` |
 | Task updates | The `services/updates/` package: `presentations` (task facts coalesced and presented once per live generation), `notifications` (Web Push outbox), `notification_preferences`, `push_subscriptions`. Outside it: `commit_signals` (after-commit hints; durable rescans are the authority) |
-| Diagnostics | `diagnostics`, `runtime_health`, `jarvis/live_telemetry`, `jarvis/traffic` (observer hook used by the self-test recorder) |
+| Diagnostics and self-healing | `diagnostics` (findings from state and incidents), `incidents` (failures that leave no other trace: a dropped or failed typed reply, a watchdog close, a dead start, a failed deploy), `healer` (classifies incidents and starts one silent fix task at a time; follows its outcome), `app_repair` (app errors: setup errors go to the owner, code errors to a repair), `debug_reads` and `test_turns` (workers' read-only debug tools and test turns, `api/debug.py`), `test_instance`, `runtime_health`, `jarvis/live_telemetry`, `jarvis/traffic` (observer hook used by the self-test recorder) |
 
 Verification-only code lives apart: `app/selftest/` (Jarvis self-tests) and
 `app/jarvis_tasks/` (acceptance gates, rehearsals, probes, the personal host).

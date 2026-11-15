@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Ban, Bot, ExternalLink, Loader2, RefreshCw, Send } from "lucide-react";
 
 import { BriefCard } from "@/components/BriefCard";
+import { MarkdownContent } from "@/components/chat-message/MarkdownContent";
 import { QuestionCard } from "@/components/QuestionCard";
 import { TaskActivity } from "@/components/TaskActivity";
 import { TaskToolOverrides } from "@/components/TaskToolOverrides";
@@ -230,7 +231,7 @@ export function TaskDetailScreen({ taskId }: { taskId: string }) {
                 <article key={artifact.id} className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4">
                   <div className="text-xs font-medium uppercase tracking-wider text-emerald-300">{report ? "Workflow result" : artifact.artifact_type}</div>
                   <h3 className="mt-1 text-sm font-medium text-zinc-100">{report?.title || artifact.title || artifact.mime_type}</h3>
-                  {report && <p className="mt-3 whitespace-pre-wrap text-sm text-zinc-300">{report.body}</p>}
+                  {report && <div className="mt-3 text-sm leading-relaxed text-zinc-300"><MarkdownContent content={report.body} /></div>}
                   {report?.app && <Link href={`/apps/${encodeURIComponent(report.app)}`} className="mt-3 inline-flex items-center gap-1 text-sm text-sky-400"><ExternalLink size={14} /> Open app</Link>}
                   {report && report.sources.length > 0 && <p className="mt-3 text-xs text-zinc-500">Task evidence: {report.sources.map((source) => `#${source}`).join(", ")}</p>}
                   {!report && artifact.content_text && <pre className="mt-3 whitespace-pre-wrap font-sans text-sm text-zinc-300">{artifact.content_text}</pre>}

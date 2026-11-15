@@ -185,6 +185,10 @@ class Settings(BaseSettings):
     app_runtime_enabled: bool = True
     # Start a fix on its own when an app reports new errors (at most once a day per app).
     app_auto_repair: bool = True
+    # Imports incidents and starts fixes for them (services/healer.py); off on a test instance.
+    healer_enabled: bool = True
+    # "test": a worker's test instance (services/test_instance.py). Nothing reaches the owner or the outside world.
+    jarvis_instance: Literal["personal", "test"] = "personal"
     # Workflows (paid agent tasks) an app may start itself from its functions and UI per 24 hours.
     app_workflow_daily_limit: int = 10
     # Folder whose node_modules provide Playwright for the app package UI check.

@@ -86,7 +86,11 @@ switch ($Action) {
         if ($LASTEXITCODE -ne 0) { throw "Shutdown was not confirmed." }
         Start-Jarvis
     }
-    "Status" { Invoke-Host @("status") }
+    "Status" {
+        Invoke-Host @("status")
+        $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
+        if ($info) { Write-Host "Logon task: last run $($info.LastRunTime), result $($info.LastTaskResult), next $($info.NextRunTime)" }
+    }
     "Deploy" {
         Invoke-Host @("deploy", $Commit)
         if ($LASTEXITCODE -ne 0) { throw "The deploy did not go through; see the outcome above and $logs" }
@@ -102,8 +106,22 @@ switch ($Action) {
         New-Item -ItemType Directory -Path $logs -Force | Out-Null
         $runLog = Join-Path $logs "jarvis-run.log"
         function Write-Run([string]$text) { Add-Content -Path $runLog -Value "$([DateTime]::Now.ToString('s')) $text" }
+        function Write-Incident([string]$summary) {
+            # The backend imports this file (services/incidents.py), so a failed start becomes a finding.
+            $line = [ordered]@{ kind = "host_start_failed"; component = "jarvis_run"; summary = $summary; key = $summary
+                severity = "critical"; evidence = @{ run_log = $runLog }; at = [DateTime]::UtcNow.ToString("o") }
+            Add-Content -Path (Join-Path $repo ".cockpit\jarvis\incidents.jsonl") -Value ($line | ConvertTo-Json -Compress)
+        }
+        $stateFile = Join-Path $repo ".cockpit\jarvis\personal-host.json"
+        if (Test-Path $stateFile) {
+            # The 10-minute backstop runs this too: a host that is up needs nothing (status probes cost a check).
+            $state = Get-Content $stateFile -Raw | ConvertFrom-Json
+            if ($state.status -ne "Stopped" -and $state.pid -and (Get-Process -Id $state.pid -ErrorAction SilentlyContinue)) { return }
+        }
         try {
-            Write-Run "Run started (release $(Get-Release))"
+            Write-Run "Run started (release $(Get-Release); user $env:USERNAME; uv $([bool](Get-Command uv -ErrorAction SilentlyContinue)); node $([bool](Get-Command node -ErrorAction SilentlyContinue)))"
+            if (-not (Get-Release)) { throw "No release is selected (.cockpit\releases\current.json)." }
+            if (-not (Test-Path (Get-Python))) { throw "The release's Python is missing: $(Get-Python)" }
             $deadline = [DateTime]::UtcNow.AddMinutes(5)
             do {
                 Invoke-Host @("check") *> $null
@@ -112,20 +130,30 @@ switch ($Action) {
             } while ([DateTime]::UtcNow -lt $deadline)
             Write-Run "Tailscale check exit $LASTEXITCODE; starting the host"
             Start-Serve -Wait
-            Write-Run "Host exited (see personal-host.err.log)"
+            $errors = Join-Path $logs "personal-host.err.log"
+            $tail = if (Test-Path $errors) { (Get-Content $errors -Tail 5) -join " " } else { "" }
+            Write-Run "Host exited: $tail"
+            if (-not (Test-Path (Join-Path $repo ".cockpit\jarvis\personal-host.stop"))) {
+                Write-Incident "The Jarvis host exited without being asked to stop: $tail"
+            }
         } catch {
             Write-Run "Run failed: $($_.Exception.Message)"
+            Write-Incident "The logon start of Jarvis failed: $($_.Exception.Message)"
             throw
         }
     }
     "Install" {
         $script = Join-Path $PSScriptRoot "jarvis.ps1"
         $taskAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" Run" -WorkingDirectory $repo
-        $trigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-        $taskSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable
+        $logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+        $logon.Delay = "PT30S"  # the network and Tailscale come up after logon
+        # Backstop: every 10 minutes, start Jarvis when it isn't running (Run returns at once when it is).
+        $backstop = New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.Date) -RepetitionInterval (New-TimeSpan -Minutes 10)
+        $trigger = @($logon, $backstop)
+        $taskSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
         $principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
         Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $trigger -Settings $taskSettings -Principal $principal -Description "Starts the Jarvis supervisor at logon." -Force | Out-Null
-        Write-Host "Jarvis now starts at logon (scheduled task '$taskName'). Remove it with scripts/jarvis.ps1 Uninstall."
+        Write-Host "Jarvis now starts at logon and is restarted within 10 minutes when it stops (scheduled task '$taskName'). Remove it with scripts/jarvis.ps1 Uninstall."
     }
     "Uninstall" {
         Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue

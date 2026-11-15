@@ -13,6 +13,8 @@ required_initial_context: []
 capabilities:
   - task.context.read@1
   - app.package@1
+  - debug.read@1
+  - debug.live@1
   - task.question.ask@1
   - task.result.publish@1
   - task.finish@1

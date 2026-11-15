@@ -25,6 +25,7 @@ os.environ.setdefault("TASK_WINDOWS_SANDBOX", "unelevated")
 os.environ.setdefault("TASK_COMMAND_MODE", "trusted")
 # Tests drive the app runtime's steps directly instead of its background loop.
 os.environ.setdefault("APP_RUNTIME_ENABLED", "false")
+os.environ.setdefault("HEALER_ENABLED", "false")
 # Tests load Android harness scripts by path; they import their shared harness_support module.
 sys.path.append(str(Path(__file__).resolve().parents[2] / "android" / "scripts"))
 

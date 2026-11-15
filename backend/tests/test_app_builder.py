@@ -203,8 +203,10 @@ async def test_build_workflow_checks_out_installs_on_publish_and_replays(monkeyp
     args = await _claimed_build("Change the installed app Notes: add a colour")
 
     catalog = {tool["name"]: tool for tool in await _tool_catalog("app-build.v1", load_workflow("build_app@1").capabilities)}
-    assert set(catalog) == {"task_history", "app_checkout", "app_catalog", "app_check", "task_question", "result_publish",
-                            "task_finish"}
+    assert set(catalog) == {"task_history", "app_checkout", "app_catalog", "app_check", "start_core_change",
+                            "task_question", "result_publish", "task_finish", "debug_findings", "debug_logs",
+                            "debug_live_events", "debug_tasks", "debug_app_runs", "debug_releases",
+                            "debug_app_call", "debug_jarvis_turn"}
     publish_fields = set(catalog["result_publish"]["inputSchema"]["properties"])
     assert {"slug", "version"}.isdisjoint(publish_fields) and {"title", "body"} <= publish_fields
 

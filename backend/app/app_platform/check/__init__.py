@@ -331,6 +331,10 @@ def _matches(expected: Any, actual: Any) -> bool:
     return expected == actual
 
 
+WARN_REQUESTS_PER_HOST = 5
+MAX_REQUESTS_PER_HOST = 20
+
+
 async def _run_function_test(root: Path, manifest: AppManifest, collections: dict[str, dict],
                              test: FunctionTest) -> dict[str, Any]:
     report: dict[str, Any] = {"name": f"function {test.function}: {test.name}", "ok": False, "error": None,
@@ -378,6 +382,16 @@ async def _run_function_test(root: Path, manifest: AppManifest, collections: dic
         if count != expect.files.count:
             report["problems"].append(f"expected {expect.files.count} files starting with "
                                       f"{expect.files.prefix!r}, found {count}")
+    # One request per item makes a function slow enough to cut off Jarvis's reply (plan 17).
+    for host in sorted(set(services.fetched)):
+        count = services.fetched.count(host)
+        if count > MAX_REQUESTS_PER_HOST:
+            report["problems"].append(f"made {count} requests to {host}; batch them (at most "
+                                      f"{MAX_REQUESTS_PER_HOST}, see Functions: few requests)")
+        elif count > WARN_REQUESTS_PER_HOST:
+            report.setdefault("warnings", []).append(f"made {count} requests to {host}; use the API's batch "
+                                                     "endpoint or a list call that returns what you need")
+    report["requests"] = {host: services.fetched.count(host) for host in sorted(set(services.fetched))}
     for expectation in expect.workflows:
         count = sum(1 for start in services.started if expectation.workflow in (None, start["workflow"]))
         if count != expectation.count:
@@ -486,8 +500,9 @@ async def check_package(root: Path, *, screenshots: Path | None = None) -> dict[
     failed = [test["name"] for test in report["tests"] if not test["ok"]]
     if failed:
         problems.append(f"Tests failed: {', '.join(failed)}")
+    warnings = [f"{test['name']}: {warning}" for test in report["tests"] for warning in test.get("warnings", [])]
     return {"ok": not problems, "problems": problems, "slug": manifest.slug, "version": manifest.version,
-            "tests": report["tests"]}
+            "tests": report["tests"], **({"warnings": warnings} if warnings else {})}
 
 
 __all__ = ["check_package"]

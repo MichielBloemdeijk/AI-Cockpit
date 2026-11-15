@@ -1481,6 +1481,36 @@ class PushSubscription(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
 
+class Incident(Base):
+    """Something that went wrong once and left no other trace: a dropped reply, a watchdog close, a dead start.
+
+    Repeats of one fingerprint count up. The healer classifies each one and
+    starts a fix task for it, or keeps it for the owner (see services/incidents.py).
+    """
+
+    __tablename__ = "incidents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    kind: Mapped[str] = mapped_column(String(64), nullable=False)
+    component: Mapped[str] = mapped_column(String(64), nullable=False)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="medium")
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    # open -> fixing -> resolved | unfixed; setup and transient ones wait for the owner or for quiet.
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open", server_default="open")
+    classification: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    task_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # Fix tasks started for it; one that keeps coming back after fixes stops being retried.
+    fix_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    owner_facing: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    mentioned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 # --- Indexes -----------------------------------------------------------------
 
 
@@ -1538,3 +1568,4 @@ Index("ix_jarvis_live_events_created", JarvisLiveEvent.created_at)
 Index("ix_recall_documents_source", RecallDocument.source_type, RecallDocument.source_id)
 Index("ix_recall_documents_timestamp", RecallDocument.source_timestamp)
 Index("ix_jarvis_pairing_codes_expiry", JarvisPairingCode.expires_at)
+Index("ix_incidents_status_last_seen", Incident.status, Incident.last_seen_at)

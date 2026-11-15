@@ -1,4 +1,4 @@
-"""change_core@1: a core change on its own branch, deployed and merged only after the owner says so."""
+"""change_core@1: a core change on its own branch, deployed and merged without asking (gated, rolled back)."""
 from __future__ import annotations
 
 import json
@@ -74,7 +74,7 @@ def edit(change: CoreChange, text: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_core_change_deploys_only_after_the_owner_picks_deploy(home, tmp_path):
+async def test_a_core_change_deploys_without_asking_and_reads_its_outcome(home, tmp_path):
     releases, submitted = home
     claim = await claimed("deploy-flow")
     workspace = Path(claim.workspace_path)
@@ -87,23 +87,15 @@ async def test_a_core_change_deploys_only_after_the_owner_picks_deploy(home, tmp
     assert git(releases.home, "branch", "--show-current") == "main"  # the owner's checkout is untouched
     assert CoreChange(workspace, claim.task_id, releases=releases).checkout("other")["branch"] == checkout["branch"]
 
-    assert (await change.deploy("Nothing yet", fence=fence(claim), ask_again=False))["status"] == "nothing_to_deploy"
+    assert (await change.deploy("Nothing yet", fence=fence(claim)))["status"] == "nothing_to_deploy"
     edit(change, "VALUE = 2\n")
-    asked = await change.deploy("Raise the value to 2.", fence=fence(claim), ask_again=False)
-    assert asked["status"] == "waiting_for_input" and not submitted
-    detail = await task_service.get_task(claim.task_id)
-    question = detail.questions[-1]
-    assert question.owner_only and "Restarts: backend." in question.question
-    assert git(change.path, "log", "-1", "--format=%an %s") == "Jarvis Raise the value to 2."
-
-    await task_service.answer_question(claim.task_id, question.id, answer="Deploy", idempotency_key="answer-approve")
-    claim = await reclaim("deploy-flow")
-    deploying = await change.deploy("Raise the value to 2.", fence=fence(claim), ask_again=False)
-    assert deploying["status"] == "deploying"
+    deploying = await change.deploy("Raise the value to 2.", fence=fence(claim))
+    assert deploying["status"] == "deploying" and deploying["restarts"] == ["backend"]
     assert submitted == [{"action": "deploy", "commit": git(change.path, "rev-parse", "HEAD"), "task": claim.task_id,
                           "id": submitted[0]["id"]}]
+    assert git(change.path, "log", "-1", "--format=%an %s") == "Jarvis Raise the value to 2."
     detail = await task_service.get_task(claim.task_id)
-    assert detail.task.status == "waiting_until"
+    assert detail.task.status == "waiting_until" and not detail.questions  # nobody was asked
 
     # Another task's outcome, or none, wakes nothing; this request's outcome wakes the task.
     assert await wake_deployed_tasks(releases) == 0
@@ -118,70 +110,59 @@ async def test_a_core_change_deploys_only_after_the_owner_picks_deploy(home, tmp
     from app.services.tasks.reminder_scheduler import reminder_scheduler
     await reminder_scheduler.run_due()
     claim = await reclaim("deploy-flow")
-    outcome = await change.deploy("Raise the value to 2.", fence=fence(claim), ask_again=False)
+    outcome = await change.deploy("Raise the value to 2.", fence=fence(claim))
     assert outcome["status"] == "rolled_back" and outcome["reason"] == "The health gate failed: boom"
+    assert "debug_releases" in outcome["next"]
+    assert (await change.deploy("Raise the value to 2.", fence=fence(claim)))["status"] == "rolled_back"
 
-    assert (await change.deploy("Raise the value to 2.", fence=fence(claim), ask_again=False))["status"] == "rolled_back"
-    # The same commit again (the cause was outside it) is a new request, after a new approval.
-    retry = await change.deploy("Raise the value to 2.", fence=fence(claim), ask_again=True)
-    assert retry["status"] == "waiting_for_input" and len(submitted) == 1
-    await task_service.answer_question(claim.task_id, retry["question_id"], answer="Not now",
-                                       idempotency_key="answer-retry")
-    claim = await reclaim("deploy-flow")
-
-    # The fix is a new commit: the owner is asked again and told why the last deploy failed.
-    edit(change, "VALUE = 3\n")
-    again = await change.deploy("Raise the value to 3.", fence=fence(claim), ask_again=False)
-    assert again["status"] == "waiting_for_input"
-    question = (await task_service.get_task(claim.task_id)).questions[-1]
-    assert "The last deploy was rolled back: The health gate failed: boom" in question.question
+    # The same commit again (the cause was outside it) is a new request.
+    retry = await change.deploy("Raise the value to 2.", fence=fence(claim), retry=True)
+    assert retry["status"] == "deploying" and len(submitted) == 2 and submitted[1]["id"] != submitted[0]["id"]
 
 
 @pytest.mark.asyncio
-async def test_a_declined_deploy_is_not_submitted(home):
-    releases, submitted = home
-    claim = await claimed("declined")
-    change = CoreChange(Path(claim.workspace_path), claim.task_id, releases=releases)
-    change.checkout("Declined")
-    edit(change, "VALUE = 5\n")
-    await change.deploy("Five.", fence=fence(claim), ask_again=False)
-    question = (await task_service.get_task(claim.task_id)).questions[-1]
-    await task_service.answer_question(claim.task_id, question.id, answer="Not now", idempotency_key="answer-no")
-    claim = await reclaim("declined")
-    declined = await change.deploy("Five.", fence=fence(claim), ask_again=False)
-    assert declined["status"] == "declined" and declined["answer"] == "Not now" and not submitted
-    # Agreement in the owner's own words never deploys by itself; the worker asks again.
-    assert (await change.deploy("Five.", fence=fence(claim), ask_again=True))["status"] == "waiting_for_input"
-    assert not submitted
-
-
-@pytest.mark.asyncio
-async def test_a_deployed_change_merges_into_the_owners_branch_when_they_agree(home):
+async def test_a_deployed_change_merges_into_the_owners_branch_without_asking(home):
     releases, _ = home
     claim = await claimed("merge")
     change = CoreChange(Path(claim.workspace_path), claim.task_id, releases=releases)
     change.checkout("Merge me")
-    assert (await change.merge(fence=fence(claim), ask_again=False))["status"] == "not_deployed"
+    assert (await change.merge())["status"] == "not_deployed"
     edit(change, "VALUE = 7\n")
     commit = change.commit("Seven.")
-    change.state["deploys"] = [{"commit": commit, "outcome": "deployed", "questions": []}]
+    change.state["deploys"] = [{"commit": commit, "outcome": "deployed"}]
     # The owner kept working on main meanwhile, with an untracked file in the way of nothing.
     (releases.home / "notes.txt").write_text("owner's own\n", encoding="utf-8")
     (releases.home / "README.md").write_text("owner\n", encoding="utf-8")
     git(releases.home, "add", "README.md")
     git(releases.home, "-c", "user.name=Owner", "-c", "user.email=owner@localhost", "commit", "-q", "-m", "readme")
 
-    asked = await change.merge(fence=fence(claim), ask_again=False)
-    assert asked["status"] == "waiting_for_input"
-    question = (await task_service.get_task(claim.task_id)).questions[-1]
-    assert "into main" in question.question and "never pushed" in question.question
-    await task_service.answer_question(claim.task_id, question.id, answer="Merge", idempotency_key="answer-merge")
-    claim = await reclaim("merge")
-    merged = await change.merge(fence=fence(claim), ask_again=False)
+    merged = await change.merge()
     assert merged["status"] == "merged" and merged["into"] == "main"
+    assert not (await task_service.get_task(claim.task_id)).questions
     assert (releases.home / "backend/app.py").read_text(encoding="utf-8") == "VALUE = 7\n"
     assert (releases.home / "notes.txt").exists() and not change.path.exists()
-    assert (await change.merge(fence=fence(claim), ask_again=False)) == merged  # idempotent
+    assert (await change.merge()) == merged  # idempotent
+
+
+@pytest.mark.asyncio
+async def test_a_merge_never_lands_on_uncommitted_work_and_jarvis_mentions_it(home):
+    from sqlalchemy import select
+    from app.db.tables import Incident
+
+    releases, _ = home
+    claim = await claimed("dirty")
+    change = CoreChange(Path(claim.workspace_path), claim.task_id, releases=releases)
+    change.checkout("Dirty")
+    edit(change, "VALUE = 6\n")
+    change.state["deploys"] = [{"commit": change.commit("Six."), "outcome": "deployed"}]
+    (releases.home / "backend/app.py").write_text("VALUE = 1  # owner editing\n", encoding="utf-8")
+
+    result = await change.merge()
+    assert result["status"] == "not_merged" and result["reason"] == "your checkout has uncommitted changes"
+    assert (releases.home / "backend/app.py").read_text(encoding="utf-8") == "VALUE = 1  # owner editing\n"
+    async with session_scope() as session:
+        [incident] = (await session.execute(select(Incident).where(Incident.kind == "core_unmerged"))).scalars().all()
+    assert incident.owner_facing and change.state["branch"] in incident.evidence_json["mention"]
 
 
 def test_a_merge_conflict_is_aborted_and_reported(home):
@@ -212,3 +193,32 @@ async def test_the_live_setup_check_builds_the_session_without_calling_openai(mo
         monkeypatch.setattr(settings, "openai_api_key", "sk-test")
         checked = await client.get("/api/jarvis/live/setup-check")
     assert checked.status_code == 200 and checked.json()["tools"] > 5
+
+
+@pytest.mark.asyncio
+async def test_an_acceptance_run_deploys_to_its_test_instance_and_merges_into_a_scratch_branch(home, monkeypatch):
+    from app.services import test_instance
+
+    releases, submitted = home
+    claim = await claimed("acceptance")
+    started = []
+    monkeypatch.setattr(test_instance.TestInstance, "stop", lambda self: started.append("stop"))
+    monkeypatch.setattr(test_instance.TestInstance, "start", lambda self, fresh_data=False: started.append("start"))
+    base = git(releases.home, "rev-parse", "HEAD~1")  # a test branch's commit, not the running release
+    overrides = releases.home / core_changes.OVERRIDES
+    overrides.parent.mkdir(parents=True, exist_ok=True)
+    overrides.write_text(json.dumps({claim.task_id: {"base": base, "deploy": "test_instance",
+                                                     "merge_into": "jarvis-acceptance/merged"}}), encoding="utf-8")
+    change = CoreChange(Path(claim.workspace_path), claim.task_id, releases=releases)
+    assert change.checkout("Acceptance")["base"] == base
+    (change.path / "backend").mkdir(exist_ok=True)
+    edit(change, "VALUE = 4\n")
+    deployed = await change.deploy("Four.", fence=fence(claim))
+    assert deployed["status"] == "deployed" and "test instance" in deployed["to"] and started == ["stop", "start"]
+    assert not submitted  # the running Jarvis is never touched
+    assert (await change.deploy("Four.", fence=fence(claim)))["status"] == "deployed"
+    merged = await change.merge()
+    assert merged["status"] == "merged" and merged["into"] == "jarvis-acceptance/merged"
+    assert git(releases.home, "branch", "--show-current") == "main"
+    assert git(releases.home, "show", "jarvis-acceptance/merged:backend/app.py") == "VALUE = 4"
+    assert (releases.home / "backend/app.py").read_text(encoding="utf-8") == "VALUE = 1\n"

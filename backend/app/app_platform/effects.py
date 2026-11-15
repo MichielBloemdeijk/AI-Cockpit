@@ -62,6 +62,9 @@ async def jarvis_call(app: ActiveApp, function: str, input: Any, confirmation: s
     """None when Jarvis may run it now; otherwise what to tell Jarvis instead of running it."""
     if not is_external(app, function):
         return None
+    from app.config import settings
+    if settings.jarvis_instance == "test":
+        return {"ran": False, "error": f"{function} changes something outside Cockpit; a test instance never runs it"}
     current = await mode(app.slug, function)
     if current == "disabled":
         return {"ran": False, "error": f"The owner disabled {function} of {app.title} for Jarvis"}
@@ -86,4 +89,7 @@ async def jarvis_call(app: ActiveApp, function: str, input: Any, confirmation: s
 
 async def background_allowed(app: ActiveApp, function: str) -> bool:
     """A schedule or event can't wait for an answer: it runs an external function only when allowed."""
+    from app.config import settings
+    if is_external(app, function) and settings.jarvis_instance == "test":
+        return False
     return not is_external(app, function) or await mode(app.slug, function) == "allow"

@@ -9,8 +9,11 @@ CAPABILITY_TOOLS: dict[str, tuple[str, ...]] = {
     "task.question.ask@1": ("task_question",),
     "task.result.publish@1": ("result_publish",),
     "task.finish@1": ("task_finish",),
-    "app.package@1": ("app_checkout", "app_catalog", "app_check"),
-    "core.change@1": ("core_checkout", "core_deploy", "core_merge"),
+    "app.package@1": ("app_checkout", "app_catalog", "app_check", "start_core_change"),
+    "core.change@1": ("core_checkout", "core_instance", "core_deploy", "core_merge"),
+    "debug.read@1": ("debug_findings", "debug_logs", "debug_live_events", "debug_tasks", "debug_app_runs",
+                     "debug_releases"),
+    "debug.live@1": ("debug_app_call", "debug_jarvis_turn"),
 }
 
 INPUT_CONTEXTS = {
