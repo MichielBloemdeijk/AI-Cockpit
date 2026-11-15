@@ -535,9 +535,20 @@ Claude) made v3: the message details come from one Gmail batch request. Live,
 `inbox` takes 2.1 s instead of 9.4 s, with 2 requests instead of 16. The
 builder didn't time it live itself.
 
-*Not done.* The Android emulator check: the emulator's Jarvis app is linked to
-an old harness backend, so it needs re-pairing and plan 16's voice flows. The
-real reboot (open question 1). A Codex acceptance run. The contrived "run B"
+*Android emulator, partly (2026-11-15 evening).* The API-37 emulator's debug
+app was re-paired with the running Jarvis over its Tailscale HTTPS address. Over
+plain `http://10.0.2.2` or `localhost` the WebView drops the owner's `Secure`
+session cookie. The emulator needs `-dns-server 100.100.100.100` to resolve the
+tailnet name, and C: needed space before it would start. In the WebView a typed
+"Anything new in my inbox?" was answered in about 8 s. Google had disconnected
+the mail app, so the answer named the fix (reconnect in Settings, App access).
+That error became one `app_setup` incident and no repair task, as stage 5
+intends. The activity view showed the turn. Still open: the spoken build
+request with a briefing, a question answered from the notification, steering,
+a forced rollback while the phone stays connected, and a forced dropped reply
+mentioned late.
+
+*Not done.* The rest of the Android check above. The real reboot (open question 1). A Codex acceptance run. The contrived "run B"
 on a test instance was replaced by the real self-healing run above.
 
 Follow-ups seen on the way: task workspace paths are too deep for Windows
