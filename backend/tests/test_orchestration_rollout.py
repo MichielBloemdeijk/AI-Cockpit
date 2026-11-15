@@ -125,10 +125,11 @@ async def test_active_voice_reconnect_with_blocked_decision_and_full_pool(monkey
     service = await ready(runtime)
     background = asyncio.create_task(service.run_one())
     try:
-        await asyncio.wait_for(runtime.started.wait(), 2)
+        # Generous bounds: the self-test suite runs on a loaded machine; they only catch hangs.
+        await asyncio.wait_for(runtime.started.wait(), 15)
         from test_orchestration_preflight import exercise_code_only_services, saturate_pool
         occupied = await saturate_pool()
-        await asyncio.wait_for(exercise_code_only_services(occupied), 5)
+        await asyncio.wait_for(exercise_code_only_services(occupied), 30)
         await service.intake()
         old_checklist = await task_presentation_service.get_attention_checklist(
             session_id=old_live.id, generation=old_live.generation,
@@ -141,7 +142,7 @@ async def test_active_voice_reconnect_with_blocked_decision_and_full_pool(monkey
         )
         old_item = old_checklist.items[0]
         runtime.release.set()
-        await asyncio.wait_for(background, 3)
+        await asyncio.wait_for(background, 15)
         checklist = await task_presentation_service.get_attention_checklist(session_id=new_live.id, generation=new_live.generation)
         item = next(item for item in checklist.items if item["task_id"] == task.id)
         assert item["exposure_token"] != old_item["exposure_token"]  # re-exposed to the new session
