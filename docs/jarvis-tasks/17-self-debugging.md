@@ -1,7 +1,8 @@
 # Self-debugging and self-healing
 
-Status: **draft** 2026-11-08; owner answers folded in 2026-11-09 and
-2026-11-15, one question open (end of this document). Follows
+Status: stages 1-5 and 7 **built and live** 2026-11-15 (see "Built"); stage 6
+waits for the owner's reboot, stage 8 for re-pairing the emulator. Owner
+answers folded in 2026-11-09 and 2026-11-15, one question open (end). Follows
 [16 Building through Jarvis](16-building-through-jarvis.md) and the
 [vision](../VISION.md): "needs no maintenance" in the North Star, and "modular
 add-ons that Jarvis builds and maintains", which only holds when Jarvis can
@@ -485,6 +486,65 @@ tests count requests per host (warning above 5, failure above 20) and
 restart on failure; `Run` returns at once when the host runs, checks the
 release and its Python first, and writes an incident on every exit that didn't
 come from Stop. `Status` shows the task's last result.
+
+**Live (2026-11-15).** Deployed as 59216fb with the migration; the supervisor
+was restarted on the new code and the logon task reinstalled with the
+backstop. `debug_app_call` ran the mail app's `inbox` on the running Jarvis
+(9.4 s, 16 Gmail requests). An isolated test turn ("Is everything all right?")
+called `check_health` for real and answered in 6 s (two router responses). A
+test instance of a branch with the watchdog bug put back started in 8 s on a
+copy of the data, and "What's in my inbox?" there reproduced the motivating
+case: the watchdog closed after 15.3 s, the reply arrived late, and both
+incidents were recorded.
+
+*Self-healing on a real problem.* A deploy of fb45dfe failed its self-tests on
+a load-sensitive test. The incident started a silent `change_core` fix; a
+second deploy of mine restarted the backend under it, so the healer now
+restarts an interrupted fix (0e19670). The second attempt (Claude) read the
+release log, found the 2/3/5 s timeouts, loosened them, deployed 6814ab3
+itself, merged it into the owner's branch (c6b9f9f) and resolved the incident,
+with nobody asked.
+
+*Acceptance, first two runs.* With only "Jarvis didn't answer my inbox
+question", the worker read the findings and recent live events of the running
+Jarvis (which has the fix), sent an isolated test turn that answered, and
+finished as not reproducible without checking out `./core` or starting a test
+instance. Fixes: the isolated turn now says it doesn't cover the coordinator
+(fb45dfe), `change_core` looks back a week and must try a test-instance
+reproduction before concluding (f8c016e), and the healer's and escalated
+fixes run with high reasoning effort (Sonnet 5.5 at low effort stopped after
+two calls).
+
+*Acceptance passed on the third run* (task 55cc2203, Claude, high effort, the
+same words). The worker read the findings, logs and a week of live events,
+started a test instance of `./core`, reproduced the cut-off (15.5 s, no
+reply, a `response_watchdog_closed` incident with `last_tool` empty), read the
+coordinator, and named the cause: `shell_call` never reached the watchdog, so
+a 9 s tool plus the router's steps exceeded 15 s. The fix is tool-aware: a
+`shell_call` marks a tool in flight, the watchdog then allows 90 s, and the
+15 s clock restarts from the tool result. Its regression test fails on the
+buggy code and passes on the fix (checked afterwards). A fresh test instance
+answered twice (17 s, 20 s) without incidents; it deployed to the test
+instance and merged into the scratch branch, asked the owner nothing, and
+used 3 test turns. Not met: the test came after the patch rather than before,
+and part of its wider test run failed on Windows path length in the deep task
+workspace (not in the code it touched). Codex was not run.
+
+*Mail app (stage 5).* "The inbox is slow." through `fix_app` (build_app,
+Claude) made v3: the message details come from one Gmail batch request. Live,
+`inbox` takes 2.1 s instead of 9.4 s, with 2 requests instead of 16. The
+builder didn't time it live itself.
+
+*Not done.* The Android emulator check: the emulator's Jarvis app is linked to
+an old harness backend, so it needs re-pairing and plan 16's voice flows. The
+real reboot (open question 1). A Codex acceptance run. The contrived "run B"
+on a test instance was replaced by the real self-healing run above.
+
+Follow-ups seen on the way: task workspace paths are too deep for Windows
+(git can't remove two worktrees; tests in `./core` hit "Filename too long");
+`fix_app` passes old setup errors to the builder in its goal; the old release
+logged a transient SQLite connection error and a stale pool-supervisor lease
+at 15:03-15:05 on 2026-11-15.
 
 ## Testing
 
