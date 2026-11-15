@@ -272,9 +272,10 @@ export default function SettingsPage() {
             Ordinary progress stays in the app. Only terminal task states and questions that block work create Push alerts.
           </p>
         </section>
-        <AppAccessSettings />
         <WorkerToolSettings />
         </>}
+        {/* The phone too: Jarvis sends the owner here when an app's sign-in or secret needs them. */}
+        {access && <AppAccessSettings />}
       </div>
     </div>
   );

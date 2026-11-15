@@ -68,9 +68,12 @@ function AppRow({ item, act, googleReady }: { item: AppAccess; act: Act; googleR
   const [values, setValues] = useState<Record<string, string>>({});
   const connection = item.oauth?.connection;
   const signIn = async () => {
-    // Google refuses sign-in inside an embedded WebView, so it opens in the browser.
+    // Google refuses sign-in inside an embedded WebView, so it opens in the browser. The Jarvis
+    // app sends any outside address to the phone's browser, but opens no window once the tap is
+    // past (this awaits the server), so the phone navigates instead.
     const { url } = await startAppSignIn(item.slug);
-    window.open(url, "_blank", "noopener");
+    if (navigator.userAgent.includes(" JarvisPhone/")) window.location.assign(url);
+    else window.open(url, "_blank", "noopener");
   };
   return <div className="space-y-2 border-t border-zinc-700 pt-3">
     <div className="flex items-center justify-between gap-2">
