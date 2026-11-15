@@ -1,7 +1,7 @@
 # Worker access: closer to what Claude Code can do
 
-Status: **plan**, written 2026-11-16, nothing built. Owner questions at the
-end. Follows [17 Self-debugging](17-self-debugging.md) and the
+Status: **plan**, written 2026-11-16, nothing built. Owner answers folded in
+2026-11-16 (see "Owner decisions" at the end). Follows [17 Self-debugging](17-self-debugging.md) and the
 [vision](../VISION.md): Jarvis should do "anything non-physical that a human
 personal assistant can do", and "security is secondary for a personal project"
 reached only over the owner's Tailscale network.
@@ -41,19 +41,21 @@ Claude Code's own tools: `Read`, `Glob`, `Grep`, `Edit`, `Write`,
 are listed in `allowed_tools` with path rules, and `permission_mode="dontAsk"`
 keeps refusing everything that matches no rule:
 
-- `Read`, `Glob`, `Grep`: the read roots of workstream 2, minus the deny list.
-- `Edit`, `Write`, `NotebookEdit`: the task workspace and the leased writable
-  targets only (the same set `authorized_roots` returns today), as
-  `Edit(<root>/**)` rules.
+- `Read`, `Glob`, `Grep`: every drive, minus the deny list of workstream 2.
+- `Edit`, `Write`, `NotebookEdit`: everywhere, minus the deny list and the
+  system folders (`C:\Windows`, `Program Files`, `ProgramData`), as deny
+  rules (owner decision 2). Where to write is a hint, not a fence: see
+  workstream 2.
 - `Bash`, `PowerShell`: unrestricted, as `project_command` is today in trusted
   mode. Commands get the same environment scrubbing as `execute_trusted`
   (no `CLAUDE*`/`ANTHROPIC*`, `CODEX_HOME`, `OPENAI_API_KEY`, `AI_COCKPIT_HOME`)
   and stay in the worker's Job Object.
 
-**Codex.** In trusted mode with `native.local`, its own shell and `apply_patch`
-run with full access (`Sandbox.full_access`, approval `deny_all`). That
-is what trusted mode already means for commands. Codex has no path rules, so
-its write scope is the instructions plus the audit below.
+**Codex** (owner decision 5: the same as Claude). In trusted mode with
+`native.local`, its own shell and `apply_patch` run with full access
+(`Sandbox.full_access`, approval `deny_all`). That is what trusted mode
+already means for commands. Codex has no path rules, so the deny list and
+system folders reach it through its instructions and the audit below.
 
 **What the broker did that must not be lost.**
 
@@ -63,12 +65,13 @@ its write scope is the instructions plus the audit below.
   `line_changes` computes them for `project_write` today.
 - *Leases and stale-run fencing.* Leases are still taken at dispatch and checked
   when the run starts; a stale run's process tree is still killed by its Job
-  Object. Path rules are built from the leased roots, so a run without a lease
-  can't edit there.
+  Object. A lease now means "this task works here; two tasks don't edit one
+  repository at once", not "the only place it may write".
 - *Write audit.* After each run, `git status` in every configured project root
-  that the run did not lease. A change there becomes a `worker_wrote_outside`
-  incident (plan 17) with the files, and the result says so. It is not undone
-  automatically.
+  that the run did not lease. A change there (another task's repository, the
+  owner's checkout) becomes a `worker_wrote_outside` incident (plan 17) with
+  the files, and the result says so. It is not undone automatically. Writes
+  elsewhere are allowed and listed in the result from the activity items.
 - *Durable operation records.* `project_write` and `project_command` journaled
   an `operation_key` so an interrupted run never replays a command. Native
   tools have no such key. A resumed run re-reads the files instead of
@@ -79,11 +82,10 @@ The `project_*` tools stay for `TASK_COMMAND_MODE=native` (gated) and as a
 fallback when a harness can't run its native tools. Workflow instructions name
 the native tools first.
 
-### 2. Reading beyond this repository
+### 2. Reading and writing beyond this repository
 
-New setting `TASK_READ_ROOTS` (default: the owner's user folder), separate
-from the writable `TASK_PROJECT_ROOTS`. Reads anywhere under a read root, except
-a deny list kept in code (`worker_read_policy.py`) and extendable in `.env`:
+**Reads** (owner decision 1): every drive, except a deny list kept in code
+(`worker_access_policy.py`) and extendable in `.env` (`TASK_DENY_PATHS`):
 
 - `**/.env`, `**/.env.*` (except `.env.example`), `**/*.pem`, `**/*.key`, `**/id_*`;
 - `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.docker/config.json`,
@@ -95,15 +97,30 @@ a deny list kept in code (`worker_read_policy.py`) and extendable in `.env`:
   in `apps.db`, so `backend/data/*.db` and every release's data folder are
   denied to workers. The debug tools already read those databases safely.
 
-The deny list becomes `Read(...)`/`Grep(...)` deny rules for Claude and a
-check in `project_read` and `project_list`. A shell can still read a denied
-file. That is the accepted residual risk of trusted mode, and it is
-documented, not hidden.
+The deny list becomes `Read`/`Grep`/`Edit`/`Write` deny rules for Claude, a
+line in every worker's instructions, and a check in the `project_*` tools.
+A shell can still reach a denied file. That is the accepted residual risk of
+trusted mode, and it is documented, not hidden.
 
-Writes don't widen: a task writes only the workspace and the folders leased
-for it. The brief names the folders a task may change ("tidy my Downloads"
-leases Downloads), and Jarvis leases them at dispatch. A worker that finds it
-needs another folder asks with `task_question` (owner question 2).
+**Writes** (owner decision 2): allowed everywhere except the deny list and
+the system folders. Where a task *should* write is a hint, not a fence:
+
+- The brief names the places the work belongs ("tidy my Downloads" names
+  Downloads; a core change names `./core`), and Jarvis passes them to the
+  worker as "write here". New files that belong nowhere in particular go to
+  the task workspace.
+- A worker that needs to write somewhere its brief didn't name just does it,
+  if it fits the request, and says so in its result. It asks only when the
+  write would be a significant subjective decision for the owner (deleting or
+  reorganizing much of someone's data, changing another project), through
+  `task_question` like any other decision.
+- The result lists every folder the run wrote to, from the activity items.
+  The write audit flags writes into another task's or the owner's checkout.
+
+The owner offered a second option: workers ask, and the orchestrator grants
+minor requests itself. Plain hints were chosen because they are simpler (no
+grant round trip, no extra orchestrator decision), and the result's list of
+written folders gives the same visibility.
 
 ### 3. Network: make the switch truthful
 
@@ -152,10 +169,11 @@ official Playwright MCP server (`@playwright/mcp`, pinned) as a second MCP
 server next to the task server, in both harnesses. Simple first: no custom
 browser layer.
 
-- **Profile.** A dedicated Jarvis browser profile in
+- **Profile** (owner decision 3). Jarvis's own browser profile in
   `.cockpit/jarvis/browser-profile`, never the owner's Chrome. Signed-in sites
-  are those the owner signs into there (owner question 3), through
-  `jarvis.ps1 Browser`, which opens that profile visibly on the PC.
+  are those the owner signs into there, through `jarvis.ps1 Browser`, which
+  opens that profile visibly on the PC. A worker that hits a sign-in asks the
+  owner to sign in there and waits.
 - **Headless** by default; a task may ask for a visible window when the owner
   is watching.
 - **What a worker never does** (in its instructions, and refused by a small
@@ -167,10 +185,15 @@ browser layer.
   These become a `task_question` that hands the step to the owner.
 - **Ask first** for any submit that changes something outside (send, book,
   order, post, delete): the proxy turns a click on a submit control or a form
-  submit into a blocking `task_question` with a screenshot, unless the owner
-  answered "always" for that site (owner question 4).
+  submit into a blocking `task_question` with a screenshot and the options
+  "Do it", "Always for this site" and "Don't" (owner decision 4).
+  - "Always for this site" stores the site (scheme and host) in a
+    `browser_sites` table, and later submits there run without asking.
+  - Settings → App access lists the allowed sites, with a remove button.
+  - Passwords, payments, CAPTCHAs and new-account terms are never covered by
+    "always".
 - **Downloads** go to the task workspace. Uploads only from the workspace and
-  the read roots.
+  anywhere outside the deny list.
 - **Cost.** Snapshots are accessibility trees, not screenshots, by default;
   screenshots on request.
 
@@ -188,9 +211,11 @@ browser layer.
 
 ## Risks accepted
 
-- **Damage.** A confused worker can delete or overwrite files anywhere a shell
-  reaches. This is true today through `project_command`. Git, the release
-  rollback, the write audit and backups limit it.
+- **Damage.** A confused worker can delete or overwrite files anywhere outside
+  the deny list and system folders. That is true today through
+  `project_command`, and the file tools now allow it too (owner decision 2).
+  Git, the release rollback, the write audit, the written-folders list and
+  backups limit it.
 - **Leaks.** Wider reads plus network plus web pages that may carry injected
   instructions make leaking a read file possible. The deny list and the
   ask-first rules cover the costly cases; the rest is accepted for a personal
@@ -203,11 +228,11 @@ browser layer.
 
 | # | Stage | Done when |
 |---|---|---|
-| 1 | Native tools (1) | a Claude and a Codex worker search, edit and test a change in `./core` with native tools. Activity shows the edits with `+/−` counts. An edit outside the leased roots is refused for Claude and reported by the audit for Codex. A run interrupted by a deploy resumes without replaying a command |
-| 2 | Read roots (2) | a worker reads a file in Documents and lists Downloads. A denied file (`.env`, `~/.ssh`) is refused by `Read`, `Grep` and `project_read`. A brief that names a folder leases it, and a write outside it is refused |
+| 1 | Native tools (1) | a Claude and a Codex worker search, edit and test a change in `./core` with native tools. Activity shows the edits with `+/−` counts. A write into the owner's checkout is reported by the audit for both harnesses. A run interrupted by a deploy resumes without replaying a command |
+| 2 | Reads and writes (2) | a worker reads a file on D: and in Documents and lists Downloads. A denied file (`.env`, `~/.ssh`) is refused by `Read`, `Grep`, `Edit` and `project_read`, and a write to `C:\Windows` by `Write`. A brief naming Downloads passes it as the write hint; the result lists the folders written |
 | 3 | Network switch (3) | `command_network` defaults to on. Codex's shell can `pip download` with it on and can't with it off. Settings explains trusted mode |
 | 4 | Apps for workers (4) | a worker reads the inbox through `app_call`. An ask-first `send_email` becomes a question answered from a notification, then runs once. A different input after "Do it" asks again. A test instance refuses it |
-| 5 | Browser (5) | a worker fills a public form up to its submit and asks first; after "Do it" it submits. A password field is refused and handed to the owner. Both harnesses |
+| 5 | Browser (5) | a worker fills a public form up to its submit and asks first; after "Do it" it submits. After "Always for this site" a second submit there runs without a question, and removing the site in Settings brings the question back. A password field is refused and handed to the owner. Both harnesses |
 | 6 | Instructions and docs | `change_core/1` and `build_app/1` name the native tools first. `ARCHITECTURE.md`, plan 09 and plan 14 describe the new boundary. Allowlist digests updated |
 | 7 | Acceptance | below |
 
@@ -248,7 +273,7 @@ choosing its own tools:
 2. **Owner's files and accounts:** "Find the invoice from my last
    Nintendo purchase in my mail, save the amount to a note in Documents, and
    mail me a one-line summary." The worker reads the inbox through
-   `app_call`, writes the note in a leased Documents folder, and asks first
+   `app_call`, writes the note in Documents (the brief's hint), and asks first
    before sending.
 3. **Website:** "Find the opening hours of the nearest public library and put
    a reminder in my calendar for Saturday morning." The worker uses the
@@ -258,16 +283,15 @@ Judged by whether each finishes without the owner stepping in except to
 answer the ask-first questions, and by the write audit and incidents staying
 clean.
 
-## Owner questions
+## Owner decisions (2026-11-16)
 
-1. **Read roots.** The user folder minus the deny list (recommended), or every
-   drive (C: and D:)?
-2. **New write folders mid-task.** A worker asks with a question before writing
-   a folder its brief didn't name (recommended), or Jarvis grants any folder
-   under the user folder without asking?
-3. **Browser sign-ins.** A Jarvis browser profile that you sign into once
-   per site (recommended), or public sites only for now?
-4. **Browser submits.** Always ask first (recommended at the start), or let
-   you mark sites as "always allowed" from the question itself?
-5. **Codex in trusted mode.** Full-access shell plus the write audit
-   (recommended, the same as Claude), or keep Codex on the `project_*` broker?
+1. **Reads:** everything is fine: every drive. The deny list for credential
+   stores stays; it keeps keys out of easy reach of a web request rather than
+   limiting what a worker can see.
+2. **Writes:** either writes everywhere with a hint where to write, or asking
+   with the orchestrator granting minor requests. Chosen: writes everywhere
+   (minus the deny list and system folders) with the brief's hint, because it
+   is simpler. A worker asks only for a significant subjective decision.
+3. **Browser sign-ins:** Jarvis's own browser profile.
+4. **Browser submits:** ask first, with "Always for this site" as an answer.
+5. **Codex:** the same as Claude: full-access shell and the write audit.
