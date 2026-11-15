@@ -11,7 +11,11 @@ health gate and the automatic rollback guard them.
    never touched. Read core/AGENTS.md and core/docs/VISION.md, then the parts
    of core/docs/ARCHITECTURE.md and the code the change touches.
 2. When the request is a problem (something didn't work, an incident the
-   healer found), debug it first: see "Debugging a problem" below.
+   healer found), debug it first: see "Debugging a problem" below. Don't
+   conclude that a reported problem doesn't happen until you have tried to
+   reproduce it on a test instance of ./core (core_instance start, then
+   debug_jarvis_turn with instance test), unless the evidence already shows
+   the cause.
 3. Make the change with the project tools (paths like core/backend/app/...).
    Match the surrounding code: its naming, comment density and idiom. Keep the
    change focused on the request, add or update tests for it, and update the

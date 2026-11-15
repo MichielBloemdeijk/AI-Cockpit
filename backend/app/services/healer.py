@@ -33,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 TICK_SECONDS = 60
 CORE_WORKFLOW = "change_core@1"
+# Debugging needs more thought than a routine change; a fix that gives up early costs more than the reasoning.
+FIX_EFFORT = "high"
 MAX_FIX_ATTEMPTS = 2
 TRANSIENT_REPEATS = 3          # a transient-looking failure that repeats this often is treated as code
 QUIET_RESOLVES = timedelta(days=1)
@@ -147,7 +149,9 @@ class Healer:
         try:
             snapshot = await task_service.dispatch(
                 goal=goal, origin_surface="healer", execution_kind="workflow",
-                execution_config={"definition": CORE_WORKFLOW}, presentation_policy="silent",
+                execution_config={"definition": CORE_WORKFLOW, "reasoning_effort": FIX_EFFORT,
+                                  "override_reason": "debugging needs more reasoning"},
+                presentation_policy="silent",
                 idempotency_key=f"heal:{key[:32]}", title="Fix: " + rows[0].summary[:100])
         except ValueError as error:
             logger.info("The healer can't start a core fix: %s", error)  # change_core is not enabled

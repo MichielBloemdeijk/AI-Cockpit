@@ -690,7 +690,9 @@ async def _start_core_change(arguments: dict[str, Any], args: argparse.Namespace
               f"problem is in the core: {summary.strip()} Evidence: {evidence.strip()[:3000]} Fix it in the core, "
               "with a regression test; decide everything yourself and ask the owner only for a significant "
               "subjective decision."),
-        origin_surface="healer", execution_kind="workflow", execution_config={"definition": "change_core@1"},
+        origin_surface="healer", execution_kind="workflow",
+        execution_config={"definition": "change_core@1", "reasoning_effort": "high",
+                          "override_reason": "debugging needs more reasoning"},
         presentation_policy="silent", idempotency_key=f"escalate:{args.task_id}:{key}",
         title="Fix: " + " ".join(summary.split())[:100])
     await task_service.publish_progress(args.task_id, summary=(
