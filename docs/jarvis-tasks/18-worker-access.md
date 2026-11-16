@@ -347,7 +347,7 @@ is checked at admission); `gpt-6.1-sol` is refused for a ChatGPT account, so
 
 - *1. Code, Codex (task 350211d8): passed.* `change_core@1` with deploy to the
   test instance and merge into `jarvis-acceptance/plan18-duration-codex2`
-  (`core-overrides.json`). Codex's own shell searched, edited the frontend
+  (the acceptance overrides in `.cockpit/jarvis`). Codex's own shell searched, edited the frontend
   helper, screen and tests in `./core`, ran them, deployed, checked with a
   test turn and merged: five files, +45/−4, no `project_*` call. The Claude
   run of the same request is not done yet.
@@ -356,8 +356,10 @@ is checked at admission); `gpt-6.1-sol` is refused for a ChatGPT account, so
   a plain agent task with the same goal (da76b99b). That task has no workflow,
   so it edited `frontend/components/screens/TasksScreen.tsx` in the owner's
   checkout directly, untested. The write audit raised `worker_wrote_outside`;
-  the edit was reverted by hand. `delegate` always dispatches a plain agent
-  task (`orchestration/service.py`), which writes anywhere since this plan.
+  the edit was reverted by hand. *Fixed:* `delegate` from a workflow task now
+  dispatches the same workflow (its pinned version, or the current one if
+  that is no longer enabled); before, it always started a plain agent task,
+  which writes anywhere since this plan.
 - *Audit false positive.* That revert happened during task 350211d8, so the
   audit blamed it too: the audit sees changes in a checkout, not who made them.
 - *2. Mail (task 34cf574b): blocked on setup.* The worker used `app_list` and

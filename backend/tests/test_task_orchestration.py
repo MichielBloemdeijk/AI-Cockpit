@@ -554,3 +554,21 @@ async def test_approved_instruction_catalog_pages_and_retrieves_original_without
         row.content = "New authoritative instruction"
     with pytest.raises(StaleDecision):
         await tools.call("answer", {"answer": "staging", "reason": "Old context", "operation_key": "late"})
+
+
+@pytest.mark.asyncio
+async def test_a_delegated_repair_of_a_workflow_task_keeps_its_workflow(monkeypatch):
+    from app.db.tables import TaskExecutionRun
+    from app.services.tasks.workflows import load_workflow
+    monkeypatch.setattr(settings, "task_workflow_allowlist", f"change_core@1:{load_workflow('change_core@1').digest}")
+    task = (await task_service.dispatch(goal="Show task durations", origin_surface="test", idempotency_key="core-task",
+                                        execution_kind="workflow",
+                                        execution_config={"definition": "change_core@1"})).task
+    await task_service.complete(task.id, summary="Model refused", status="failed", idempotency_key="core-failure")
+    service = await ready()
+    tools = DecisionTools(await service.claim())
+    delegated = await tools.call("delegate", {"goal": "Show task durations", "reason": "Retry with a permitted model.",
+                                              "operation_key": "retry"})
+    run = next(item for item in await rows(TaskExecutionRun) if item.task_id == delegated["task_id"])
+    assert run.execution_kind == "workflow"
+    assert run.configuration_json["definition"] == "change_core@1"

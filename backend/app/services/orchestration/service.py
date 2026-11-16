@@ -178,9 +178,10 @@ class DecisionTools:
                 idempotency_key=key, decision_authority=authority,
             )
         elif name == "delegate":
+            kind, config = await self._delegated_execution(task_id, arguments.get("execution_preferences"))
             result = await task_service.dispatch(
                 goal=str(arguments.get("goal") or ""), origin_surface="orchestration",
-                execution_config=arguments.get("execution_preferences"),
+                execution_kind=kind, execution_config=config,
                 idempotency_key=key, decision_authority=authority,
             )
         elif name == "presentation":
@@ -205,6 +206,23 @@ class DecisionTools:
         async with session_scope() as session:
             await self._audit(session, task_id, operation, name, reason)
         return {"task_id": result.task.id, "status": result.task.status}
+
+    @staticmethod
+    async def _delegated_execution(task_id: str, preferences: dict | None) -> tuple[str, dict | None]:
+        """A workflow task's repair runs the same workflow: a plain agent task would skip its
+        checkout, tests and deploy (a delegated `change_core` retry once edited the owner's checkout)."""
+        from app.services.tasks.service import task_service
+        detail = await task_service.get_task(task_id)
+        run = max(detail.runs, key=lambda item: item.ordinal) if detail and detail.runs else None
+        if run is None or run.execution_kind != "workflow":
+            return "agent", preferences
+        from app.services.tasks.workflows import current_definition, workflow_enabled
+        pinned = (run.configuration_json or {}).get("workflow") or {}
+        definition = (f"{pinned['id']}@{pinned['version']}" if workflow_enabled(pinned)
+                      else current_definition(str(pinned.get("id"))))
+        if definition is None:
+            raise ValueError("The task's workflow is no longer enabled, so its repair can't be delegated")
+        return "workflow", {"definition": definition, **(preferences or {})}
 
     async def _audit(self, session, task_id: str, operation: str, action: str, reason: str) -> None:
         await TaskRepository(session).append_event(
