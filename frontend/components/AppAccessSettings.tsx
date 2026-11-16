@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { KeyRound } from "lucide-react";
 import {
-  deleteAppSecret, disconnectApp, getAppAccess, setAppPermission, setAppSecret, setGoogleClient, startAppSignIn,
+  deleteAppSecret, disconnectApp, getAppAccess, removeBrowserSite, setAppPermission, setAppSecret, setGoogleClient,
+  startAppSignIn,
   type AppAccess, type AppAccessOverview, type AppPermissionMode,
 } from "@/lib/app-platform";
 
@@ -33,9 +34,23 @@ export function AppAccessSettings() {
       <GoogleClient overview={overview} act={act} />
       {overview.apps.map(item =>
         <AppRow key={item.slug} item={item} act={act} googleReady={overview.google.client_configured} />)}
+      <BrowserSites sites={overview.browser_sites ?? []} act={act} />
       <p role="status" className="text-xs text-zinc-400">{status}</p>
     </div>
   </section>;
+}
+
+/** Sites where a worker's browser may submit (send, book, post) without asking first. */
+function BrowserSites({ sites, act }: { sites: AppAccessOverview["browser_sites"]; act: Act }) {
+  return <div className="space-y-2 border-t border-zinc-700 pt-3">
+    <div className="font-medium">Browser: always allowed</div>
+    {sites.length ? sites.map(({ site }) => <div key={site} className="flex items-center justify-between gap-2">
+      <span className="text-xs">{site}</span>
+      <button className="text-xs text-zinc-400 underline"
+        onClick={() => void act(() => removeBrowserSite(site), `${site} asks first again.`)}>Remove</button>
+    </div>) : <p className="text-xs text-zinc-400">None yet. A worker asks before it submits on a site; answer
+      &ldquo;Always for this site&rdquo; to add it here.</p>}
+  </div>;
 }
 
 function GoogleClient({ overview, act }: { overview: AppAccessOverview; act: Act }) {

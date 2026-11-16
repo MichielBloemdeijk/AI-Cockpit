@@ -17,6 +17,14 @@ from app.services.tasks.service import task_service
 pytestmark = pytest.mark.provider
 
 
+
+def native_items(detail, kind: str, containing: str = "", *, run_id: str | None = None) -> list[dict]:
+    """The worker's own command and file-change items (plan 18: no broker records)."""
+    return [event.payload_json["item"] for event in detail.events if event.event_type == "agent.native.item"
+            and event.payload_json["item"].get("type") == kind
+            and containing in str(event.payload_json["item"].get("command") or "")
+            and (run_id is None or event.execution_run_id == run_id)]
+
 @pytest.mark.asyncio
 @pytest.mark.skipif(os.environ.get("JARVIS_LIVE_CODING") != "1", reason="authorized live coding provider check is opt-in")
 async def test_supervised_project_failure_repair_and_host_restart(tmp_path, monkeypatch):
@@ -49,13 +57,11 @@ async def test_supervised_project_failure_repair_and_host_restart(tmp_path, monk
         monkeypatch.setenv("DATABASE_URL", settings.database_url)
         monkeypatch.setenv("ALEMBIC_INI_PATH", str(settings.alembic_config_path))
         # The sandboxed worker must import the tested backend from its own cwd.
-        argv = json.dumps([sys.executable, "-m", "unittest", "-v"])
+        tests = f'"{sys.executable}" -m unittest -v'
         task = await task_service.dispatch(origin_surface="acceptance", idempotency_key="m6-coding-initial",
             targets=(("directory", str(project), True),),
-            goal=f"Discover the leased project with project_roots. Run project_command argv {argv} "
-                "with operation_key initial-failing-test before changing source. Inspect the failure, fix addition.py "
-                "with project_write operation_key repair-addition, then run the same tests with operation_key repaired-test. "
-                "Report the observed result. Do not modify the test or use native tools.")
+            goal=f"In the project folder {project}, run `{tests}` before changing source. Inspect the failure, "
+                "fix addition.py, then run the same tests again. Report the observed result. Do not modify the test.")
         task_id = task.task.id
 
         async def start():
@@ -77,23 +83,22 @@ async def test_supervised_project_failure_repair_and_host_restart(tmp_path, monk
 
         stop, running = await start()
         first = await completed(1)
-        commands = [op for op in first.operations if op.operation_type == "broker.command" and op.state == "succeeded"]
+        commands = native_items(first, "commandExecution", "unittest")
         assert len(commands) >= 2
-        evidence.update(failing_test_exit=commands[0].result_json["exit_code"],
-            passing_test_exit=commands[-1].result_json["exit_code"], command_boundary_passed=True)
+        evidence.update(failing_test_exit=commands[0]["exitCode"], passing_test_exit=commands[-1]["exitCode"],
+                        command_boundary_passed=True)
         assert evidence["failing_test_exit"] != 0 and evidence["passing_test_exit"] == 0
-        assert all(op.result_json.get("execution_mode") == settings.task_command_mode for op in commands)
-        assert any(op.operation_type == "broker.project_write" and op.state == "succeeded" for op in first.operations)
+        assert native_items(first, "fileChange") and "a + b" in (project / "addition.py").read_text(encoding="utf-8")
         stop.set()
         await asyncio.wait_for(running, 30)
         await task_service.continue_task(task_id, origin="acceptance", idempotency_key="m6-coding-restart",
-            content=f"After host restart, inspect addition.py and run project_command argv {argv} "
-                "with operation_key restarted-test. Confirm its result without changing source or tests.")
+            content=f"After host restart, inspect addition.py and run `{tests}` in {project}. "
+                "Confirm its result without changing source or tests.")
         stop, running = await start()
         final = await completed(2)
         assert first.attempts[0].worker_id != final.attempts[-1].worker_id
-        assert any(op.operation_type == "broker.command" and op.result_json.get("exit_code") == 0
-            and op.execution_run_id == final.runs[-1].id for op in final.operations)
+        assert any(item["exitCode"] == 0 for item in native_items(final, "commandExecution", "unittest",
+                                                                   run_id=final.runs[-1].id))
         artifacts = report_path.parent / "coding-artifacts"
         artifacts.mkdir(parents=True)
         for name in ("addition.py", "test_addition.py"):

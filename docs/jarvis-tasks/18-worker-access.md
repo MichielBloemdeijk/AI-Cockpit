@@ -1,7 +1,7 @@
 # Worker access: closer to what Claude Code can do
 
-Status: **plan**, written 2026-11-16, nothing built. Owner answers folded in
-2026-11-16 (see "Owner decisions" at the end). Follows [17 Self-debugging](17-self-debugging.md) and the
+Status: stages 1-6 **built** 2026-11-16 (see "Built"); the acceptance (stage 7)
+is open. Owner answers folded in 2026-11-16 (see "Owner decisions" at the end). Follows [17 Self-debugging](17-self-debugging.md) and the
 [vision](../VISION.md): Jarvis should do "anything non-physical that a human
 personal assistant can do", and "security is secondary for a personal project"
 reached only over the owner's Tailscale network.
@@ -78,14 +78,14 @@ system folders reach it through its instructions and the audit below.
   trusting a journal, and the change_core/build_app instructions already tell
   it to run the checks again. Uncertain commands were never replayed anyway.
 
-The `project_*` tools stay for `TASK_COMMAND_MODE=native` (gated) and as a
-fallback when a harness can't run its native tools. Workflow instructions name
-the native tools first.
+The `project_*` broker is removed: nothing used it any more once trusted mode
+had native tools, and the gated native mode never exposed it. Workflow
+instructions name the native tools.
 
 ### 2. Reading and writing beyond this repository
 
 **Reads** (owner decision 1): every drive, except a deny list kept in code
-(`worker_access_policy.py`) and extendable in `.env` (`TASK_DENY_PATHS`):
+(`backend/app/services/tasks/worker_access.py`) and extendable in `.env` (`TASK_DENY_PATHS`):
 
 - `**/.env`, `**/.env.*` (except `.env.example`), `**/*.pem`, `**/*.key`, `**/id_*`;
 - `~/.ssh`, `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.docker/config.json`,
@@ -97,8 +97,9 @@ the native tools first.
   in `apps.db`, so `backend/data/*.db` and every release's data folder are
   denied to workers. The debug tools already read those databases safely.
 
-The deny list becomes `Read`/`Grep`/`Edit`/`Write` deny rules for Claude, a
-line in every worker's instructions, and a check in the `project_*` tools.
+The deny list is checked in Claude's pre-tool hook for `Read`, `Glob`, `Grep`,
+`Edit`, `Write` and `NotebookEdit`, is a line in every worker's instructions,
+and guards the browser's uploads.
 A shell can still reach a denied file. That is the accepted residual risk of
 trusted mode, and it is documented, not hidden.
 
@@ -114,13 +115,13 @@ the system folders. Where a task *should* write is a hint, not a fence:
   write would be a significant subjective decision for the owner (deleting or
   reorganizing much of someone's data, changing another project), through
   `task_question` like any other decision.
-- The result lists every folder the run wrote to, from the activity items.
-  The write audit flags writes into another task's or the owner's checkout.
+- The activity view lists every file the run edited, with its path. The
+  write audit flags writes into another task's or the owner's checkout.
 
 The owner offered a second option: workers ask, and the orchestrator grants
 minor requests itself. Plain hints were chosen because they are simpler (no
-grant round trip, no extra orchestrator decision), and the result's list of
-written folders gives the same visibility.
+grant round trip, no extra orchestrator decision), and the activity view's
+list of edited files gives the same visibility.
 
 ### 3. Network: make the switch truthful
 
@@ -128,9 +129,8 @@ written folders gives the same visibility.
   has: Codex's sandboxed shell (`networkAccess`) and native mode. Trusted
   commands keep the network they already have.
 - Settings → Worker tools says what the switch does in trusted mode ("Commands
-  in trusted mode always have network; this switch limits sandboxed shells").
-  Turning it off in trusted mode also removes `WebFetch` and research, so "no
-  network" means no network the worker controls.
+  in trusted mode always have network; this switch only limits a sandboxed
+  shell"). Turning research off is the separate "Web research" group.
 
 ### 4. Apps as worker tools
 
@@ -144,19 +144,20 @@ A new capability `apps.use@1` with two task MCP tools:
   `debug_app_call` does today).
   - A read function runs.
   - An external function in mode **allow** runs.
-  - Mode **ask_first**: the call becomes a blocking `task_question` with the
-    options "Do it" and "Don't", saying in one sentence what it will do (the
-    same text Jarvis says today). The question reaches the owner like any task
-    question: a notification with buttons, or by voice. "Do it" runs it once
-    with that exact input (the confirmation token of `effects.jarvis_call`,
-    bound to the input's digest).
+  - Mode **ask_first**: the call becomes a blocking permission question (the
+    one connector actions already use) for that exact app, function and
+    input. Only the owner answers it: "Approve" or "Deny", on the task page or
+    from the notification's buttons. After "Approve" the call runs once per
+    operation key (a `app.call@1` operation; a lost response stays uncertain
+    and is never replayed); a different input asks again.
   - Mode **disabled**: refused with the reason.
   - A test instance never runs an external function, as today.
 - A setup error (an account not connected) comes back as `needs_you` with the
   fix, as Jarvis's own app tools do, and is not a task failure.
 
-`apps.use@1` is a default capability for agent tasks and for the workflows
-that need it. `debug_app_call` stays as the debugging tool.
+Every agent task has `app_list` and `app_call`; a workflow gets them through
+`apps.use@1` when its definition names it (none does yet). `debug_app_call`
+stays as the debugging tool.
 
 The owner's Claude.ai connectors (Gmail, Drive and so on) are not wired into
 workers: Jarvis's apps are the connector layer the vision asks for. A missing
@@ -282,6 +283,48 @@ choosing its own tools:
 Judged by whether each finishes without the owner stepping in except to
 answer the ask-first questions, and by the write audit and incidents staying
 clean.
+
+## Built (2026-11-16)
+
+- **Native tools (1).** Trusted mode gives Claude `Read`, `Glob`, `Grep`, `Edit`,
+  `Write`, `NotebookEdit`, `Bash` and `PowerShell` (`claude.py`, `LOCAL_TOOLS`),
+  with the path check in the pre-tool hook and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`,
+  a blank `AI_COCKPIT_HOME` and the scratch folder as `TEMP` for its commands.
+  Codex runs with `Sandbox.full_access` and its shell on, `AI_COCKPIT_HOME`
+  excluded from its commands. The `project_*` broker and its tests are removed;
+  the live harness tests now ask for native tools. The activity view reads
+  Claude's tools (edits with `+/−` from the `Edit` arguments, commands, reads,
+  searches) and the browser and app tools.
+- **Write audit (1).** `tasks/write_audit.py` snapshots `git status` of the
+  configured project roots a run didn't lease and, after the run, records a
+  `worker_wrote_outside` incident (classified `owned`, so the healer starts
+  nothing) and a `task.writes.outside` event the activity view shows.
+- **Access policy (2).** `tasks/worker_access.py`: the deny list, the system
+  folders for writes, `TASK_DENY_PATHS`, and the instructions text.
+- **Network (3).** `command_network` defaults to on; Settings explains trusted
+  mode.
+- **Apps (4).** `app_list`/`app_call` in the task MCP server, `api/worker_apps.py`
+  in the backend, permission questions for ask-first functions, notification
+  buttons "Approve"/"Deny" for any permission question.
+- **Browser (5).** `native.browser` (a default group) starts
+  `app/jarvis_tasks/browser_mcp.py`, which runs `@playwright/mcp@0.0.84` on Chrome
+  with the profile `.cockpit/jarvis/browser-profile`, headless, and exposes 16
+  of its tools (no `browser_evaluate` or `browser_run_code_unsafe`). Before a
+  click, type, form fill or Enter it reads the page's accessibility snapshot:
+  password, code and payment fields and buy/pay buttons are handed to the
+  owner; a submit asks first with "Approve", "Deny" and "Always for this site"
+  (`browser_sites` table, migration `20261116_0001`, listed under Settings →
+  App access with Remove). On exit it ends the whole npx/Node/Chrome tree.
+  `jarvis.ps1 Browser` opens the profile visibly for signing in. One worker
+  browser at a time: Chrome holds a profile in one place.
+- **Instructions (6).** The worker instructions describe the native tools,
+  where to write, the deny list and the browser rules; `change_core/1` names
+  the native tools (new digest in `TASK_WORKFLOW_ALLOWLIST`).
+
+Checked offline: `test_worker_access.py`, `test_worker_apps.py`,
+`test_worker_browser.py` and the updated harness, task MCP and activity tests;
+the browser proxy end to end against real Playwright and Chrome (open a page,
+read it, refuse `browser_evaluate`, follow a link, clean exit).
 
 ## Owner decisions (2026-11-16)
 

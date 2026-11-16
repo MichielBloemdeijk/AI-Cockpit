@@ -24,6 +24,7 @@ export function QuestionCard({ question, busy, highlighted, onAnswer }: {
       <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-950 p-3 text-xs text-zinc-300">{JSON.stringify(question.permission.arguments, null, 2)}</pre>
       <div className="mt-3 flex gap-2">
         <button onClick={() => onAnswer("approve")} disabled={busy} className="rounded-lg bg-amber-500 px-4 py-2 text-sm text-zinc-950 disabled:opacity-40">Approve this action</button>
+        {question.permission.kind === "browser_submit" && <button onClick={() => onAnswer("Always for this site")} disabled={busy} className="rounded-lg border border-amber-500/60 px-4 py-2 text-sm text-amber-200 disabled:opacity-40">Always for this site</button>}
         <button onClick={() => onAnswer("deny")} disabled={busy} className="rounded-lg border border-zinc-600 px-4 py-2 text-sm disabled:opacity-40">Deny</button>
       </div>
     </section>

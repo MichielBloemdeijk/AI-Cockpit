@@ -46,11 +46,15 @@ export type AppPermissionMode = "allow" | "ask_first" | "disabled";
 export interface AppAccessOverview {
   google: { client_configured: boolean; redirect_uri: string | null; redirect_error: string | null };
   apps: AppAccess[];
+  /** Sites where a worker's browser submits without asking (the owner answered "Always for this site"). */
+  browser_sites: { site: string; allowed_at: string }[];
 }
 
 const appPath = (slug: string) => `/api/app-platform/apps/${encodeURIComponent(slug)}`;
 
 export const getAppAccess = () => apiRequest<AppAccessOverview>("/api/app-platform/access");
+export const removeBrowserSite = (site: string) =>
+  apiRequest<void>(`/api/app-platform/browser-sites/${encodeURIComponent(site)}`, { method: "DELETE" });
 export const setGoogleClient = (client_id: string, client_secret: string) =>
   apiRequest<void>("/api/app-platform/google-client", { method: "PUT", body: { client_id, client_secret } });
 export const setAppSecret = (slug: string, name: string, value: string) =>

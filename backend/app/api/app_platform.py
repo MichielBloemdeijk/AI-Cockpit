@@ -333,7 +333,27 @@ async def app_access_overview() -> dict[str, Any]:
         if access is not None:
             apps.append({"slug": app.slug, "title": app.title, **access})
     return {"google": {"client_configured": await oauth.client_configured(), "redirect_uri": redirect,
-                       "redirect_error": redirect_error}, "apps": apps}
+                       "redirect_error": redirect_error}, "apps": apps, "browser_sites": await _browser_sites()}
+
+
+async def _browser_sites() -> list[dict[str, Any]]:
+    """Sites where a worker's browser submits without asking (plan 18)."""
+    from sqlalchemy import select
+    from app.db.session import session_scope
+    from app.db.tables import BrowserSite
+    async with session_scope() as session:
+        rows = (await session.execute(select(BrowserSite).order_by(BrowserSite.site))).scalars().all()
+        return [{"site": row.site, "allowed_at": row.allowed_at} for row in rows]
+
+
+@router.delete("/browser-sites/{site}", dependencies=[Depends(require_jarvis_auth)], status_code=204)
+async def remove_browser_site(site: str) -> None:
+    from app.db.session import session_scope
+    from app.db.tables import BrowserSite
+    async with session_scope() as session:
+        row = await session.get(BrowserSite, site.casefold())
+        if row is not None:
+            await session.delete(row)
 
 
 @router.put("/google-client", dependencies=[Depends(require_jarvis_auth)], status_code=204)

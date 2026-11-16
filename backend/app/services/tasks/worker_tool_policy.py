@@ -15,8 +15,8 @@ from app.config import settings
 
 # The pinned runtime couples shell execution and native filesystem mutation.
 # Do not pretend these can be secured independently by hiding a tool name.
-NATIVE_GROUPS = frozenset({"native.local", "native.research", "native.subagents", "native.skills"})
-DEFAULT_TOOLS = ["native.local", "native.research", "native.subagents", "native.skills"]
+NATIVE_GROUPS = frozenset({"native.local", "native.research", "native.subagents", "native.skills", "native.browser"})
+DEFAULT_TOOLS = ["native.local", "native.research", "native.subagents", "native.skills", "native.browser"]
 
 
 class ToolOverrides(BaseModel):
@@ -29,7 +29,8 @@ class WorkerPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     defaults: list[str] = Field(default_factory=lambda: list(DEFAULT_TOOLS))
     disabled: list[str] = Field(default_factory=list)
-    command_network: bool = False
+    # Trusted commands always have the network; this limits sandboxed shells (plan 18).
+    command_network: bool = True
     approved_skills: list[str] = Field(default_factory=list)
 
 
@@ -116,7 +117,10 @@ async def freeze_tools(context) -> dict:
     return resolved
 
 
-def sandbox_policy(roots: list[Path], *, local: bool, network: bool) -> dict:
+def sandbox_policy(roots: list[Path], *, local: bool, network: bool, trusted: bool = False) -> dict:
+    if trusted:
+        # Trusted mode: the worker's own shell runs as the owner's Windows user (plan 18).
+        return {"type": "dangerFullAccess"}
     if not local:
         return {"type": "readOnly"}
     return {"type": "workspaceWrite", "writableRoots": sorted({str(root.resolve()) for root in roots}),

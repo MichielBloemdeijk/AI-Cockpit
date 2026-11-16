@@ -62,9 +62,6 @@ def redacted(error: Any) -> str:
 
 def worker_overrides(request: WorkerRequest) -> list[str]:
     overrides = native_overrides(request.resolved)
-    if request.local_broker:
-        overrides = [value for value in overrides if not value.startswith(("features.shell_tool=", "features.unified_exec="))]
-        overrides.extend(("features.shell_tool=false", "features.unified_exec=false"))
     server, scratch = request.server, str(request.scratch)
     overrides.extend((
         f"mcp_servers.{server.name}.command={json.dumps(server.command)}",
@@ -73,7 +70,8 @@ def worker_overrides(request: WorkerRequest) -> list[str]:
         f"mcp_servers.{server.name}.required=true", f"mcp_servers.{server.name}.startup_timeout_sec=10",
         # Test suites, builds and core setup run inside one tool call.
         f"mcp_servers.{server.name}.tool_timeout_sec=1800",
-        'shell_environment_policy.exclude=["OPENAI_API_KEY","CODEX_HOME"]',
+        # A command runs the code of the tree it is in, which is its own home, not the release's.
+        'shell_environment_policy.exclude=["OPENAI_API_KEY","CODEX_HOME","AI_COCKPIT_HOME"]',
         f"shell_environment_policy.set.TEMP={json.dumps(scratch)}",
         f"shell_environment_policy.set.TMP={json.dumps(scratch)}",
         f"shell_environment_policy.set.TMPDIR={json.dumps(scratch)}",
@@ -82,6 +80,15 @@ def worker_overrides(request: WorkerRequest) -> list[str]:
         f"sandbox_workspace_write.network_access={str(request.resolved['command_network']).lower()}",
     ))
     overrides.extend(f'mcp_servers.{server.name}.tools.{tool}.approval_mode="approve"' for tool in server.tools)
+    if browser := request.browser:
+        # Chrome starts on first use; a browser that won't start leaves the worker without one, not stopped.
+        overrides.extend((
+            f"mcp_servers.{browser.name}.command={json.dumps(browser.command)}",
+            f"mcp_servers.{browser.name}.args={json.dumps(list(browser.args))}",
+            f"mcp_servers.{browser.name}.enabled_tools={json.dumps(list(browser.tools))}",
+            f"mcp_servers.{browser.name}.required=false", f"mcp_servers.{browser.name}.startup_timeout_sec=120",
+            f"mcp_servers.{browser.name}.tool_timeout_sec=300"))
+        overrides.extend(f'mcp_servers.{browser.name}.tools.{tool}.approval_mode="approve"' for tool in browser.tools)
     overrides.append(f"sandbox_workspace_write.writable_roots={json.dumps([str(root) for root in request.roots])}")
     return overrides
 
@@ -153,7 +160,8 @@ class CodexSession:
     async def open_thread(self, *, resume: str | None, instructions: str, model: str, effort: str) -> str:
         from openai_codex import ApprovalMode, Sandbox
         request = self.request
-        sandbox_mode = Sandbox.workspace_write if request.local_enabled else Sandbox.read_only
+        sandbox_mode = (Sandbox.full_access if request.local_trusted else Sandbox.workspace_write
+                        if request.local_enabled else Sandbox.read_only)
         if resume:
             self.thread = await asyncio.to_thread(
                 self.client.thread_resume, resume, include_turns=True, cwd=str(request.workspace), model=model,
@@ -167,12 +175,15 @@ class CodexSession:
         return self.thread_id
 
     async def tool_inventory(self) -> list[str]:
-        return await asyncio.to_thread(mcp_tool_inventory, self.client, self.thread_id)
+        prefix = f"{self.request.server.name}."
+        return [tool for tool in await asyncio.to_thread(mcp_tool_inventory, self.client, self.thread_id)
+                if tool.startswith(prefix)]
 
     async def start_turn(self, prompt: str, *, effort: str) -> str:
         request = self.request
         self.handle = await asyncio.to_thread(start_turn, self.thread, prompt, effort=effort,
-            policy=sandbox_policy(list(request.roots), local=request.local_enabled, network=request.resolved["command_network"]))
+            policy=sandbox_policy(list(request.roots), local=request.local_enabled, network=request.resolved["command_network"],
+                                  trusted=request.local_trusted))
         self.pump = asyncio.create_task(self._pump())
         return self.handle.id
 

@@ -49,7 +49,6 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--context-blobs-dir", default="")
     parser.add_argument("--project-roots", default="")
     parser.add_argument("--home", default="")
-    parser.add_argument("--local-broker", action="store_true")
     parser.add_argument("--apps-database-url", default="")
     parser.add_argument("--apps-dir", default="")
     return parser
@@ -124,7 +123,7 @@ def _core_change_tools() -> list[dict[str, Any]]:
         {"name": "core_checkout", "description": (
             "Make ./core: a git worktree of Jarvis's code on this task's own branch, cut from the release Jarvis "
             "runs, with the backend environment and frontend packages installed (a minute or two the first time). "
-            "Returns the branch and the check commands to run with project_command."),
+            "Returns the branch and the check commands to run."),
          "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
         {"name": "core_instance", "description": (
             "A test instance of ./core: its backend on a free local port, with a copy of the running Jarvis's "
@@ -150,6 +149,106 @@ def _core_change_tools() -> list[dict[str, Any]]:
             "Never pushes."),
          "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     ]
+
+
+def _app_use_tools() -> list[dict[str, Any]]:
+    """The owner's installed apps as tools (plan 18, workstream 4)."""
+    return [
+        {"name": "app_list", "description": (
+            "The owner's installed apps (mail, calendar, notes, ...) and their functions: what each does, its "
+            "input, and whether it changes something outside Cockpit (send, create, delete) with its permission."),
+         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+        {"name": "app_call", "description": (
+            "Run an installed app's function with the owner's accounts, as Jarvis does. A function that only "
+            "reads runs at once. One that changes something outside Cockpit runs when the owner allowed it; when "
+            "it is ask-first, the owner is asked to approve this exact call and the run waits (stop tools when "
+            "the result says waiting_for_input; call app_call again with the same arguments after the answer). "
+            "Each operation_key runs at most once."),
+         "inputSchema": {"type": "object", "properties": {
+             "app": {"type": "string"}, "function": {"type": "string"}, "input": {},
+             "operation_key": {"type": "string"}},
+             "required": ["app", "function", "operation_key"], "additionalProperties": False}},
+    ]
+
+
+async def _app_use_call(name: str, arguments: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    from hashlib import sha256
+
+    from app import app_platform
+    from app.app_platform.effects import is_external, mode
+    from app.services.test_instance import RUNNING_URL, request
+
+    fence = dict(attempt_id=args.attempt_id, execution_run_id=args.run_id, claim_token=args.claim_token)
+    if name == "app_list":
+        if arguments:
+            raise ValueError("app_list takes no arguments")
+        return await asyncio.to_thread(request, "GET", f"{RUNNING_URL}/api/worker-apps")
+    key, function, value = arguments.get("operation_key"), arguments.get("function"), arguments.get("input")
+    if (set(arguments) - {"app", "function", "input", "operation_key"} or not isinstance(function, str)
+            or not isinstance(arguments.get("app"), str) or not isinstance(key, str) or not 1 <= len(key) <= 100):
+        raise ValueError("app_call needs app, function and operation_key (input is optional)")
+    try:
+        app = await app_platform.find_app(arguments["app"])
+    except app_platform.AppNotFound:
+        return {"found": False, "apps": [item.slug for item in await app_platform.list_apps()]}
+    body = {"app": app.slug, "function": function, "input": value, "task_id": args.task_id}
+    if function not in (app.manifest.get("functions") or {}):
+        return {"found": True, "ran": False, "error": f"{app.title} has no function {function}",
+                "functions": app.summary()["functions"]}
+    if not is_external(app, function):
+        return await asyncio.to_thread(request, "POST", f"{RUNNING_URL}/api/worker-apps/call", body, timeout=300)
+    permission = await mode(app.slug, function)
+    if permission == "disabled":
+        return {"found": True, "ran": False, "error": f"The owner disabled {function} of {app.title}"}
+    digest = sha256(json.dumps([app.slug, function, value], sort_keys=True, default=str).encode()).hexdigest()
+    if permission == "ask_first":
+        waiting = await _app_permission(app, function, value, digest, key, args, fence)
+        if waiting is not None:
+            return waiting
+    operation = await task_service.start_operation(args.task_id, operation_key=f"app:{args.run_id}:{key}",
+        operation_type="app.call@1", input_digest=digest,
+        intent={"app": app.slug, "function": function, "permission": permission}, **fence)
+    if operation.state == "succeeded":
+        return dict(operation.result_json or {})
+    try:
+        result = await asyncio.to_thread(request, "POST", f"{RUNNING_URL}/api/worker-apps/call", body, timeout=300)
+    except Exception:
+        # A lost response can't prove the mail wasn't sent: the outcome stays uncertain, never replayed.
+        await task_service.finish_operation(args.task_id, operation.id, state="uncertain",
+                                            result={"reason": "app_call_result_unavailable"}, **fence)
+        raise
+    await task_service.finish_operation(args.task_id, operation.id,
+                                        state="succeeded" if result.get("ran") else "failed", result=result, **fence)
+    return result
+
+
+async def _app_permission(app, function: str, value: Any, digest: str, key: str, args: argparse.Namespace,
+                          fence: dict[str, str]) -> dict[str, Any] | None:
+    """None once the owner approved this exact call in this run; else the question the run waits on."""
+    from sqlalchemy import select
+
+    from app.db.tables import TaskQuestion
+
+    permission = {"kind": "app_call", "app": app.slug, "function": function, "action_digest": digest,
+                  "arguments": value, "operation_key": key}
+    async with session_scope() as session:
+        rows = (await session.execute(select(TaskQuestion).where(
+            TaskQuestion.task_id == args.task_id, TaskQuestion.asking_run_id == args.run_id,
+            TaskQuestion.permission_json.is_not(None)))).scalars().all()
+    asked = [row for row in rows if row.permission_json == permission]
+    if asked and asked[-1].state == "answered":
+        if (asked[-1].answer or "").casefold() == "approve":
+            return None
+        return {"found": True, "ran": False, "error": "The owner said no to this action; don't do it another way."}
+    if asked:
+        return {"status": "waiting_for_input", "question_id": asked[-1].id}
+    does = ((app.manifest.get("functions") or {}).get(function) or {}).get("description") or function
+    shown = json.dumps(value, ensure_ascii=False)
+    question = await task_service.ask_question(args.task_id,
+        question=f"{app.title}: {does} With: {shown[:600]}{'...' if len(shown) > 600 else ''}",
+        permission=permission, idempotency_key=f"app-permission:{args.run_id}:{digest[:24]}:{key}", **fence)
+    return {"status": "waiting_for_input", "question_id": question.id,
+            "next": "The owner is asked to approve this call. Stop tools; the run continues after the answer."}
 
 
 def _debug_tools() -> list[dict[str, Any]]:
@@ -287,7 +386,7 @@ def _count_test_turn(workspace: Path, result: dict[str, Any]) -> None:
     result["task_test_turns"] = total
 
 
-async def _tool_catalog(workflow_schema: str | None = None, capabilities: list[str] | None = None, answer_only: bool = False, local_broker: bool = False) -> list[dict[str, Any]]:
+async def _tool_catalog(workflow_schema: str | None = None, capabilities: list[str] | None = None, answer_only: bool = False) -> list[dict[str, Any]]:
     common = [
         {
             "name": "task_history",
@@ -330,7 +429,7 @@ async def _tool_catalog(workflow_schema: str | None = None, capabilities: list[s
         schema = await publish_schema(workflow_schema)
         properties = schema["properties"] | {"operation_key": {"type": "string"},
             "base_revision": {"type": "integer", "minimum": 0, "description": "Expected current revision from task_history; required when updating an existing result."}}
-        tools = common + _app_package_tools() + _core_change_tools() + _debug_tools() + [{
+        tools = common + _app_package_tools() + _core_change_tools() + _debug_tools() + _app_use_tools() + [{
             "name": "result_publish",
             "description": ("Check and install ./app, then publish what you built and complete this run. If the "
                             "check fails nothing is installed and the problems are returned."
@@ -349,10 +448,7 @@ async def _tool_catalog(workflow_schema: str | None = None, capabilities: list[s
         tools.extend(_terminal_tools())
         common = [tool for tool in tools if tool["name"] in selected and not (answer_only and tool["name"] == "result_publish")]
     if not workflow_schema:
-        common += _terminal_tools()
-    if local_broker:
-        from app.services.tasks.project_tools import project_tool_catalog
-        common += project_tool_catalog()
+        common += _app_use_tools() + _terminal_tools()
     return common
 
 
@@ -420,24 +516,7 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
             if (run.configuration_json or {}).get("result", {}).get("mode") == "answer":
                 allowed.discard("result_publish")
     if workflow_schema and name not in allowed:
-        if not (name.startswith("project_") and getattr(args, "local_broker", False)):
-            raise ValueError("Tool is not allowlisted for this workflow")
-    if name.startswith("project_"):
-        if not getattr(args, "local_broker", False):
-            raise ValueError("Tool is not allowlisted")
-        async with session_scope() as session:
-            run = await session.get(TaskExecutionRun, args.run_id)
-            resolved = (run.configuration_json or {}).get("resolved_tools", {}) if run else {}
-            if (run is None or run.task_id != args.task_id or "native.local" not in resolved.get("tools", [])
-                    or resolved.get("local_execution_mode") != "trusted"):
-                raise ValueError("This run did not select trusted local execution")
-        from app.services.tasks.project_tools import call_project_tool
-        from app.services.tasks.worker_tool_policy import read_policy
-        _, policy = await read_policy()
-        if "native.local" in policy["disabled"]:
-            raise ValueError("Local tool access was revoked")
-        args.command_mode = "trusted"
-        return await call_project_tool(name, arguments, args)
+        raise ValueError("Tool is not allowlisted for this workflow")
     if name in {"task_question", "task_finish"}:
         blocking = arguments.pop("blocking", True) if name == "task_question" else True
         expected = {"questions", "operation_key"} if name == "task_question" else {"summary", "status", "operation_key"}
@@ -481,6 +560,10 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)
         return await _core_change_call(name, arguments, args)
+    if name in {"app_list", "app_call"}:
+        await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
+            execution_run_id=args.run_id, claim_token=args.claim_token)
+        return await _app_use_call(name, dict(arguments), args)
     if name.startswith("debug_"):
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)
@@ -742,7 +825,7 @@ async def _handle(request: dict[str, Any], args: argparse.Namespace) -> dict[str
         }
     elif method == "tools/list":
         capabilities = json.loads(args.workflow_capabilities) if getattr(args, "workflow_capabilities", "") else None
-        result = {"tools": await _tool_catalog(getattr(args, "workflow_schema", None), capabilities, getattr(args, "answer_only", False), getattr(args, "local_broker", False))}
+        result = {"tools": await _tool_catalog(getattr(args, "workflow_schema", None), capabilities, getattr(args, "answer_only", False))}
     elif method == "tools/call":
         params = request.get("params") or {}
         name = str(params.get("name") or "")
@@ -775,8 +858,6 @@ async def _main() -> None:
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     args = _parser().parse_args()
     settings.task_project_roots = args.project_roots
-    if args.local_broker:
-        settings.task_command_mode = "trusted"
     if args.workflow_schema:
         settings.task_workflow_allowlist = args.workflow_allowlist
     if args.context_blobs_dir:

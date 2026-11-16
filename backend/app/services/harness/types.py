@@ -49,9 +49,12 @@ class WorkerRequest:
     server: ToolServer
     resolved: dict[str, Any]
     local_enabled: bool
-    local_broker: bool
+    # Trusted mode: the harness's own file and shell tools, unsandboxed (plan 18).
+    local_trusted: bool
     roots: tuple[Path, ...]
     on_action_started: Callable[[dict[str, Any], str, str], Awaitable[None]]
+    # The worker's web browser (plan 18), a second MCP server next to the task server.
+    browser: ToolServer | None = None
 
 
 @dataclass(frozen=True, slots=True)

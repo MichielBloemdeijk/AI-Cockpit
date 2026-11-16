@@ -1,58 +1,19 @@
-"""General coding capabilities resolved from server-owned fenced directory leases."""
+"""The folders a task's attempt holds: its workspace and the project targets leased to it.
+
+Workers edit with their own harness tools (plan 18); a lease says where a task
+works and keeps two tasks out of one repository, and the write audit compares
+the other project roots before and after a run.
+"""
 from __future__ import annotations
 
-import asyncio
-import difflib
-from hashlib import sha256
-import json
-import os
 from pathlib import Path
-import sys
-from uuid import uuid4
 
 from sqlalchemy import select
 
 from app.config import settings
 from app.db.session import session_scope
 from app.db.tables import ResourceLease, TaskTarget, TaskAttempt
-from app.services.codex_native import (
-    DISABLED_EXTENSIONS,
-    SandboxBoundaryUnavailable,
-    client_config,
-    command_exec,
-    require_pinned_runtime,
-    require_sandbox_boundary,
-)
 from app.services.tasks.service import task_service
-
-
-def project_tool_catalog() -> list[dict]:
-    root = {"type": "string", "description": "Target ID returned by project_roots; omit for private workspace."}
-    def tool(name, description, properties, required):
-        return {"name": name, "description": description, "inputSchema": {
-            "type": "object", "properties": properties, "required": required,
-            "additionalProperties": False}}
-    return [
-        tool("project_roots", "List this attempt's leased authorized filesystem projects.", {}, []),
-        tool("project_list", "List a directory in an authorized project.",
-             {"target_id": root, "path": {"type": "string"}}, []),
-        tool("project_read", "Read a bounded UTF-8 source file in an authorized project.",
-             {"target_id": root, "path": {"type": "string"}}, ["path"]),
-        tool("project_write", "Atomically edit an authorized project file; journal before success.",
-             {"target_id": root, "path": {"type": "string"}, "content": {"type": "string"},
-              "operation_key": {"type": "string"}}, ["path", "content", "operation_key"]),
-        tool("project_command", f"Run build/test argv in configured {settings.task_command_mode} command mode. Trusted mode inherits user filesystem access. Failed tests return exit code. Interrupted commands are uncertain and never replayed.",
-             {"target_id": root, "cwd": {"type": "string"},
-              "argv": {"type": "array", "items": {"type": "string"}, "minItems": 1},
-              "operation_key": {"type": "string"}}, ["argv", "operation_key"]),
-    ]
-
-
-def line_changes(before: str, after: str) -> dict:
-    """Lines added and removed by a write, as `git diff --numstat` counts them."""
-    lines = list(difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=0))[2:]  # no file header
-    return {"lines_added": sum(line.startswith("+") for line in lines),
-            "lines_removed": sum(line.startswith("-") for line in lines)}
 
 
 async def authorized_roots(args) -> dict[str, Path]:
@@ -86,170 +47,3 @@ async def authorized_roots(args) -> dict[str, Path]:
                 raise ValueError("Project target changed since lease assignment")
             roots[target.id] = path
     return roots
-
-
-def inside(root: Path, relative, *, directory: bool = False) -> Path:
-    if not isinstance(relative, str) or Path(relative).is_absolute() or ".." in Path(relative).parts:
-        raise ValueError("Project path must be relative and inside its authorized root")
-    path = (root / relative).resolve()
-    if not path.is_relative_to(root) or (path == root and not directory):
-        raise ValueError("Project path must stay inside its authorized root")
-    return path
-
-
-def execute_sandboxed(argv: list[str], cwd: Path, root: Path, profile: Path) -> dict:
-    from openai_codex import Codex
-    require_pinned_runtime()
-    # Commands need no provider credential. They use a private per-command host
-    # inside the attempt's kill-on-close tree, never a shared credential cache.
-    profile.mkdir(parents=True, exist_ok=True)
-    client = Codex(client_config(profile, workspace=cwd, overrides=DISABLED_EXTENSIONS, client_name="jarvis_project_command"))
-    try:
-        require_sandbox_boundary(client, root)
-        # The pinned Windows sandbox can report a nonzero child exit as an
-        # RPC error, losing its structured exit code. This wrapper always exits
-        # zero after recording the actual child result; killed hosts never return
-        # a result and the operation remains uncertain. Child argv is never shell text.
-        wrapper = """import json,subprocess,sys,os,shutil,uuid
-from pathlib import Path
-folder=Path('.')/('jarvis-command-output-'+str(uuid.uuid4()))
-folder.mkdir()
-try:
-    scratch=folder/'scratch'; scratch.mkdir()
-    env=dict(os.environ, TEMP=str(scratch.resolve()), TMP=str(scratch.resolve()), TMPDIR=str(scratch.resolve()))
-    out=folder/'stdout'; err=folder/'stderr'
-    with out.open('wb') as stdout, err.open('wb') as stderr:
-        result=subprocess.run(json.loads(sys.argv[1]),stdout=stdout,stderr=stderr,env=env)
-    def tail(path):
-        with path.open('rb') as stream:
-            stream.seek(max(0,path.stat().st_size-128000))
-            return stream.read().decode('utf-8',errors='replace')
-    print(json.dumps({'exit_code':result.returncode,'stdout':tail(out),'stderr':tail(err)}))
-finally:
-    shutil.rmtree(folder)
-"""
-        response = command_exec(client, {"command": [sys.executable, "-c", wrapper, json.dumps(argv)], "cwd": str(cwd),
-            "sandboxPolicy": {"type": "workspaceWrite", "writableRoots": [str(root)],
-                              "networkAccess": False, "excludeTmpdirEnvVar": True,
-                              "excludeSlashTmp": True}, "timeoutMs": None})
-        if response.get("exitCode") != 0:
-            raise RuntimeError("Sandbox command wrapper failed without a durable child result")
-        result = json.loads(response.get("stdout") or "")
-        if (not isinstance(result, dict) or type(result.get("exit_code")) is not int
-                or not isinstance(result.get("stdout"), str) or not isinstance(result.get("stderr"), str)):
-            raise RuntimeError("Sandbox command returned an invalid child result")
-        return result
-    finally:
-        client.close()
-
-
-def execute_trusted(argv: list[str], cwd: Path, root: Path, profile: Path) -> dict:
-    """Ordinary child in the already contained worker's Job Object, no sandbox retry."""
-    import subprocess
-    import shutil
-    folder = root / f"jarvis-command-output-{uuid4()}"
-    folder.mkdir()
-    try:
-        scratch = folder / "scratch"
-        scratch.mkdir()
-        env = dict(os.environ, TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch))
-        # Command scratch never contains the worker's private credential profile.
-        for key in [name for name in env if name.startswith(("CLAUDE", "ANTHROPIC")) or name in {"CODEX_HOME", "OPENAI_API_KEY"}]:
-            env.pop(key)
-        # A command runs the code of the tree it is in, which is its own home, not the release's.
-        env.pop("AI_COCKPIT_HOME", None)
-        out, err = folder / "stdout", folder / "stderr"
-        with out.open("wb") as stdout, err.open("wb") as stderr:
-            child = subprocess.run(argv, cwd=cwd, env=env, stdout=stdout, stderr=stderr,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        def tail(path):
-            with path.open("rb") as stream:
-                stream.seek(max(0, path.stat().st_size - 128000))
-                return stream.read().decode("utf-8", errors="replace")
-        return {"exit_code": child.returncode, "stdout": tail(out), "stderr": tail(err)}
-    finally:
-        shutil.rmtree(folder)
-
-
-async def call_project_tool(name: str, arguments: dict, args) -> dict:
-    roots = await authorized_roots(args)
-    if name == "project_roots":
-        return {"roots": [{"target_id": key, "path": str(path)} for key, path in roots.items()]}
-    target_id = arguments.get("target_id", "workspace")
-    if target_id not in roots:
-        raise ValueError("Project target is not authorized and leased to this attempt")
-    root = roots[target_id]
-    if name == "project_list":
-        path = inside(root, arguments.get("path", ""), directory=True)
-        if not path.is_dir():
-            raise ValueError("Project directory does not exist")
-        entries = sorted(path.iterdir(), key=lambda p: p.name)[:500]
-        return {"entries": [{"name": p.name, "directory": p.is_dir()} for p in entries if not p.is_symlink()]}
-    if name == "project_read":
-        path = inside(root, arguments.get("path"))
-        if not path.is_file() or path.stat().st_size > 256_000:
-            raise ValueError("Project read requires a UTF-8 file below 256 KB")
-        return {"path": arguments["path"], "content": path.read_text(encoding="utf-8")}
-    if name not in {"project_write", "project_command"}:
-        raise ValueError("Unknown project tool")
-    key = arguments.get("operation_key")
-    if not isinstance(key, str) or not 1 <= len(key) <= 200:
-        raise ValueError("A stable operation_key is required")
-    if name == "project_write":
-        path = inside(root, arguments.get("path"))
-        content = arguments.get("content")
-        if not isinstance(content, str) or len(content.encode("utf-8")) > 256_000:
-            raise ValueError("Project write requires UTF-8 content below 256 KB")
-    else:
-        path = inside(root, arguments.get("cwd", ""), directory=True)
-        argv = arguments.get("argv")
-        if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a and "\0" not in a for a in argv):
-            raise ValueError("Command requires a nonempty argv array")
-        if not path.is_dir():
-            raise ValueError("Command working directory does not exist")
-    intent = {"target_id": target_id, "root": str(root), **arguments}
-    if name == "project_command":
-        intent["execution_mode"] = getattr(args, "command_mode", settings.task_command_mode)
-    digest = sha256(json.dumps(intent, sort_keys=True).encode()).hexdigest()
-    fence = dict(attempt_id=args.attempt_id, execution_run_id=args.run_id, claim_token=args.claim_token)
-    operation = await task_service.start_operation(args.task_id, operation_key=f"{args.run_id}:{key}",
-        operation_type="broker.project_write" if name == "project_write" else "broker.command",
-        input_digest=digest, intent=intent, **fence)
-    if operation.state == "succeeded":
-        return dict(operation.result_json or {})
-    # Recheck authority after journal commit and before starting the effect.
-    if (await authorized_roots(args)).get(target_id) != root:
-        raise ValueError("Project authority changed before execution")
-    if name == "project_write":
-        before = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if not path.parent.resolve().is_relative_to(root):
-            raise ValueError("Project path escaped its authorized root")
-        temp = path.with_name(f".{path.name}.{uuid4()}.tmp")
-        try:
-            with temp.open("x", encoding="utf-8", newline="\n") as output:
-                output.write(content)
-                output.flush()
-                os.fsync(output.fileno())
-            os.replace(temp, path)
-        finally:
-            temp.unlink(missing_ok=True)
-        result = {"path": arguments["path"], "sha256": sha256(content.encode()).hexdigest(),
-                  **line_changes(before, content)}
-    else:
-        profile = settings.codex_profiles_path / args.task_id / "commands" / operation.id
-        try:
-            execute = execute_sandboxed if getattr(args, "command_mode", settings.task_command_mode) == "native" else execute_trusted
-            result = await asyncio.to_thread(execute, argv, path, root, profile)
-            result["execution_mode"] = getattr(args, "command_mode", settings.task_command_mode)
-        except SandboxBoundaryUnavailable:
-            await task_service.finish_operation(args.task_id, operation.id, state="failed",
-                result={"effect_started": False, "reason": "sandbox_boundary_unavailable"}, **fence)
-            raise
-        except Exception:
-            # A lost/invalid response cannot prove that the child did no work.
-            await task_service.finish_operation(args.task_id, operation.id, state="uncertain",
-                result={"reason": "command_result_unavailable"}, **fence)
-            raise
-    await task_service.finish_operation(args.task_id, operation.id, state="succeeded", result=result, **fence)
-    return result

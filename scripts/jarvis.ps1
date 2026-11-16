@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet("Start", "Stop", "Restart", "Status", "Deploy", "Rollback", "Releases", "Install", "Uninstall", "Run")]
+    [ValidateSet("Start", "Stop", "Restart", "Status", "Deploy", "Rollback", "Releases", "Install", "Uninstall", "Run", "Browser")]
     [string]$Action = "Start",
     # Deploy: the commit or ref to deploy (default: this checkout's HEAD).
     [string]$Commit = "HEAD"
@@ -85,6 +85,17 @@ switch ($Action) {
         Invoke-Host @("stop")
         if ($LASTEXITCODE -ne 0) { throw "Shutdown was not confirmed." }
         Start-Jarvis
+    }
+    "Browser" {
+        # Jarvis's own Chrome profile, the one workers' browsers use: sign in to the sites they may use.
+        # Close it before a worker needs the browser; Chrome opens one profile in one place at a time.
+        $profileDir = Join-Path $repo ".cockpit\jarvis\browser-profile"
+        New-Item -ItemType Directory -Force $profileDir | Out-Null
+        $chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+                    "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+                    "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $chrome) { throw "Chrome is not installed" }
+        Start-Process $chrome -ArgumentList @("--user-data-dir=$profileDir", "--no-first-run", "about:blank")
     }
     "Status" {
         Invoke-Host @("status")

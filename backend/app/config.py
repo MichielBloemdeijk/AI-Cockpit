@@ -145,6 +145,9 @@ class Settings(BaseSettings):
     claude_subscription_profile: str = "data/claude-subscription-profile"
     claude_orchestration_profile: str = "data/claude-orchestration-profile"
     task_command_mode: Literal["native", "trusted"] = "native"
+    # Comma-separated extra paths workers never read or write, next to the built-in
+    # credential stores (`services/tasks/worker_access.py`).
+    task_deny_paths: str = ""
     task_windows_sandbox: Literal["elevated", "unelevated"] = "elevated"
 
     # File browser

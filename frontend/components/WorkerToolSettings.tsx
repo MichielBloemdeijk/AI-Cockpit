@@ -8,6 +8,7 @@ const labels: Record<NativeToolGroup, string> = {
   "native.research": "Web research",
   "native.subagents": "Subagents",
   "native.skills": "Approved skills",
+  "native.browser": "Web browser",
 };
 
 export function WorkerToolSettings() {
@@ -32,7 +33,7 @@ export function WorkerToolSettings() {
   return <section className="space-y-3 rounded-xl border border-zinc-700 bg-zinc-900 p-4 text-sm text-zinc-200">
     <h2 className="font-semibold">Worker tools</h2>
     <p className="text-xs text-zinc-400">Workflows and tasks can adjust the defaults. Disabled groups cannot be restored by a task. Local tools require the Windows boundary and workload checks to pass.</p>
-    {settings?.local_execution_mode === "trusted" && <p className="text-xs text-amber-300">Setup selected the trusted command broker. File edits stay within assigned folders; commands inherit your Windows user&apos;s access. Native local tools remain gated until their workload checks pass.</p>}
+    {settings?.local_execution_mode === "trusted" && <p className="text-xs text-amber-300">Trusted mode: workers use their own file, search and shell tools as your Windows user. They read anything and write anywhere except credential stores and system folders; a change in a project another task or you work in is reported.</p>}
     {settings?.groups.map(group => <div key={group} className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 py-3">
       <span>{labels[group]}</span>
       <div className="flex gap-4">
@@ -41,7 +42,8 @@ export function WorkerToolSettings() {
       </div>
     </div>)}
     {settings && <>
-      <label className="flex items-center gap-2"><input type="checkbox" disabled={busy} checked={settings.policy.command_network} onChange={event => setSettings({ ...settings, policy: { ...settings.policy, command_network: event.target.checked } })} />Allow network access for native commands</label>
+      <label className="flex items-center gap-2"><input type="checkbox" disabled={busy} checked={settings.policy.command_network} onChange={event => setSettings({ ...settings, policy: { ...settings.policy, command_network: event.target.checked } })} />Network access for sandboxed shells</label>
+      {settings.local_execution_mode === "trusted" && <p className="text-xs text-zinc-400">In trusted mode commands always have the network; this switch only limits a sandboxed shell.</p>}
       <label className="block">Approved skill files (one absolute SKILL.md path per line)
         <textarea className="mt-2 block min-h-20 w-full rounded border border-zinc-700 bg-zinc-950 p-2" disabled={busy} value={settings.policy.approved_skills.join("\n")} onChange={event => setSettings({ ...settings, policy: { ...settings.policy, approved_skills: event.target.value.split("\n").map(value => value.trim()).filter(Boolean) } })} />
       </label>

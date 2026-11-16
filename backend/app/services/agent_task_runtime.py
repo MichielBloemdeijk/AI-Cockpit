@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import json
 from pathlib import Path
 import sys
@@ -36,6 +37,8 @@ from app.services.results.types import PAGE_OUTPUT
 from app.services.tasks.service import task_service, workflow_attempt_outcome
 from app.services.tasks.workflows import validate_pinned_workflow
 from app.services.tasks.capabilities import workflow_tools
+
+logger = logging.getLogger(__name__)
 
 
 async def suspend_for_policy_revocation(context: AgentExecutionContext, revision: int) -> None:
@@ -82,7 +85,7 @@ async def rendered_page(context: AgentExecutionContext, final_text: str, result_
 
 
 def task_mcp_arguments(context: AgentExecutionContext, *, workflow: dict | None = None,
-                       local_broker: bool = False, answer_only: bool = False) -> list[str]:
+                       answer_only: bool = False) -> list[str]:
     """Production bridge arguments, also exercised by unpaid process acceptance.
 
     A value that may be empty stays attached to its flag: spawning through the
@@ -95,8 +98,6 @@ def task_mcp_arguments(context: AgentExecutionContext, *, workflow: dict | None 
         "--workspace", str(Path(context.workspace_path).resolve()),
         f"--project-roots={settings.task_project_roots}", f"--home={settings.home_root}",
         "--apps-database-url", settings.resolved_apps_database_url, "--apps-dir", str(settings.apps_path)]
-    if local_broker:
-        arguments.append("--local-broker")
     if workflow:
         arguments.extend(("--workflow-schema", workflow["output_schema"],
             "--workflow-capabilities", json.dumps(workflow["capabilities"]),
@@ -114,16 +115,39 @@ def steering_text(turn: Any) -> str:
     return f"Message from the owner while you work: {turn.content}"
 
 
-def worker_instructions(workflow: dict | None, *, local_broker: bool) -> str:
+def browser_mcp_arguments(context: AgentExecutionContext) -> list[str]:
+    """The worker's browser: Playwright behind Jarvis's rules, on Jarvis's own Chrome profile (plan 18)."""
+    bridge = Path(__file__).resolve().parents[1] / "jarvis_tasks" / "browser_mcp.py"
+    return [str(bridge), "--database-url", settings.resolved_database_url,
+            "--task-id", context.task_id, "--run-id", context.execution_run_id,
+            "--attempt-id", context.attempt_id, "--claim-token", context.claim_token,
+            "--workspace", str(Path(context.workspace_path).resolve()), f"--home={settings.home_root}",
+            "--profile", str(settings.home_root / ".cockpit" / "jarvis" / "browser-profile")]
+
+
+def worker_instructions(workflow: dict | None, *, local_trusted: bool, roots: tuple[Path, ...] = (),
+                        browser: bool = False) -> str:
+    from app.services.tasks.worker_access import instructions as access_rules
+    places = ", ".join(str(root) for root in roots[1:])
     return (
         "You are a Jarvis task worker. Use the configured native capabilities for substantive work. "
-        "Keep writes in the assigned writable folders; skills and subagents never expand permission. "
+        "Skills and subagents never expand permission. "
         "Subagents belong to this same task and inherit the sandbox and narrower tool policy. "
         "Jarvis lifecycle tools retain task history, frozen images and typed publication. "
-        + ("Setup selected trusted command execution. Native shell/edit tools are disabled; "
-           "use project_roots and project_list/read/write/command, passing the target_id from project_roots for "
-           "a leased project. File edits are path-constrained, "
-           "but commands inherit the Windows user's filesystem and network access. " if local_broker else "")
+        + ("You have your own file, search and shell tools; commands run as the owner's Windows user, with "
+           "network. You may read anything on the computer. Write where the work belongs: "
+           + (f"this task's folders ({places}), " if places else "")
+           + f"or else your task workspace ({roots[0] if roots else 'the current folder'}) for new files that "
+           "belong nowhere in particular. Writing somewhere the request didn't name is fine when it fits the "
+           "request; say where in your result. Ask with task_question only when a write would be a significant "
+           "decision for the owner, such as deleting or reorganizing much of their data or changing another "
+           "project. " + access_rules() + " " if local_trusted else "")
+        + ("You have a web browser (the browser_* tools) for sites without an API: Jarvis's own Chrome "
+           "profile, where the owner signs in to the sites they want you to use. Prefer an installed app "
+           "(app_list) or web search when they do the job. Never type a password, code or payment details, "
+           "never buy or pay, never solve a CAPTCHA and never accept terms for a new account: ask the owner "
+           "with task_question to do that step. A submit that changes something outside (send, book, post, "
+           "delete) asks the owner first; when the result says waiting_for_input, stop tools. " if browser else "")
         +
         "After an interruption inspect native history, current files and test state before continuing. "
         "A command or edit without a confirmed completion has an uncertain outcome; never blindly repeat it. "
@@ -175,7 +199,7 @@ class AgentTaskRuntime:
         selected_tools = set(resolved["tools"])
         local_requested = "native.local" in selected_tools
         local_enabled = local_requested and resolved["local_execution_mode"] == "native"
-        local_broker = local_requested and resolved["local_execution_mode"] == "trusted"
+        local_trusted = local_requested and resolved["local_execution_mode"] == "trusted"
         if workflow and "research.native@1" in workflow["capabilities"] and "native.research" not in selected_tools:
             raise RuntimeError("This workflow requires native research, which the worker policy disables")
         profile_mode = "native-worker.v1:" + policy_digest(resolved)
@@ -183,10 +207,7 @@ class AgentTaskRuntime:
             profile_mode += f":{workflow['id']}@{workflow['version']}:{workflow['digest']}"
         if result_intent:
             profile_mode += f":result:{result_intent['mode']}"
-        enabled_tools = workflow_tools(workflow) if workflow else ["task_history", "task_question", "task_finish"]
-        if local_broker:
-            from app.services.tasks.project_tools import project_tool_catalog
-            enabled_tools += [tool["name"] for tool in project_tool_catalog()]
+        enabled_tools = workflow_tools(workflow) if workflow else ["task_history", "app_list", "app_call", "task_question", "task_finish"]
         if answer_only:
             enabled_tools = [name for name in enabled_tools if name != "result_publish"]
         if await cancellation_requested():
@@ -229,16 +250,23 @@ class AgentTaskRuntime:
                     "recovery": "Inspect history and affected resources; do not blindly replay."},
                 idempotency_key=f"native-start:{context.task_id}:{thread}:{item['id']}")
 
+        browser = None
+        if "native.browser" in selected_tools:
+            from app.jarvis_tasks.browser_mcp import EXPOSED
+            browser = ToolServer("jarvis_browser", sys.executable, tuple(browser_mcp_arguments(context)), EXPOSED)
+
         def build(auth: Any) -> WorkerRequest:
             return WorkerRequest(route=auth.route, profile=auth.profile, workspace=workspace, scratch=scratch,
                 server=ToolServer("jarvis_task", sys.executable, tuple(task_mcp_arguments(context, workflow=workflow,
-                    local_broker=local_broker, answer_only=answer_only)), tuple(enabled_tools)),
-                resolved=resolved, local_enabled=local_enabled, local_broker=local_broker, roots=roots,
+                    answer_only=answer_only)), tuple(enabled_tools)),
+                resolved=resolved, local_enabled=local_enabled, local_trusted=local_trusted, roots=roots,
+                browser=browser,
                 on_action_started=action_started)
 
         from app.services.harness import all_harnesses
         needs_sandbox = frozenset(item.id for item in all_harnesses().values() if local_enabled and not item.native_sandbox)
         auth, harness, session = await self._open_session(context, sink, build=build, exclude=needs_sandbox)
+        audit: dict = {}
         try:
             await session.verify_boundary()
             configured_model = execution_model(context.execution_config, harness)
@@ -268,7 +296,8 @@ class AgentTaskRuntime:
                 and prior.storage_reference == str(auth.profile)
             )
             thread_id = await session.open_thread(resume=prior.native_thread_id if resumed and prior else None,
-                instructions=worker_instructions(workflow, local_broker=local_broker),
+                instructions=worker_instructions(workflow, local_trusted=local_trusted, roots=roots,
+                                                 browser=browser is not None),
                 model=configured_model, effort=effort)
             enabled = await session.tool_inventory()
             if enabled != sorted(f"jarvis_task.{name}" for name in enabled_tools):
@@ -284,11 +313,11 @@ class AgentTaskRuntime:
                     "harness": harness.id,
                     "model": configured_model,
                     "reasoning_effort": effort,
-                    "sandbox": "workspaceWrite" if local_enabled else "readOnly",
+                    "sandbox": "fullAccess" if local_trusted else "workspaceWrite" if local_enabled else "readOnly",
                     "resolved_tools": resolved, "writable_roots": [str(root) for root in roots],
                     "profile_mode": profile_mode,
                     "auth_route": auth.route,
-                    "command_execution_mode": "native" if local_enabled else "trusted" if local_broker else "none",
+                    "command_execution_mode": "native" if local_enabled else "trusted" if local_trusted else "none",
                     **harness.compatibility(),
                 },
                 attempt_id=context.attempt_id,
@@ -348,6 +377,9 @@ class AgentTaskRuntime:
                     "Inspect their current state before relying on prior observations or making edits: "
                     + json.dumps(resource_changes, ensure_ascii=False)
                 )
+            if local_trusted:
+                from app.services.tasks import write_audit
+                audit = await asyncio.to_thread(write_audit.snapshot, write_audit.other_roots(roots))
             turn_id = await session.start_turn(prompt, effort=effort)
             await task_service.attach_runtime_reference(
                 context.task_id,
@@ -471,6 +503,25 @@ class AgentTaskRuntime:
             return AgentExecutionResult(status="completed", summary=final_text)
         finally:
             await session.close()
+            if audit:
+                await self._report_outside_writes(context, sink, audit)
+
+    async def _report_outside_writes(self, context: AgentExecutionContext, sink: AgentExecutionSink,
+                                     audit: dict) -> None:
+        """A run that changed another task's or the owner's checkout says so; nothing is undone."""
+        from app.services import incidents
+        from app.services.tasks import write_audit
+        try:
+            found = await asyncio.to_thread(write_audit.changed, audit)
+            if not found:
+                return
+            summary = "A worker changed files in a project it didn't hold: " + ", ".join(
+                f"{root} ({len(paths)})" for root, paths in found.items())
+            await incidents.record("worker_wrote_outside", "tasks", summary, key=f"{context.execution_run_id}",
+                                   severity="low", evidence={"task_id": context.task_id, "changes": found})
+            await sink.event("task.writes.outside", {"changes": found})
+        except Exception:  # noqa: BLE001 - the audit never fails the run it audits
+            logger.warning("Write audit failed for task %s", context.task_id, exc_info=True)
 
 
 agent_task_runtime = AgentTaskRuntime()

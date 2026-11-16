@@ -49,8 +49,12 @@ task context under the same task, with the replacement recorded in its binding.
 | Quota | Rate-limit events become `task.auth.quota`; a rejected window becomes a denial that expires at its reset |
 
 `TASK_COMMAND_MODE=native` needs a sandbox Claude Code does not have on native
-Windows, so such a run skips Claude routes. `trusted` mode works on both, because
-commands go through the Jarvis `project_*` tools.
+Windows, so such a run skips Claude routes. In `trusted` mode both harnesses use
+their own tools unsandboxed (plan 18): Claude gets `Read`, `Glob`, `Grep`,
+`Edit`, `Write`, `NotebookEdit`, `Bash` and `PowerShell`, with file paths checked
+in the pre-tool hook (`worker_access`) and `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` for
+its commands; Codex runs with full access. A worker with `native.browser` also
+gets the `jarvis_browser` MCP server.
 
 Claude's search and helper calls run on Haiku and use plan quota. Usage reports
 list every model involved. On a subscription `cost_usd` stays unavailable; the

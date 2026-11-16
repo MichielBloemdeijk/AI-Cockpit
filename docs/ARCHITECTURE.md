@@ -21,7 +21,7 @@ file is [architecture-before-2026-11.md](jarvis-tasks/reports/architecture-befor
 | Visual pages | [15-visual-pages](jarvis-tasks/15-visual-pages.md) |
 | Building through Jarvis (activity view, questions, steering, releases) | [16-building-through-jarvis](jarvis-tasks/16-building-through-jarvis.md) |
 | Background decisions | [08-background-orchestration](jarvis-tasks/08-background-orchestration.md) |
-| Worker tools and permissions | [09-worker-tool-policy](jarvis-tasks/09-worker-tool-policy.md) |
+| Worker tools and permissions | [09-worker-tool-policy](jarvis-tasks/09-worker-tool-policy.md), [18-worker-access](jarvis-tasks/18-worker-access.md) |
 | Agent harnesses (Codex, Claude) | [14-agent-harnesses](jarvis-tasks/14-agent-harnesses.md) |
 | Android audio | [11-android-audio-controls](jarvis-tasks/11-android-audio-controls.md), [JARVIS_WAKE_MODEL.md](JARVIS_WAKE_MODEL.md) |
 | Running the personal host | [rollout-runbook](jarvis-tasks/rollout-runbook.md), [phone guide](jarvis-tasks/phone-test-checklist.md) |
@@ -98,7 +98,7 @@ only see presenter output.
 | Workflows | `tasks/workflows` (versioned definitions in `backend/workflows/` and app packages), `tasks/capture`, `tasks/context` |
 | Results and apps | `app/app_platform/` (packages, records, files, functions, hosting, lifecycle; install, rollback, status and reset go through Jarvis's tools, not HTTP), the `services/results/` package (`records`, `types`, `contract`: run-owned output intent); built-in apps in `backend/apps/` |
 | Background orchestration | The `services/orchestration/` package: `service` (feedback intake and single-flight decisions), `runtime` (the restricted Codex host), `attention`, `authority`, `context`, `recovery`, `telemetry`, `visibility` (off unless `TASK_ORCHESTRATION_ENABLED`) |
-| Worker tools | `tasks/worker_tool_policy`, `tasks/project_tools`, `connector_permissions`, `native_research` |
+| Worker tools | `tasks/worker_tool_policy` (native groups, network), `tasks/worker_access` (what a worker's own file tools never touch: credential stores; system folders for writes), `tasks/project_tools` (the folders an attempt holds), `tasks/write_audit` (changes in project roots a run didn't hold), `connector_permissions`, `native_research`, `api/worker_apps.py` (installed apps as worker tools), `app/jarvis_tasks/browser_mcp.py` (the worker's browser: Playwright MCP behind Jarvis's rules). In trusted mode workers use their harness's own file, search and shell tools as the owner's Windows user; ask-first app calls and browser submits are permission questions only the owner answers |
 | Task updates | The `services/updates/` package: `presentations` (task facts coalesced and presented once per live generation), `notifications` (Web Push outbox), `notification_preferences`, `push_subscriptions`. Outside it: `commit_signals` (after-commit hints; durable rescans are the authority) |
 | Diagnostics and self-healing | `diagnostics` (findings from state and incidents), `incidents` (failures that leave no other trace: a dropped or failed typed reply, a watchdog close, a dead start, a failed deploy), `healer` (classifies incidents and starts one silent fix task at a time; follows its outcome), `app_repair` (app errors: setup errors go to the owner, code errors to a repair), `debug_reads` and `test_turns` (workers' read-only debug tools and test turns, `api/debug.py`), `test_instance`, `runtime_health`, `jarvis/live_telemetry`, `jarvis/traffic` (observer hook used by the self-test recorder) |
 

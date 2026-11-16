@@ -1481,6 +1481,15 @@ class PushSubscription(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
 
+class BrowserSite(Base):
+    """A site where the owner answered "Always for this site": a worker's browser submits there without asking."""
+
+    __tablename__ = "browser_sites"
+
+    site: Mapped[str] = mapped_column(String(255), primary_key=True)
+    allowed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class Incident(Base):
     """Something that went wrong once and left no other trace: a dropped reply, a watchdog close, a dead start.
 

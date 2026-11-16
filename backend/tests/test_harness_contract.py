@@ -166,7 +166,7 @@ class FakeSession:
         async def record(item, thread, turn):
             started.append(ActionStarted(item))
         hook = ClaudeSession(SimpleNamespace(on_action_started=record, server=self.request.server,
-                                             resolved={"tools": ["native.subagents"], "approved_skills": []}))
+                                             resolved={"tools": ["native.subagents"], "approved_skills": []}, local_trusted=False))
         if isinstance(frame, AssistantMessage):
             for block in frame.content:
                 if isinstance(block, ToolUseBlock):
@@ -533,7 +533,7 @@ def session_for(tools, *, approved=(), builtin=()):
     async def started(item, thread, turn):
         calls.append(item)
     request = SimpleNamespace(on_action_started=started, resolved={"tools": list(builtin), "approved_skills": list(approved)},
-                              server=SimpleNamespace(name="jarvis_task", tools=tools))
+                              server=SimpleNamespace(name="jarvis_task", tools=tools), local_trusted=False)
     return ClaudeSession(request), calls
 
 
@@ -615,14 +615,14 @@ def test_saving_the_token_replaces_only_its_own_line(tmp_path):
     assert env.read_text(encoding="utf-8") == "KEEP=1\nALSO=2\nCLAUDE_OAUTH_TOKEN=new\n"
 
 
-def test_trusted_commands_do_not_inherit_harness_credentials(monkeypatch, tmp_path):
-    from app.services.tasks.project_tools import execute_trusted
-    for name in ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "CODEX_HOME", "OPENAI_API_KEY"):
-        monkeypatch.setenv(name, "secret")
-    import sys
-    code = "import os;print(sorted(k for k in os.environ if k.startswith(('CLAUDE','ANTHROPIC','CODEX','OPENAI'))))"
-    result = execute_trusted([sys.executable, "-c", code], tmp_path, tmp_path, tmp_path)
-    assert result["exit_code"] == 0 and result["stdout"].strip() == "[]"
+def test_a_workers_own_commands_get_no_credentials_and_their_own_home(tmp_path):
+    from app.services.harness.claude import runtime_environment
+    env = runtime_environment(tmp_path / "profile", "subscription", tmp_path / "scratch")
+    # Claude Code strips its own credentials from the commands it runs; Jarvis blanks the rest.
+    assert env["CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"] == "1"
+    assert env["OPENAI_API_KEY"] == env["CODEX_HOME"] == env["AI_COCKPIT_HOME"] == ""
+    assert env["TEMP"] == env["TMP"] == str(tmp_path / "scratch")
+    assert "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB" not in runtime_environment(tmp_path / "profile", "subscription")
 
 
 def test_claude_skills_are_only_the_approved_paths(tmp_path):

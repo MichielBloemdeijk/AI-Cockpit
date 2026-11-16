@@ -86,7 +86,7 @@ def tool_calls(detail, tool):
 async def test_subscription_task_runs_supervised_and_resumes_its_own_session(live):
     async with pool() as running:
         task = await task_service.dispatch(origin_surface="test", idempotency_key="live-claude",
-            goal=("Use project_write with target_id workspace, path proof.txt, content READY and operation_key proof. "
+            goal=("Write a file proof.txt in your task workspace with the content READY. "
                   "Privately remember the codeword PEREGRINE-42; do not write it anywhere yet. Then report completion."))
         first = await settled(running, task.task.id)
         assert routes(first)[-1] == {"route": "subscription", "reason": "eligible_subscription_owner", "harness": "claude"}
@@ -94,9 +94,9 @@ async def test_subscription_task_runs_supervised_and_resumes_its_own_session(liv
         assert binding.compatibility_json["harness"] == "claude"
         assert any(event.event_type == "task.auth.quota" for event in first.events)
         await task_service.continue_task(task.task.id, origin="test", idempotency_key="live-claude-2",
-            content="Use project_write with target_id workspace, path word.txt, content set to the codeword I gave you, operation_key word.")
+            content="Write a file word.txt in your task workspace whose content is the codeword I gave you.")
         second = await settled(running, task.task.id, runs=2)
-    assert tool_calls(second, "project_write")[-1]["arguments"]["content"] == "PEREGRINE-42"
+    assert tool_calls(second, "Write")[-1]["arguments"]["content"].strip() == "PEREGRINE-42"
     assert (await task_service.latest_native_binding(task.task.id)).native_thread_id == binding.native_thread_id
 
 
@@ -109,7 +109,7 @@ async def test_token_lets_workers_share_the_subscription_at_the_same_time(live, 
     def goal(own, other):
         code = (f"import pathlib,time\npathlib.Path(r'{own}').write_text('x')\nfor n in range(60):\n"
                 f"    if pathlib.Path(r'{other}').exists():\n        print('TOGETHER')\n        break\n    time.sleep(1)\n")
-        return (f"Call project_command once with operation_key meet and argv {json.dumps(['python', '-c', code])}. "
+        return (f"Run this command once with your Bash tool: python -c {json.dumps(code)}. "
                 "Then report exactly what it printed.")
     async with pool() as running:
         tasks = [await task_service.dispatch(goal=goal(*pair), origin_surface="test", idempotency_key=f"parallel-{index}")
@@ -117,14 +117,14 @@ async def test_token_lets_workers_share_the_subscription_at_the_same_time(live, 
         details = [await settled(running, task.task.id) for task in tasks]
     for detail in details:
         assert routes(detail)[-1]["route"] == "subscription" and routes(detail)[-1]["harness"] == "claude"
-        assert "TOGETHER" in tool_calls(detail, "project_command")[-1]["result"]
+        assert "TOGETHER" in tool_calls(detail, "Bash")[-1]["result"]
 
 
 @pytest.mark.asyncio
 async def test_supervised_cancel_stops_a_running_command(live, tmp_path):
     tick = tmp_path / "tick.txt"
     code = f"import time,pathlib\nfor n in range(120):\n    pathlib.Path(r'{tick}').write_text(str(n))\n    time.sleep(1)\n"
-    goal = f"Immediately call project_command once with operation_key tick and argv {json.dumps(['python', '-c', code])}. Do nothing else."
+    goal = f"Immediately run this command once with your Bash tool: python -c {json.dumps(code)}. Do nothing else."
     async with pool() as running:
         task = await task_service.dispatch(goal=goal, origin_surface="test", idempotency_key="live-cancel")
         async with asyncio.timeout(90):

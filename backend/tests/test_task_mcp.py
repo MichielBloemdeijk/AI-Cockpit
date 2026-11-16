@@ -200,7 +200,7 @@ async def test_started_broker_action_becomes_uncertain_and_is_not_replayed_after
     await task_service.start_operation(
         created.task.id,
         operation_key=f"{claim.task.execution_run_id}:uncertain-write",
-        operation_type="broker.file_write",
+        operation_type="app.call@1",
         input_digest="known-digest",
         attempt_id=claim.task.attempt_id,
         execution_run_id=claim.task.execution_run_id,
@@ -226,7 +226,7 @@ async def test_started_broker_action_becomes_uncertain_and_is_not_replayed_after
         await task_service.start_operation(
             created.task.id,
             operation_key=f"{next_claim.task.execution_run_id}:uncertain-write",
-            operation_type="broker.file_write",
+            operation_type="app.call@1",
             input_digest="known-digest",
             attempt_id=next_claim.task.attempt_id,
             execution_run_id=next_claim.task.execution_run_id,
@@ -236,7 +236,7 @@ async def test_started_broker_action_becomes_uncertain_and_is_not_replayed_after
         await task_service.start_operation(
             created.task.id,
             operation_key=f"{next_claim.task.execution_run_id}:different-key",
-            operation_type="broker.file_write",
+            operation_type="app.call@1",
             input_digest="different-digest",
             attempt_id=next_claim.task.attempt_id,
             execution_run_id=next_claim.task.execution_run_id,

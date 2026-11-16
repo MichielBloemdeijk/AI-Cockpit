@@ -66,11 +66,6 @@ function serialized(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value ?? "");
 }
 
-function number(text: string, key: string): number | null {
-  const match = text.match(new RegExp(`\\\\?"${key}\\\\?"\\s*:\\s*(-?\\d+)`));
-  return match ? Number(match[1]) : null;
-}
-
 function diffCounts(diff: string): { added: number; removed: number } {
   let added = 0;
   let removed = 0;
@@ -80,10 +75,6 @@ function diffCounts(diff: string): { added: number; removed: number } {
     else if (line.startsWith("-")) removed += 1;
   }
   return { added, removed };
-}
-
-function command(argv: unknown): string {
-  return Array.isArray(argv) ? argv.map(String).join(" ") : string(argv);
 }
 
 /** One stored native item (any harness) as a displayable step. */
@@ -130,30 +121,46 @@ export function activityItem(item: Item, running = false): ActivityItem {
   }
   if (type === "mcpToolCall") {
     const tool = string(item.tool);
-    const path = string(args.path);
-    if (tool === "project_write") {
-      const added = number(result, "lines_added");
-      const removed = number(result, "lines_removed");
-      return { ...base, kind: "edit", label: path, edits: [{ path, added: added ?? 0, removed: removed ?? 0 }] };
+    if (tool === "browser_navigate") return { ...base, kind: "search", label: `Opened ${string(args.url)}` };
+    if (tool.startsWith("browser_")) {
+      const target = string(args.element);
+      return { ...base, label: `Browser: ${tool.slice("browser_".length).replaceAll("_", " ")}${target ? ` ${target}` : ""}` };
     }
-    if (tool === "project_read") return { ...base, kind: "read", label: path };
-    if (tool === "project_list") return { ...base, kind: "read", label: `${path || "."}/` };
-    if (tool === "project_command") {
-      const text = command(args.argv);
-      const exitCode = number(result, "exit_code");
-      return { ...base, kind: "command", label: firstLine(text), detail: result, exitCode,
-        failed: base.failed || (exitCode !== null && exitCode !== 0), test: TEST_COMMAND.test(text) };
-    }
+    if (tool === "app_call") return { ...base, label: `Used ${string(args.app)}: ${string(args.function)}` };
     const names: Record<string, string> = {
       task_history: "Read the task history", task_context_images: "Looked at the screen images",
-      project_roots: "Checked the project folders", result_publish: "Published the result",
-      task_question: "Asked a question", task_finish: "Finished", app_checkout: "Checked out the app",
+      result_publish: "Published the result",
+      task_question: "Asked a question", app_list: "Looked up the installed apps", task_finish: "Finished", app_checkout: "Checked out the app",
       app_catalog: "Looked up the installed apps", app_check: "Checked the app",
     };
     return { ...base, label: names[tool] || tool.replaceAll("_", " ") || "Tool call" };
   }
   const tool = string(item.tool);
+  // Claude Code's own tools (plan 18): files, search and the shell, like Codex's items above.
+  const file = string(args.file_path) || string(args.notebook_path);
+  if (tool === "Edit") {
+    return { ...base, kind: "edit", label: file,
+      edits: [{ path: file, added: lines(args.new_string), removed: lines(args.old_string) }] };
+  }
+  if (tool === "Write") return { ...base, kind: "edit", label: file, edits: [{ path: file, added: lines(args.content), removed: 0 }] };
+  if (tool === "NotebookEdit") return { ...base, kind: "edit", label: file, edits: [{ path: file, added: lines(args.new_source), removed: 0 }] };
+  if (tool === "Read") return { ...base, kind: "read", label: file };
+  if (tool === "Glob" || tool === "Grep") {
+    const where = string(args.path);
+    return { ...base, kind: "read", label: `${tool === "Grep" ? "Searched" : "Listed"} “${string(args.pattern)}”${where ? ` in ${where}` : ""}`,
+      detail: result === '""' ? "" : result };
+  }
+  if (tool === "Bash" || tool === "PowerShell") {
+    const text = string(args.command);
+    return { ...base, kind: "command", label: firstLine(text), detail: result === '""' ? "" : result,
+      test: TEST_COMMAND.test(text), exitCode: running || status === "inProgress" ? null : base.failed ? 1 : 0 };
+  }
   return { ...base, label: tool || type || "Tool call", detail: result === '""' ? "" : result };
+}
+
+function lines(value: unknown): number {
+  const text = string(value);
+  return text ? text.replace(/\n$/, "").split(/\r?\n/).length : 0;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -340,6 +347,12 @@ export function taskActivity(events: TaskEvent[], turns: TaskTurn[] = []): TaskA
       case "task.recovery.needed":
         system(event, "Stopped: needs a check before it can continue", "warning");
         break;
+      case "task.writes.outside": {
+        const changes = (payload.changes && typeof payload.changes === "object" ? payload.changes : {}) as Record<string, unknown>;
+        const where = Object.entries(changes).map(([root, paths]) => `${root} (${Array.isArray(paths) ? paths.length : 0})`);
+        system(event, `Changed files outside its own folders: ${where.join(", ")}`, "warning");
+        break;
+      }
       case "task.resumed":
         system(event, "Resumed as scheduled");
         break;

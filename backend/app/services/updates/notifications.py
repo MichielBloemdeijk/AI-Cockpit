@@ -124,8 +124,12 @@ async def enqueue_task_notification(
 
 
 def quick_answers(question: TaskQuestion | None) -> list[str]:
-    """Options the owner can answer with one tap: a single one-choice question only."""
-    group = (question.questions_json or []) if question is not None and not question.permission_json else []
+    """Options the owner can answer with one tap: a single one-choice question, or approving one action."""
+    if question is not None and question.permission_json:
+        # The answer endpoint takes these, from the owner only. A web notification shows the first two.
+        always = ["Always for this site"] if question.permission_json.get("kind") == "browser_submit" else []
+        return ["Approve", "Deny", *always]
+    group = (question.questions_json or []) if question is not None else []
     if len(group) != 1 or group[0].get("multi_select"):
         return []
     return [option["label"] for option in group[0].get("options", [])][:3]

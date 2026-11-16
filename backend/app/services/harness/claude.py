@@ -62,12 +62,19 @@ def cli_path() -> Path:
     return Path(claude_agent_sdk.__file__).parent / "_bundled" / ("claude.exe" if os.name == "nt" else "claude")
 
 
-def runtime_environment(profile: Path, route: str | None = "subscription") -> dict[str, str]:
+def runtime_environment(profile: Path, route: str | None = "subscription",
+                        scratch: Path | None = None) -> dict[str, str]:
     """Nothing from a surrounding Claude session or the owner's own setup reaches the CLI."""
     inherited = {key: "" for key in os.environ if key.startswith(("CLAUDE", "ANTHROPIC"))
                  and key.lower() not in type(settings).model_fields}  # Jarvis's own settings reach its tool bridge.
     token = {"CLAUDE_CODE_OAUTH_TOKEN": settings.claude_oauth_token} if route == "subscription" and settings.claude_oauth_token else {}
-    return inherited | token | {"CLAUDE_CONFIG_DIR": str(profile),
+    commands = {} if scratch is None else {
+        # The worker's own commands get no credential and run the code of the tree they are in,
+        # which is its own home, not the release's (empty means unset to config.py).
+        "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "1", "AI_COCKPIT_HOME": "", "OPENAI_API_KEY": "", "CODEX_HOME": "",
+        "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1",
+        "TEMP": str(scratch), "TMP": str(scratch), "TMPDIR": str(scratch)}
+    return inherited | token | commands | {"CLAUDE_CONFIG_DIR": str(profile),
                                 "ANTHROPIC_API_KEY": settings.anthropic_api_key if route == "api" else "",
                                 # Test suites, builds and core setup run inside one tool call.
                                 "MCP_TOOL_TIMEOUT": "1800000"}
@@ -149,9 +156,22 @@ def require_account(route: str, profile: Path) -> None:
         raise AuthUnavailable("subscription_auth_unavailable")
 
 
-def builtin_tools(resolved: dict[str, Any]) -> list[str]:
+# Claude Code's own file, search and shell tools; in trusted mode a worker has them (plan 18).
+LOCAL_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write", "NotebookEdit", "Bash", "PowerShell"]
+# The path argument of each file tool, checked against the access policy before it runs.
+PATH_ARGUMENTS = {"Read": "file_path", "Edit": "file_path", "Write": "file_path", "NotebookEdit": "notebook_path",
+                  "Glob": "path", "Grep": "path"}
+WRITE_TOOLS = frozenset({"Edit", "Write", "NotebookEdit"})
+
+
+def deny(reason: str) -> dict[str, Any]:
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": reason}}
+
+
+def builtin_tools(resolved: dict[str, Any], *, local: bool = False) -> list[str]:
     selected = set(resolved["tools"])
-    tools = []
+    tools = list(LOCAL_TOOLS) if local and "native.local" in selected else []
     if "native.research" in selected:
         tools += ["WebSearch", "WebFetch"]
     if "native.subagents" in selected:
@@ -298,14 +318,16 @@ class Translator:
 
 
 def base_options(profile: Path, workspace: Path, *, route: str | None, instructions: str, model: str,
-                 server: ToolServer, tools: list[str], thinking: bool = True, **extra: Any) -> Any:
+                 server: ToolServer, tools: list[str], thinking: bool = True, scratch: Path | None = None,
+                 browser: ToolServer | None = None, **extra: Any) -> Any:
     from claude_agent_sdk import ClaudeAgentOptions
+    servers = [server] + ([browser] if browser else [])
     return ClaudeAgentOptions(
-        tools=tools, allowed_tools=tools + [mcp_tool(server.name, tool) for tool in server.tools],
+        tools=tools, allowed_tools=tools + [mcp_tool(item.name, tool) for item in servers for tool in item.tools],
         permission_mode="dontAsk", setting_sources=[], strict_mcp_config=True,
-        mcp_servers={server.name: {"type": "stdio", "command": server.command, "args": list(server.args)}},
+        mcp_servers={item.name: {"type": "stdio", "command": item.command, "args": list(item.args)} for item in servers},
         system_prompt=instructions, model=model, cwd=str(workspace),
-        env=runtime_environment(profile, route),
+        env=runtime_environment(profile, route, scratch),
         thinking={"type": "adaptive", "display": "summarized"} if thinking else None, **extra)
 
 
@@ -330,8 +352,10 @@ class ClaudeSession:
         self.client: Any = None
         self.pump: asyncio.Task | None = None
         self.translator: Translator | None = None
-        self.builtin = builtin_tools(request.resolved)
+        self.builtin = builtin_tools(request.resolved, local=request.local_trusted)
+        browser = getattr(request, "browser", None)
         self.allowed = frozenset(self.builtin + [mcp_tool(request.server.name, tool) for tool in request.server.tools]
+                                 + ([mcp_tool(browser.name, tool) for tool in browser.tools] if browser else [])
                                  + (["Task"] if "Agent" in self.builtin else []))
 
     async def verify_boundary(self) -> None:
@@ -354,12 +378,21 @@ class ClaudeSession:
         # action is durable before the CLI executes it.
         name = str(data.get("tool_name"))
         if name not in self.allowed:
-            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                           "permissionDecisionReason": "Tool is not allowlisted"}}
+            return deny("Tool is not allowlisted")
+        if name in PATH_ARGUMENTS and (reason := self._path_denied(name, data.get("tool_input") or {})):
+            return deny(reason)
         if name in {"Agent", "Task"}:
             await self.request.on_action_started({"id": tool_use_id, "type": "collabAgentToolCall",
                 "prompt": str((data.get("tool_input") or {}).get("prompt"))}, self.thread_id, self.turn_id)
         return {}
+
+    def _path_denied(self, name: str, arguments: dict[str, Any]) -> str | None:
+        from app.services.tasks.worker_access import denied
+        raw = arguments.get(PATH_ARGUMENTS[name])
+        if not raw:
+            return None
+        path = Path(str(raw))
+        return denied(path if path.is_absolute() else self.request.workspace / path, write=name in WRITE_TOOLS)
 
     async def open_thread(self, *, resume: str | None, instructions: str, model: str, effort: str) -> str:
         from claude_agent_sdk import ClaudeSDKClient, HookMatcher
@@ -372,6 +405,7 @@ class ClaudeSession:
         self.thread_id = resume or str(uuid4())
         self.client = ClaudeSDKClient(options=base_options(request.profile, request.workspace, route=request.route,
             instructions=instructions, model=model, server=request.server, tools=self.builtin, effort=effort,
+            scratch=request.scratch if request.local_trusted else None, browser=request.browser,
             plugins=plugins, skills=skills, forward_subagent_text=True,
             # Echoes each user message as the CLI takes it in: proof a steering message arrived.
             extra_args={"replay-user-messages": None},

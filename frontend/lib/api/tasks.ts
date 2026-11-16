@@ -106,7 +106,8 @@ export interface TaskQuestion {
   owner_only: boolean;
   /** False when the agent continues on its recommendation until the answer arrives. */
   blocking: boolean;
-  permission?: { connector: string; account: string; tool: string; arguments: Record<string, unknown> } | null;
+  /** One exact action the owner approves or denies: a connector or app call, or a browser submit (`kind`). */
+  permission?: { kind?: string; arguments: Record<string, unknown> } | null;
   answer: string | null;
   answers: QuestionChoice[] | null;
   state: string;
@@ -246,7 +247,7 @@ export interface TaskDispatch {
   targets?: Array<{ resource_type: string; resource_key: string; mutable?: boolean }>;
 }
 
-export type NativeToolGroup = "native.local" | "native.research" | "native.subagents" | "native.skills";
+export type NativeToolGroup = "native.local" | "native.research" | "native.subagents" | "native.skills" | "native.browser";
 
 export interface ToolOverrides { add: NativeToolGroup[]; remove: NativeToolGroup[] }
 

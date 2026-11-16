@@ -160,6 +160,12 @@ class TaskDetailSnapshot:
     worker_health: WorkerHealth
 
 
+def permission_answers(question: TaskQuestion) -> set[str]:
+    """What approves or denies one action; a browser submit can also allow its site for good (plan 18)."""
+    always = {"always for this site"} if (question.permission_json or {}).get("kind") == "browser_submit" else set()
+    return {"approve", "deny"} | always
+
+
 class TaskService:
     async def record_attempt_usage(self, task_id: str, *, attempt_id: str, execution_run_id: str,
                                    claim_token: str, usage: dict) -> None:
@@ -1276,7 +1282,7 @@ class TaskService:
                     normalized, choices = resolve_answers(group, answers)
                 else:
                     choices = match_text_answer(group, normalized)
-                if question.permission_json and normalized.casefold() not in {"approve", "deny"}:
+                if question.permission_json and normalized.casefold() not in permission_answers(question):
                     raise ValueError("Permission answer must be approve or deny")
                 if question.state != "asked" or question.answered_at is not None:
                     raise ValueError("Task question has already been answered")
@@ -1851,7 +1857,7 @@ class TaskService:
                 if existing.state != "succeeded":
                     raise ValueError("Operation has an uncertain or failed outcome and cannot be replayed")
                 return existing
-            if operation_type in {"broker.file_write", "broker.project_write", "broker.command", "connector.tool@1"}:
+            if operation_type in {"app.call@1", "connector.tool@1"}:
                 unresolved = (await session.execute(
                     select(TaskOperation.id).where(
                         TaskOperation.task_id == task_id,

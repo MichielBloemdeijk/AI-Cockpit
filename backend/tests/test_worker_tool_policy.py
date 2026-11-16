@@ -12,7 +12,7 @@ def test_selection_layers_restore_clutter_removal_but_cannot_restore_disabled_to
     policy = WorkerPolicy(disabled=["native.research"]).model_dump()
     selected = resolve_tools(policy, workflow={"remove": ["native.local", "native.research"]},
         task={"add": ["native.local", "native.research"], "remove": ["native.skills"]})
-    assert selected == ["native.local", "native.subagents"]
+    assert selected == ["native.browser", "native.local", "native.subagents"]
     with pytest.raises(ValueError):
         normalize_overrides({"add": ["native.local"], "remove": ["native.local"]})
     with pytest.raises(ValueError):

@@ -43,7 +43,7 @@ async def test_real_subscription_then_safe_api_boundary(tmp_path, monkeypatch):
         monkeypatch.setenv("ALEMBIC_INI_PATH", str(settings.alembic_config_path))
         candidate = candidate_identity()
         running = asyncio.create_task(TaskPoolSupervisor().run(stop))
-        initial = await task_service.dispatch(goal="Use project_write with target_id workspace, path subscription.txt, content READY and operation_key subscription-proof. Then report completion.",
+        initial = await task_service.dispatch(goal="Write a file subscription.txt in your task workspace with the content READY. Then report completion.",
             origin_surface="acceptance", idempotency_key="subscription-initial")
         async def complete(ordinal, *, check_competition=False):
             async with asyncio.timeout(180):
@@ -78,7 +78,7 @@ async def test_real_subscription_then_safe_api_boundary(tmp_path, monkeypatch):
                 payload_json={"reason": "subscription_quota_exhausted", "harness": "codex", "profile_revision": profile_revision(harness("codex")),
                     "next_boundary_only": True, "automatic_replay": False}, idempotency_key="simulated-provider-exhaustion")
         await task_service.continue_task(initial.task.id, origin="acceptance", idempotency_key="subscription-api-continuation",
-            content="Use project_read with target_id workspace to inspect subscription.txt. Use project_write with target_id workspace, path api.txt, content READY and operation_key api-proof. Report completion.")
+            content="Read subscription.txt in your task workspace. Write a file api.txt there with the content READY. Report completion.")
         stop = asyncio.Event()
         running = asyncio.create_task(TaskPoolSupervisor().run(stop))
         final = await complete(2)

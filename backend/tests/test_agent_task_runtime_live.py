@@ -305,7 +305,6 @@ async def test_native_task_runs_across_supervised_worker_replacement(monkeypatch
                 assert len(final.runs) == 2
                 assert all(run.context_reference for run in final.runs)
                 assert final.attempts[0].worker_id != final.attempts[-1].worker_id
-                assert any(operation.operation_type == "broker.project_write" and operation.state == "succeeded" for operation in final.operations)
         finally:
             stop.set()
             await asyncio.wait_for(running, timeout=20)

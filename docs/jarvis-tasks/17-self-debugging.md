@@ -161,7 +161,7 @@ the gates, not from a question:
 - App fixes already install a new version with rollback; nothing changes
   there.
 - The result says what was deployed and merged, so the task list shows it.
-- `change_core/1/instructions.md` drops "the owner approves every deploy and
+- `backend/workflows/change_core/1/instructions.md` drops "the owner approves every deploy and
   every merge" and the declined branches of steps 4 and 5; plan 16's
   "Changing the core safely" gets a line pointing here.
 
@@ -217,8 +217,8 @@ happened, or the task's test instance (C) with `instance: "test"`.
   `task_mcp._debug_call`, like `_core_change_call`. Workflow digests and the
   allowlist update with the definitions.
 
-**Where to look.** Both `change_core/1/instructions.md` and
-`build_app/1/instructions.md` get a section *Debugging a problem*:
+**Where to look.** Both `backend/workflows/change_core/1/instructions.md` and
+`backend/workflows/build_app/1/instructions.md` get a section *Debugging a problem*:
 
 1. Start from the finding or the owner's words and `debug_findings`. Pin down
    **when** it happened.
@@ -379,11 +379,11 @@ formatted on the page and in the phone's WebView.
 ### App builder quality: request counts
 
 The Mail and calendar app (`backend/data/apps/mail-calendar/1`,
-`functions/gapi.py`, `list_messages`) lists messages, then fetches each one
+the app's gapi.py, `list_messages`) lists messages, then fetches each one
 separately: 16 Gmail calls for 15 messages, about 8 s, which is what pushed
 the motivating case over the watchdog.
 
-1. **Builder rule** (`build_app/1/instructions.md`, *Functions*): avoid one
+1. **Builder rule** (`backend/workflows/build_app/1/instructions.md`, *Functions*): avoid one
    request per item. Use the provider's batch endpoint (Gmail and Calendar:
    `https://www.googleapis.com/batch/...` multipart), `fields` /
    `format=metadata` to keep answers small, and run independent requests in
@@ -463,7 +463,7 @@ test instance with an owner session. Workers never run `effect: external`
 functions, not even after asking: debugging doesn't need them and it keeps the
 owner out of the loop (functions with external effects are tested with mocks).
 A worker's failing call records no app error, so it can't start a repair. Test
-turns are counted per task (`test-turns.json`) without a budget.
+turns are counted per task (test-turns.json in the task workspace) without a budget.
 
 **Self-healing (stage 4).** `services/healer.py` classifies incidents (`code`,
 `setup`, `transient`, `owned`, `waiting`), starts one silent `change_core@1`

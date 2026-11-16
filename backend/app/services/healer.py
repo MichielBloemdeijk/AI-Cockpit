@@ -51,6 +51,8 @@ def classify(kind: str, count: int, evidence: dict) -> str:
         return "owned"  # the task that asked for the deploy reads its outcome and fixes it
     if kind == "core_unmerged":
         return "waiting"
+    if kind == "worker_wrote_outside":
+        return "owned"  # a record of what a task did, shown with that task; nothing to fix
     if kind in {"response_lost", "typed_turn_failed"} and count < TRANSIENT_REPEATS:
         text = f"{evidence.get('error') or ''} {evidence.get('reason') or ''}"
         if kind == "response_lost" or any(marker in text for marker in _TRANSIENT):

@@ -49,8 +49,12 @@ restricted token from writing/cleaning up. A basic wrapper pass is insufficient.
 Native local execution therefore remains gated. Selecting native mode does not
 retry a rejected command with broader access.
 
-The existing explicit `TASK_COMMAND_MODE=trusted` choice retains the command
-broker and project file tools for coding. Commands inherit the Windows user's
+Since plan 18 (2026-11-16) trusted mode gives workers their harness's own
+file, search and shell tools instead of the former `project_*` broker, which
+is removed; see [18 Worker access](18-worker-access.md). What follows describes
+trusted mode before that change. The existing explicit
+`TASK_COMMAND_MODE=trusted` choice retained the command broker and project file
+tools for coding. Commands inherit the Windows user's
 filesystem and network access. Brokered file edits are constrained to owned,
 configured roots. Commands retain durable started/results/uncertain records,
 directory leases, stale-run fencing and Job Object descendant termination. This

@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from app.config import settings
 from app.api import app_platform, auth, chat, devices, jarvis, notifications, orchestration, task_context, tasks
 from app.api.private import PRIVATE_HEADERS
-from app.api import conversations, debug, knowledge, worker_tools
+from app.api import conversations, debug, knowledge, worker_apps, worker_tools
 from app.app_platform import app_runtime, close_apps_engine, ensure_apps_database, install_builtin_apps
 from app.db.session import close_engine, initialize_engine, run_migrations
 from app.services.conversations.store import conversation_store
@@ -143,6 +143,7 @@ app.include_router(task_context.router)
 app.include_router(tasks.router)
 app.include_router(worker_tools.router)
 app.include_router(debug.router)
+app.include_router(worker_apps.router)
 app.include_router(orchestration.router)
 app.include_router(knowledge.router)
 app.include_router(app_platform.router)

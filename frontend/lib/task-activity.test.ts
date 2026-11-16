@@ -14,10 +14,11 @@ function event(event_type: string, payload: Record<string, unknown>): TaskEvent 
 
 const native = (item: Record<string, unknown>) => event("agent.native.item", { item });
 const started = (item: Record<string, unknown>) => event("agent.native.item.started", { item });
+// A Claude edit: the added and removed lines come from its arguments.
 const write = (id: string, path: string, added: number, removed: number) => native({
-  id, type: "mcpToolCall", server: "jarvis_task", tool: "project_write", status: "completed",
-  arguments: { path, content: "…", operation_key: id },
-  result: JSON.stringify({ path, sha256: "x", lines_added: added, lines_removed: removed }),
+  id, type: "toolCall", tool: "Edit", status: "completed",
+  arguments: { file_path: path, old_string: Array(removed).fill("old").join("\n"), new_string: Array(added).fill("new").join("\n") },
+  result: "The file was updated.",
 });
 
 describe("task activity", () => {
@@ -26,12 +27,12 @@ describe("task activity", () => {
       event("task.claimed", {}),
       event("agent.native.event", { method: "claude/SystemMessage" }),
       native({ id: "m1", type: "agentMessage", text: "Looking at the app first." }),
-      native({ id: "r1", type: "mcpToolCall", tool: "project_read", arguments: { path: "a.py" }, result: "{}" }),
+      native({ id: "r1", type: "toolCall", tool: "Read", arguments: { file_path: "a.py" }, result: "x = 1" }),
       write("w1", "a.py", 10, 2),
       native({ id: "s1", type: "webSearch", query: "sqlite json", action: { type: "search" } }),
       native({ id: "m2", type: "agentMessage", text: "Now the tests." }),
-      native({ id: "c1", type: "mcpToolCall", tool: "project_command",
-        arguments: { argv: ["uv", "run", "pytest", "-q"] }, result: JSON.stringify({ exit_code: 1, stdout: "1 failed" }) }),
+      native({ id: "c1", type: "toolCall", tool: "Bash", status: "failed",
+        arguments: { command: "uv run pytest -q" }, result: "1 failed" }),
       write("w2", "a.py", 3, 1),
       write("w3", "b.ts", 5, 0),
       native({ id: "c2", type: "commandExecution", command: "uv run pytest -q", exitCode: 0, aggregatedOutput: "ok" }),
@@ -47,12 +48,12 @@ describe("task activity", () => {
   });
 
   it("shows a started step as running until its completion replaces it", () => {
-    const begin = started({ id: "t1", type: "mcpToolCall", tool: "project_command", status: "inProgress",
-      arguments: { argv: ["npm", "test"] } });
+    const begin = started({ id: "t1", type: "toolCall", tool: "Bash", status: "inProgress",
+      arguments: { command: "npm test" } });
     const running = taskActivity([begin]);
     expect((running.entries[0] as ActivityGroup).items).toMatchObject([{ id: "t1", running: true, label: "npm test" }]);
-    const done = taskActivity([begin, native({ id: "t1", type: "mcpToolCall", tool: "project_command",
-      arguments: { argv: ["npm", "test"] }, result: '{"exit_code": 0}' })]);
+    const done = taskActivity([begin, native({ id: "t1", type: "toolCall", tool: "Bash", status: "completed",
+      arguments: { command: "npm test" }, result: "ok" })]);
     expect((done.entries[0] as ActivityGroup).items).toMatchObject([{ id: "t1", running: false, exitCode: 0 }]);
   });
 
@@ -70,9 +71,21 @@ describe("task activity", () => {
     expect(activityItem({ id: "f", type: "fileChange", changes: [
       { path: "x.ts", kind: "update", diff: "--- a/x.ts\n+++ b/x.ts\n@@ -1 +1,2 @@\n-old\n+new\n+more" },
     ] }).edits).toEqual([{ path: "x.ts", added: 2, removed: 1 }]);
-    const nested = JSON.stringify({ content: [{ text: JSON.stringify({ lines_added: 4, lines_removed: 1 }) }] });
-    expect(activityItem({ id: "w", type: "mcpToolCall", tool: "project_write", arguments: { path: "y" }, result: nested }).edits)
-      .toEqual([{ path: "y", added: 4, removed: 1 }]);
+  });
+
+  it("reads Claude's own file, search and shell tools", () => {
+    expect(activityItem({ id: "e", type: "toolCall", tool: "Edit", status: "completed",
+      arguments: { file_path: "C:/repo/a.py", old_string: "x = 1\n", new_string: "x = 2\ny = 3\n" } }))
+      .toMatchObject({ kind: "edit", label: "C:/repo/a.py", edits: [{ path: "C:/repo/a.py", added: 2, removed: 1 }] });
+    expect(activityItem({ id: "w", type: "toolCall", tool: "Write", arguments: { file_path: "b.md", content: "one\ntwo" } }).edits)
+      .toEqual([{ path: "b.md", added: 2, removed: 0 }]);
+    expect(activityItem({ id: "r", type: "toolCall", tool: "Read", arguments: { file_path: "c.ts" } })).toMatchObject({ kind: "read", label: "c.ts" });
+    expect(activityItem({ id: "g", type: "toolCall", tool: "Grep", arguments: { pattern: "todo", path: "src" } }).label)
+      .toBe("Searched “todo” in src");
+    expect(activityItem({ id: "b", type: "toolCall", tool: "Bash", status: "failed", arguments: { command: "uv run pytest -q" } }))
+      .toMatchObject({ kind: "command", label: "uv run pytest -q", test: true, failed: true, exitCode: 1 });
+    expect(activityItem({ id: "p", type: "toolCall", tool: "PowerShell", status: "completed", arguments: { command: "Get-ChildItem" } }))
+      .toMatchObject({ kind: "command", exitCode: 0 });
   });
 
   it("shows the outcome after the steps a worker records once the task is done", () => {

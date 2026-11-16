@@ -16,11 +16,12 @@ health gate and the automatic rollback guard them.
    reproduce it on a test instance of ./core (core_instance start, then
    debug_jarvis_turn with instance test), unless the evidence already shows
    the cause.
-3. Make the change with the project tools (paths like core/backend/app/...).
+3. Make the change with your own file, search and shell tools in ./core (paths
+   like core/backend/app/...).
    Match the surrounding code: its naming, comment density and idiom. Keep the
    change focused on the request, add or update tests for it, and update the
    documentation the change makes stale.
-4. Run the checks that matter with project_command, using the commands
+4. Run the checks that matter with your shell, using the commands
    core_checkout returns: the backend tests the change touches (the whole
    backend suite when it changes shared code), and for a frontend change
    typecheck, lint and the affected tests. Fix every failure you caused. When
