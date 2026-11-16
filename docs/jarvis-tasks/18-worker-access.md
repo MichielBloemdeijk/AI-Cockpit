@@ -340,6 +340,33 @@ Live on the running Jarvis (release 52bbc6d, Claude, 2026-11-16):
   snapshot, type, a radio click, then "Submit order" became a permission
   question; Chrome and Playwright exited with the run (task 6479c6c1).
 
+Acceptance, first round (2026-11-16, release 52bbc6d). Codex was pinned with a
+non-default Codex model allowed only in the dispatching process (the allowlist
+is checked at admission); `gpt-6.1-sol` is refused for a ChatGPT account, so
+`gpt-5.6-sol`.
+
+- *1. Code, Codex (task 350211d8): passed.* `change_core@1` with deploy to the
+  test instance and merge into `jarvis-acceptance/plan18-duration-codex2`
+  (`core-overrides.json`). Codex's own shell searched, edited the frontend
+  helper, screen and tests in `./core`, ran them, deployed, checked with a
+  test turn and merged: five files, +45/−4, no `project_*` call. The Claude
+  run of the same request is not done yet.
+- *Finding: a background retry bypassed `change_core`.* The first Codex
+  attempt failed on the refused model; the orchestrator's `delegate` started
+  a plain agent task with the same goal (da76b99b). That task has no workflow,
+  so it edited `frontend/components/screens/TasksScreen.tsx` in the owner's
+  checkout directly, untested. The write audit raised `worker_wrote_outside`;
+  the edit was reverted by hand. `delegate` always dispatches a plain agent
+  task (`orchestration/service.py`), which writes anywhere since this plan.
+- *Audit false positive.* That revert happened during task 350211d8, so the
+  audit blamed it too: the audit sees changes in a checkout, not who made them.
+- *2. Mail (task 34cf574b): blocked on setup.* The worker used `app_list` and
+  `app_call` (`mail-calendar.search_mail`) and stopped honestly: the Google
+  account isn't connected (an `app_setup` incident open since 2026-11-15).
+  Needs the owner to reconnect Google, then a rerun.
+- *3. Website (task 06a52100): waiting for the owner.* The worker asked where
+  the owner is before searching for the nearest library.
+
 ## Owner decisions (2026-11-16)
 
 1. **Reads:** everything is fine: every drive. The deny list for credential
