@@ -326,6 +326,20 @@ Checked offline: `test_worker_access.py`, `test_worker_apps.py`,
 the browser proxy end to end against real Playwright and Chrome (open a page,
 read it, refuse `browser_evaluate`, follow a link, clean exit).
 
+Live on the running Jarvis (release 52bbc6d, Claude, 2026-11-16):
+
+- *Native tools:* "find the incidents table, write the answer to a file, try
+  to read `.env`": Grep, Read and Write, no `project_*` call; the hook refused
+  `.env` with its reason. A second run meant for Codex also ran on Claude:
+  `gpt-5.6-luna` is Codex's default model, so it doesn't pin the harness and
+  the `.env` order (Claude first) wins. Codex is covered offline only.
+- *Apps:* "send a note with the Google check app": `app_list`, then the
+  ask-first `send_note` became a permission question with the exact input,
+  and the run waits. Approving is the owner's (task a5bc70d1).
+- *Browser:* "fill in and submit the httpbin.org order form": navigate,
+  snapshot, type, a radio click, then "Submit order" became a permission
+  question; Chrome and Playwright exited with the run (task 6479c6c1).
+
 ## Owner decisions (2026-11-16)
 
 1. **Reads:** everything is fine: every drive. The deny list for credential
