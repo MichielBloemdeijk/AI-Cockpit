@@ -2188,10 +2188,15 @@ class TaskService:
         queued = list((await session.execute(
             select(Task).where(Task.status == TaskStatus.queued)
         )).scalars().all())
+        def entered(item: Task) -> datetime:
+            # A task changed in this session holds an aware time; ones loaded from SQLite hold naive UTC.
+            value = item.queue_entered_at or datetime.min
+            return value if value.tzinfo is None else value.astimezone(timezone.utc).replace(tzinfo=None)
+
         queued.sort(
             key=lambda item: (
                 priority.get(item.importance, 1),
-                item.queue_entered_at,
+                entered(item),
                 item.creation_order,
                 item.id,
             )

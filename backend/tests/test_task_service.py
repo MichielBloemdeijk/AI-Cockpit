@@ -229,3 +229,15 @@ async def test_task_trace_is_exposed_without_polluting_conversation_history() ->
     assert replay.json()["latest_sequence"] == body["events"][-1]["sequence"]
     assert worker.status_code == 200
     assert worker.json()["status"] == "offline"
+
+
+@pytest.mark.asyncio
+async def test_a_retry_next_to_another_queued_task_gets_its_queue_position() -> None:
+    """The retried task holds an aware time, the other a naive one from SQLite (plan 19 final test)."""
+    await worker_coordinator.activate(process_identity="queue-position-worker")
+    waiting = await task_service.dispatch(goal="Already queued", origin_surface="test", idempotency_key="qp-waiting")
+    assert waiting.task.status == "queued"
+    failed = await task_service.dispatch(goal="Fails, then retried", origin_surface="test", idempotency_key="qp-failed")
+    await task_service.cancel(failed.task.id, idempotency_key="qp-cancel")
+    retried = await task_service.retry(failed.task.id, idempotency_key="qp-retry")
+    assert retried.task.status == "queued" and retried.queue_position == 2
