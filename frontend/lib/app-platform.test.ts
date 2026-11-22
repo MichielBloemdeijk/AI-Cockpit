@@ -4,7 +4,7 @@ import { appTarget, bridgeHttpRequest, createAppBridge, type AppSession } from "
 
 const session: AppSession = {
   slug: "notes", title: "Notes", version: 1, description: "", collections: ["note"], functions: ["summarize"],
-  files: true, jarvis_summary: "",
+  files: true, device: ["camera"], jarvis_summary: "",
   url: "/apps/notes", token: "token-1", frame_url: "/api/app-host/notes/1/index.html",
 };
 
@@ -120,6 +120,29 @@ describe("app bridge", () => {
     expect(frame.posted).toContainEqual({ cockpit: "response", id: 1, ok: true, result: null });
     expect(frame.posted).toContainEqual({ cockpit: "response", id: 2, ok: false, status: 409,
       error: "Expected revision 0, found 1" });
+  });
+});
+
+describe("device requests (plan 20)", () => {
+  it("opens the page's sheet for a granted call and refuses one the manifest didn't grant", async () => {
+    const frame = fakeFrame();
+    const photo = new Blob(["jpeg"], { type: "image/jpeg" });
+    const device = vi.fn()
+      .mockResolvedValueOnce({ code: "8710400000000", format: "ean_13" })
+      .mockResolvedValueOnce(photo);
+    const handler = createAppBridge({ session, frame: () => frame.window, renewSession: vi.fn(), fetcher: vi.fn(), device }).onMessage;
+
+    handler(message(frame.window, { cockpit: "request", id: 1, method: "device.scanBarcode", params: { formats: ["ean_13", "bogus"] } }));
+    handler(message(frame.window, { cockpit: "request", id: 2, method: "device.takePhoto", params: { maxSide: 900 } }));
+    handler(message(frame.window, { cockpit: "request", id: 3, method: "device.pickFiles", params: {} }));
+    await vi.waitFor(() => expect(frame.posted).toHaveLength(3));
+
+    expect(device).toHaveBeenNthCalledWith(1, { kind: "scan", formats: ["ean_13"] });
+    expect(device).toHaveBeenNthCalledWith(2, { kind: "photo", facing: "environment", maxSide: 900 });
+    expect(frame.posted).toContainEqual({ cockpit: "response", id: 1, ok: true, result: { code: "8710400000000", format: "ean_13" } });
+    expect(frame.posted).toContainEqual({ cockpit: "response", id: 2, ok: true, result: photo });
+    expect(frame.posted).toContainEqual(expect.objectContaining({ cockpit: "response", id: 3, ok: false, status: 403 }));
+    expect(device).toHaveBeenCalledTimes(2);
   });
 });
 

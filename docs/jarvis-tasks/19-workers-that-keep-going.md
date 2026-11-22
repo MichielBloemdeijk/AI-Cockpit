@@ -173,10 +173,10 @@ time zone in `jarvis_preferences`.
      once, then kept by Jarvis.
    - `knowledge/notes/*.md`: one fact or topic per note with a one-line
      summary at the top, found with search, never loaded wholesale.
-   The unused `preferences.yaml` and memory-review path stay as they are until
+   The unused preferences file (`knowledge/preferences.example.yaml` is its template) and memory-review path stay as they are until
    a later plan decides about them.
 2. **Jarvis writes facts without asking.** The worker adds a line to
-   `owner.md` or writes one note with its own file tools (no separate tool:
+   the owner profile or writes one note with its own file tools (no separate tool:
    simple first); a fact learned from a task question ("Stein, Limburg") is
    saved that way, so it isn't asked again. The owner
    sees and edits the notes in the folder. (Owner decision 2 approved the
@@ -278,7 +278,7 @@ Found and fixed during the run:
    `build_app`'s 27,000 characters plus the tool servers passed Windows'
    32,767-character command-line limit; the SDK reports any spawn
    `FileNotFoundError` as a missing CLI. Fixed in 181c211: the instructions go
-   in `.jarvis-instructions.md` in the task workspace via
+   in a .jarvis-instructions.md file in the task workspace via
    `--append-system-prompt-file`.
 
 Not seen yet: a worker saving a fact to `knowledge/` (no task learned one from

@@ -51,7 +51,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, Validat
 
 from app.app_platform.files import FileError, check_name
 from app.app_platform.function_host import FetchMock, MemoryServices, execute
-from app.app_platform.hosting import HOST_CSP, SDK_FILE
+from app.app_platform.hosting import SDK_FILE, host_csp
 from app.app_platform import system
 from app.app_platform.lifecycle import AppNotFound, get_active, grant_problems, package_digest, schema_change_problems
 from app.app_platform.manifest import AppManifest, HttpTrigger, ManifestError, load_package
@@ -164,6 +164,26 @@ class SeedFile(_Step):
         return (self.text or "").encode()
 
 
+class PickedFile(SeedFile):
+    name: StrictStr = Field(min_length=1, max_length=200)
+
+
+class ScanResult(_Step):
+    code: StrictStr = Field(min_length=1, max_length=200)
+    format: StrictStr = "ean_13"
+
+
+class DeviceResults(_Step):
+    """What the owner does in Cockpit's camera or picker during a UI test (plan 20): each call takes the next
+    entry; null is the owner cancelling."""
+    scanBarcode: list[ScanResult | None] = Field(default_factory=list, max_length=10)
+    takePhoto: list[SeedFile | None] = Field(default_factory=list, max_length=10)
+    pickFiles: list[list[PickedFile] | None] = Field(default_factory=list, max_length=10)
+
+
+DEVICE_CALLS = {"scanBarcode": "camera", "takePhoto": "camera", "pickFiles": "files"}
+
+
 class FunctionResult(_Step):
     """What the UI's call of a function returns in a UI test: its output, or an error."""
     output: Any = None
@@ -180,6 +200,7 @@ class UiTest(_Step):
     records: dict[str, list[SeedRecord]] = Field(default_factory=dict)
     files: dict[str, SeedFile] = Field(default_factory=dict)
     functions: dict[str, FunctionResult] = Field(default_factory=dict)
+    device: DeviceResults = Field(default_factory=DeviceResults)
     open: OpenTarget | None = None
     steps: list[Fill | Click | Press | Select | Check | Wait | Upload | ExpectText | ExpectCount | ExpectRecords
                 | ExpectFiles | ExpectWorkflows] = Field(min_length=1, max_length=60)
@@ -290,7 +311,11 @@ def _tests(root: Path, manifest: AppManifest, collections: dict[str, dict]) -> t
         problems.extend(_seed_problems(test, manifest, collections))
         problems.extend(f"test {test.name!r} gives a result for {name}, which is not a function with an http trigger"
                         for name in test.functions if name not in callable_functions)
+        problems.extend(f"test {test.name!r} answers device.{call}, but the manifest has no "
+                        f"\"{grant}\" in grants.device" for call, grant in DEVICE_CALLS.items()
+                        if getattr(test.device, call) and grant not in manifest.grants.device)
     problems.extend(_file_coverage_problems(root, tests))
+    problems.extend(_device_coverage_problems(root, tests))
     if problems:
         return [], problems
     serialized = []
@@ -299,6 +324,15 @@ def _tests(root: Path, manifest: AppManifest, collections: dict[str, dict]) -> t
         # The harness gets every file as base64, whichever way the test wrote it.
         value["files"] = {name: {"base64": b64encode(seed.data()).decode(), "content_type": seed.content_type}
                           for name, seed in test.files.items()}
+        value["device"] = {
+            "scanBarcode": [None if scan is None else scan.model_dump() for scan in test.device.scanBarcode],
+            "takePhoto": [None if photo is None else {"base64": b64encode(photo.data()).decode(),
+                                                      "content_type": photo.content_type}
+                          for photo in test.device.takePhoto],
+            "pickFiles": [None if picked is None else [{"name": item.name, "base64": b64encode(item.data()).decode(),
+                                                        "content_type": item.content_type} for item in picked]
+                          for picked in test.device.pickFiles],
+        }
         serialized.append(value)
     return serialized, []
 
@@ -319,6 +353,15 @@ def _file_coverage_problems(root: Path, tests: UiTests) -> list[str]:
         problems.append(f"The UI shows stored files: add a test in {TESTS_FILE.as_posix()} that seeds \"files\" "
                         "and checks they are shown")
     return problems
+
+
+def _device_coverage_problems(root: Path, tests: UiTests) -> list[str]:
+    """A UI that scans, photographs or picks needs a test that answers those calls."""
+    source = _ui_source(root)
+    return [f"The UI calls cockpit.device.{call}: add a test in {TESTS_FILE.as_posix()} with \"device\": "
+            f"{{\"{call}\": [...]}} answers (null is the owner cancelling)"
+            for call in DEVICE_CALLS if f"device.{call}" in source
+            and not any(getattr(test.device, call) for test in tests.tests)]
 
 
 def _matches(expected: Any, actual: Any) -> bool:
@@ -474,10 +517,11 @@ async def check_package(root: Path, *, screenshots: Path | None = None) -> dict[
         screenshots.mkdir(parents=True)
     job = {
         "playwrightDir": str(settings.app_check_playwright_path), "packageUi": str((root / "ui").resolve()),
-        "entry": manifest.ui.entry.removeprefix("ui/"), "sdkFile": str(SDK_FILE), "csp": HOST_CSP,
+        "entry": manifest.ui.entry.removeprefix("ui/"), "sdkFile": str(SDK_FILE), "csp": host_csp(manifest.grants.network),
         "screenshotsDir": str(screenshots) if screenshots else None,
         "slug": manifest.slug, "title": manifest.title, "version": manifest.version, "tests": tests,
         "httpFunctions": sorted(_http_functions(manifest)),
+        "deviceGrants": list(manifest.grants.device),
         "readOnly": sorted(_read_only(manifest)),
         "workflows": _workflows(root, manifest),
     }

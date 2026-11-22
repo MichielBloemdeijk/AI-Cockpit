@@ -48,6 +48,12 @@ function hostPage(test) {
     files.set(name, new Blob([Uint8Array.from(atob(seed.base64), (c) => c.charCodeAt(0))], { type: seed.content_type }));
   }
   const functionResults = ${scriptJson(test.functions || {})};
+  // What the owner does in Cockpit's camera or picker: each call takes the next answer (plan 20).
+  const deviceAnswers = ${scriptJson(test.device || {})};
+  const deviceGrants = ${scriptJson(job.deviceGrants || [])};
+  const deviceCalls = [];
+  window.__deviceCalls = () => deviceCalls.slice();
+  const toBlob = (seed) => new Blob([Uint8Array.from(atob(seed.base64), (c) => c.charCodeAt(0))], { type: seed.content_type });
   const httpFunctions = ${scriptJson(job.httpFunctions || [])};
   const readOnly = ${scriptJson(job.readOnly || [])};
   // {workflow id: needs the phone's screen}; starts are recorded, never run.
@@ -64,6 +70,19 @@ function hostPage(test) {
   const fileMeta = (name, blob) => ({ name, size: blob.size, content_type: blob.type || "application/octet-stream",
     updated_at: new Date().toISOString() });
   function handle(method, params) {
+    if (method.startsWith("device.")) {
+      const call = method.slice("device.".length);
+      const grant = call === "pickFiles" ? "files" : "camera";
+      if (!deviceGrants.includes(grant)) fail(403, 'The manifest has no "' + grant + '" in grants.device');
+      const queue = deviceAnswers[call] || [];
+      if (!queue.length) fail(422, 'This UI test has no answer for device.' + call + '; add one under "device"');
+      deviceCalls.push({ method: call, params });
+      const answer = queue.shift();
+      if (answer === null) return null;
+      if (call === "takePhoto") return toBlob(answer);
+      if (call === "pickFiles") return answer.map((item) => new File([toBlob(item)], item.name, { type: item.content_type }));
+      return answer;
+    }
     if (method === "files.list")
       return Array.from(files.entries()).filter(([name]) => name.startsWith(params.prefix || ""))
         .sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, blob]) => fileMeta(name, blob));

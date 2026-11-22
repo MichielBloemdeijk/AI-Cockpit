@@ -71,7 +71,9 @@ Manifest, the required fields (`description`, `collections`, `files`,
 ## UI rules
 
 - Plain HTML, CSS and JavaScript, no build step. Write everything yourself;
-  there is no network, so no CDNs, packages, web fonts or remote images.
+  there is no network, so no CDNs, packages or web fonts. Images may come from
+  the hosts in `grants.network` by their `https://` URL (product photos, for
+  example); everything else the app shows comes through the SDK.
 - The UI runs in a sandboxed frame without network access or storage. Use only
   the SDK for data; localStorage, cookies and fetch do not work.
 - Load the SDK with `<script src="/api/app-host/_sdk/cockpit-app.js"></script>`
@@ -166,6 +168,34 @@ shown); other files can be opened or downloaded. Load them with
 `cockpit.files.get(name)` and `URL.createObjectURL(blob)`; revoke the URL
 when the image is replaced. A file store the owner can fill but never see is
 a bug.
+
+## Camera, photos and picking files
+
+Cockpit owns the camera and the file picker: the app asks, Cockpit shows its
+own scanner, camera or picker over the app and returns the result. Declare
+what the app uses in `"grants": {"device": ["camera", "files"]}` (`camera` for
+scanning and photos, `files` for picking). Call these from a tap:
+
+```js
+const found = await cockpit.device.scanBarcode({ formats: ["ean_13", "ean_8", "upc_a", "upc_e"] });
+// { code: "8710400000000", format: "ean_13" }, format "typed" when the owner typed it, or null (cancelled)
+const photo = await cockpit.device.takePhoto({ maxSide: 1600 });   // JPEG Blob or null
+const picked = await cockpit.device.pickFiles({ accept: "image/*", multiple: true });  // [File] or null
+if (photo) await cockpit.files.put(`photos/${key}.jpg`, photo);
+```
+
+Handle null (the owner cancelled) quietly. Store photos and picked files with
+`cockpit.files.put` and name them in a record, as in Files above. A UI test
+answers these calls from fixtures, in order, with null for a cancel:
+
+```json
+{"name": "scans a product", "device": {"scanBarcode": [{"code": "8710400000000", "format": "ean_13"}, null],
+  "takePhoto": [{"base64": "/9j/4AAQ", "content_type": "image/jpeg"}],
+  "pickFiles": [[{"name": "meal.jpg", "base64": "/9j/4AAQ", "content_type": "image/jpeg"}]]},
+ "steps": [{"click": "#scan"}, {"expect_text": "8710400000000"}]}
+```
+
+app_check requires such a test for each device call the UI makes.
 
 ## Functions
 

@@ -8,7 +8,7 @@ from app.app_platform.check import check_package
 from app.app_platform.errors import record_error, recent_errors, repair_goal
 from app.app_platform.files import FileError, delete_file, get_file, list_files, put_file
 from app.app_platform.function_host import FunctionError, RunResult, run_function
-from app.app_platform.hosting import HOST_CSP, SDK_FILE
+from app.app_platform.hosting import SDK_FILE, host_csp
 from app.app_platform.lifecycle import (
     ActiveApp,
     AppNotFound,
@@ -55,11 +55,11 @@ __all__ = [
     "put_file",
     "repair_goal",
     "run_function",
-    "HOST_CSP",
     "ManifestError",
     "RecordError",
     "RevisionConflict",
     "SDK_FILE",
+    "host_csp",
     "TOKEN_SCHEME",
     "check_package",
     "checkout",

@@ -95,6 +95,7 @@ grants, not from separate infrastructure.
 | Workflows | Agent work: an app's workflows run as Codex tasks | Existing workflow runtime |
 | Jarvis tools | Jarvis can list, open, query, call and manage apps | `jarvis/tool_catalog` |
 | Lifecycle | Build, validate, install, activate, roll back, reset, uninstall | New, small |
+| Device | `cockpit.device.scanBarcode`, `takePhoto`, `pickFiles`: the Cockpit page shows its own scanner, camera or picker over the app and returns the code, a JPEG or the files; needs `grants.device` (`camera`, `files`). See [20-camera-and-photos-for-apps](20-camera-and-photos-for-apps.md) | `frontend/lib/device.ts`, `frontend/components/DeviceSheet.tsx`, the Android WebView |
 
 ### Storage
 

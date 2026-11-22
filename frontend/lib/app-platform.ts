@@ -7,6 +7,7 @@
  * result back.
  */
 import { API_BASE as BASE, ApiError, apiRequest, readJsonResponse } from "./api/http";
+import { deviceAllowed, deviceRequest, isDeviceMethod, type DeviceMethod, type DeviceRequest } from "./device";
 
 export interface PlatformApp {
   slug: string;
@@ -17,6 +18,8 @@ export interface PlatformApp {
   functions: string[];
   /** The app has a file store. */
   files: boolean;
+  /** What the app may ask this page for: "camera" (scan, photo) and "files" (pick). */
+  device: string[];
   jarvis_summary: string;
   url: string;
 }
@@ -75,7 +78,8 @@ type BridgeRequest = {
   cockpit: "request";
   id: number;
   method: "data.get" | "data.put" | "data.delete" | "data.query"
-    | "files.list" | "files.put" | "files.get" | "files.delete" | "functions.call" | "workflows.start";
+    | "files.list" | "files.put" | "files.get" | "files.delete" | "functions.call" | "workflows.start"
+    | DeviceMethod;
   params: {
     collection?: unknown;
     key?: unknown;
@@ -94,6 +98,11 @@ type BridgeRequest = {
     workflow?: unknown;
     goal?: unknown;
     requestKey?: unknown;
+    formats?: unknown;
+    facing?: unknown;
+    maxSide?: unknown;
+    accept?: unknown;
+    multiple?: unknown;
   };
 };
 
@@ -214,6 +223,8 @@ export interface AppBridgeOptions {
   renewSession: () => Promise<AppSession>;
   target?: AppTarget | null;
   fetcher?: typeof fetch;
+  /** Opens this page's camera or picker sheet; resolves with what the app gets (null when cancelled). */
+  device?: (request: DeviceRequest) => Promise<unknown>;
 }
 
 export interface AppBridge {
@@ -224,7 +235,7 @@ export interface AppBridge {
 }
 
 /** Serves one app frame: its SDK calls, error reports, record views and targets. */
-export function createAppBridge({ session, frame, renewSession, target = null, fetcher = fetch }: AppBridgeOptions): AppBridge {
+export function createAppBridge({ session, frame, renewSession, target = null, fetcher = fetch, device }: AppBridgeOptions): AppBridge {
   let current = session;
   let currentTarget = target;
   let ready = false;
@@ -256,6 +267,13 @@ export function createAppBridge({ session, frame, renewSession, target = null, f
   }
 
   async function perform(request: BridgeRequest): Promise<unknown> {
+    if (isDeviceMethod(request.method)) {
+      if (!deviceAllowed(request.method, current.device)) {
+        throw new ApiError("http", `${current.title} has no "${request.method === "device.pickFiles" ? "files" : "camera"}" device grant in its manifest`, { status: 403 });
+      }
+      if (!device) throw new ApiError("http", "This page can't use the camera or pick files", { status: 501 });
+      return device(deviceRequest(request.method, request.params ?? {}));
+    }
     const { url, init, nullOn404, blob, result } = bridgeHttpRequest(current.slug, request);
     const response = await authorized(url, init);
     if (nullOn404 && response.status === 404) return null;

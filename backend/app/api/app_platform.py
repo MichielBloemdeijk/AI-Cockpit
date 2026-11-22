@@ -19,11 +19,9 @@ from app.services.jarvis.devices import require_jarvis_auth
 router = APIRouter(prefix="/api/app-platform", tags=["app-platform"])
 host_router = APIRouter(prefix="/api/app-host", tags=["app-platform"])
 
-HOST_HEADERS = {
-    "Content-Security-Policy": app_platform.HOST_CSP,
-    "X-Content-Type-Options": "nosniff",
-    "Cache-Control": "private, max-age=3600",
-}
+def host_headers(manifest: dict[str, Any]) -> dict[str, str]:
+    return {"Content-Security-Policy": app_platform.host_csp((manifest.get("grants") or {}).get("network") or []),
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=3600"}
 
 
 class ErrorReport(BaseModel):
@@ -287,10 +285,10 @@ async def app_sdk() -> FileResponse:
 async def app_ui_file(slug: str, version: int, path: str) -> FileResponse:
     """Static UI files of an installed version. Bundles hold no secrets; data needs a token."""
     try:
-        file = await app_platform.package_file(slug, version, path or "index.html")
+        file, manifest = await app_platform.package_file(slug, version, path or "index.html")
     except app_platform.AppNotFound as exc:
         raise _not_found(exc) from exc
-    return FileResponse(file, headers=HOST_HEADERS)
+    return FileResponse(file, headers=host_headers(manifest))
 
 
 # --- what apps need from the owner: secrets, account connections, permissions ---

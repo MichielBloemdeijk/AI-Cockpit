@@ -54,7 +54,7 @@ async def test_install_activates_and_lists_the_package() -> None:
     assert apps == [{
         "slug": "notes", "title": "Notes", "version": 1,
         "description": "Short pinned notes. The reference package for the app platform.",
-        "collections": ["note"], "functions": [], "files": False,
+        "collections": ["note"], "functions": [], "files": False, "device": [],
         "jarvis_summary": "Short notes the owner keeps; each has a text and can be pinned.",
         "url": "/apps/notes",
     }]
@@ -144,7 +144,8 @@ async def test_manifest_rejects_unknown_sections_and_escaping_paths() -> None:
 async def test_http_host_and_token_scoped_data() -> None:
     await app_platform.install_package(build())
     await app_platform.install_package(
-        build("other", edit=lambda manifest, _schema: manifest.update(slug="other", title="Other")))
+        build("other", edit=lambda manifest, _schema: manifest.update(
+            slug="other", title="Other", grants={"network": ["images.example.org"], "device": ["camera"]})))
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
         await client.post("/api/auth/login", json={"password": ""})
 
@@ -154,6 +155,13 @@ async def test_http_host_and_token_scoped_data() -> None:
         assert page.status_code == 200 and "cockpit.data" in page.text
         assert "sandbox allow-scripts" in page.headers["content-security-policy"]
         assert "connect-src 'none'" in page.headers["content-security-policy"]
+        assert "img-src 'self' data: blob:;" in page.headers["content-security-policy"]
+        assert session["device"] == []
+        # Plan 20: an app shows images from its network hosts, and the page learns its device grants.
+        other = (await client.post("/api/app-platform/apps/other/session")).json()
+        assert other["device"] == ["camera"]
+        other_page = await client.get(other["frame_url"])
+        assert "img-src 'self' data: blob: https://images.example.org;" in other_page.headers["content-security-policy"]
         # Encoded so the client does not normalize it away: the handler must refuse to leave ui/.
         assert (await client.get("/api/app-host/notes/1/%2e%2e/cockpit-app.json")).status_code == 404
         assert (await client.get("/api/app-host/_sdk/cockpit-app.js")).status_code == 200
@@ -236,3 +244,13 @@ async def test_a_watcher_gets_a_record_the_moment_it_changes() -> None:
     await asyncio.sleep(.05)
     await app_platform.delete_record("notes", "note", "a")
     assert await asyncio.wait_for(waiting, 1) is None
+
+
+def test_device_grants_are_camera_and_files_only() -> None:
+    from pydantic import ValidationError
+    from app.app_platform.manifest import GrantSpec
+
+    assert GrantSpec(device=["camera", "files"]).device == ["camera", "files"]
+    for bad in (["microphone"], ["camera", "camera"]):
+        with pytest.raises(ValidationError, match="Device grants"):
+            GrantSpec(device=bad)

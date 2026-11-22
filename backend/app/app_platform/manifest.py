@@ -26,6 +26,7 @@ FUNCTION_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
 GRANT_PATTERN = r"^[a-z][a-z0-9-]{1,47}\.[a-z][a-z0-9_]{0,47}$"
 SYSTEM_COLLECTIONS = ("system.tasks", "system.results", "system.conversations")
 # A host name, or "*." and a domain for every subdomain of it.
+DEVICE_GRANTS = {"camera", "files"}
 HOST_PATTERN = r"^(\*\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$"
 
 
@@ -63,6 +64,9 @@ class GrantSpec(_Strict):
     network: list[str] = Field(default_factory=list, max_length=32)
     # Secrets the owner sets in Settings that the app's functions may read.
     secrets: list[str] = Field(default_factory=list, max_length=16)
+    # What the app's UI may ask the Cockpit page for (plan 20): "camera" (scan a barcode, take a photo)
+    # and "files" (pick photos or files).
+    device: list[str] = Field(default_factory=list, max_length=2)
 
     @field_validator("read", "write")
     @classmethod
@@ -90,6 +94,13 @@ class GrantSpec(_Strict):
 
     def readable(self) -> set[str]:
         return set(self.read) | set(self.write)
+
+    @field_validator("device")
+    @classmethod
+    def device_is_known(cls, values: list[str]) -> list[str]:
+        if len(values) != len(set(values)) or not set(values) <= DEVICE_GRANTS:
+            raise ValueError('Device grants are "camera" and "files"')
+        return values
 
     @field_validator("network")
     @classmethod

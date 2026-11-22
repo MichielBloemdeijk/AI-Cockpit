@@ -23,6 +23,14 @@
  *   await cockpit.functions.call(name, input) -> the function's output (http-triggered functions only)
  *   await cockpit.workflows.start(workflow, goal) -> { task_id, status, url }  (a paid agent task;
  *         the app's own workflows that need no phone screen, at most 10 a day)
+ *   await cockpit.device.scanBarcode({ formats }) -> { code, format } | null  (null: cancelled; format
+ *         "ean_13", "ean_8", "upc_a", "upc_e", "qr_code", "code_128", or "typed" when the owner typed it)
+ *   await cockpit.device.takePhoto({ facing, maxSide }) -> JPEG Blob | null  (facing "environment" by
+ *         default or "user"; longest side at most maxSide, default 1600)
+ *   await cockpit.device.pickFiles({ accept, multiple }) -> [File] | null  (accept "image/*" by default)
+ *         Cockpit shows its own camera or picker over the app; store results with cockpit.files.put.
+ *         Needs grants.device in the manifest: "camera" for scanBarcode and takePhoto, "files" for
+ *         pickFiles. Call them from a tap (one at a time).
  *
  * Another app's collection is "<app>.<collection>" ("recipes.recipe") and needs
  * a grant in the manifest (grants.read, or grants.write to change it); Cockpit's
@@ -124,6 +132,11 @@
         return call("workflows.start", { workflow: workflow, goal: goal,
           requestKey: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) });
       },
+    },
+    device: {
+      scanBarcode: function (options) { return call("device.scanBarcode", options || {}); },
+      takePhoto: function (options) { return call("device.takePhoto", options || {}); },
+      pickFiles: function (options) { return call("device.pickFiles", options || {}); },
     },
   };
   // Uncaught errors are reported to Cockpit so Jarvis can see and repair them.

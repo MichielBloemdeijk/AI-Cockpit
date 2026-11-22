@@ -11,20 +11,21 @@
     "test": "vitest run",
     "test:live-smoke": "node scripts/run-jarvis-live-smoke.mjs",
     "install:wake-model": "node scripts/install-jarvis-wake-assets.mjs",
-    "postinstall": "node scripts/copy-vad-assets.mjs",
-    "prebuild": "node scripts/copy-vad-assets.mjs",
+    "postinstall": "node scripts/copy-wasm-assets.mjs",
+    "prebuild": "node scripts/copy-wasm-assets.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@ricky0123/vad-web": "^0.0.27",
     "clsx": "^2.1.1",
     "lucide-react": "^1.8.0",
     "next": "16.2.3",
+    "onnxruntime-web": "^1.20.1",
     "react": "19.2.4",
     "react-dom": "19.2.4",
-    "@ricky0123/vad-web": "^0.0.27",
-    "onnxruntime-web": "^1.20.1",
     "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "zxing-wasm": "3.1.6"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",

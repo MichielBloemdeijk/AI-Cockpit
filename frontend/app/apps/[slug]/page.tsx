@@ -6,6 +6,10 @@ import { useSearchParams } from "next/navigation";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
 import { acknowledgePushDelivery } from "@/lib/api/push";
 import { appTarget, createAppBridge, openAppSession, type AppBridge, type AppSession } from "@/lib/app-platform";
+import { DeviceSheet } from "@/components/DeviceSheet";
+import type { DeviceRequest } from "@/lib/device";
+
+type PendingDevice = { request: DeviceRequest; resolve: (result: unknown) => void };
 
 /** Hosts an installed app in a sandboxed frame and serves its SDK requests. */
 export default function AppHostPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -19,6 +23,9 @@ function AppHost({ params }: { params: Promise<{ slug: string }> }) {
   const [error, setError] = useState<string | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
   const bridgeRef = useRef<AppBridge | null>(null);
+  // One camera or picker sheet at a time, for the request the app made (plan 20).
+  const [pending, setPending] = useState<PendingDevice | null>(null);
+  const pendingRef = useRef<PendingDevice | null>(null);
   // A link may open the app on one record (`?collection=recipe&key=…`).
   const search = useSearchParams();
   const collection = search.get("collection");
@@ -46,12 +53,24 @@ function AppHost({ params }: { params: Promise<{ slug: string }> }) {
       frame: () => frameRef.current?.contentWindow ?? null,
       renewSession: () => openAppSession(session.slug),
       target: appTarget(new URLSearchParams(window.location.search)),
+      device: (request) => new Promise((resolve, reject) => {
+        if (pendingRef.current) {
+          reject(new Error("Another camera or file request is still open"));
+          return;
+        }
+        const next = { request, resolve };
+        pendingRef.current = next;
+        setPending(next);
+      }),
     });
     bridgeRef.current = bridge;
     window.addEventListener("message", bridge.onMessage);
     return () => {
       window.removeEventListener("message", bridge.onMessage);
       bridgeRef.current = null;
+      pendingRef.current?.resolve(null);
+      pendingRef.current = null;
+      setPending(null);
     };
   }, [session]);
 
@@ -85,6 +104,13 @@ function AppHost({ params }: { params: Promise<{ slug: string }> }) {
         />
       ) : (
         <div className="p-6 text-sm text-zinc-500">Opening app…</div>
+      )}
+      {pending && (
+        <DeviceSheet request={pending.request} appTitle={session?.title ?? "App"} onDone={(result) => {
+          pending.resolve(result);
+          pendingRef.current = null;
+          setPending(null);
+        }} />
       )}
     </div>
   );

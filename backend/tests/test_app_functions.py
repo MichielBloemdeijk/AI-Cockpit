@@ -432,3 +432,53 @@ async def test_ui_tests_run_on_a_fixed_date() -> None:
         tests_path.write_text(json.dumps(tests), encoding="utf-8")
     report = await check_package(clippings(dated, name="dated"))
     assert report["ok"], report["problems"]
+
+
+def _scanner(grants: list[str], with_tests: bool = True):
+    """The reference package with a scan button and a photo button (plan 20)."""
+    def edit(manifest, root):
+        manifest.setdefault("grants", {})["device"] = grants
+        page = root / "ui" / "index.html"
+        page.write_text(page.read_text(encoding="utf-8").replace(
+            '<p id="summary"></p>',
+            '<p id="summary"></p><button id="scan">Scan</button><button id="photo">Photo</button><p id="scanned"></p>'
+        ).replace("cockpit.ready.then(render)", """document.getElementById('scan').onclick = async () => {
+      const found = await cockpit.device.scanBarcode({ formats: ['ean_13'] });
+      document.getElementById('scanned').textContent = found ? 'Code ' + found.code : 'Cancelled';
+    };
+    document.getElementById('photo').onclick = async () => {
+      const photo = await cockpit.device.takePhoto();
+      if (photo) await cockpit.files.put('photos/item.jpg', photo);
+      document.getElementById('scanned').textContent = photo ? 'Photo ' + photo.size : 'No photo';
+    };
+    cockpit.ready.then(render)"""), encoding="utf-8")
+        if with_tests:
+            tests_path = root / "tests" / "ui.json"
+            tests = json.loads(tests_path.read_text(encoding="utf-8"))
+            tests["tests"].append({
+                "name": "scans a code, then the owner cancels",
+                "device": {"scanBarcode": [{"code": "8710400000000", "format": "ean_13"}, None]},
+                "steps": [{"click": "#scan"}, {"expect_text": "Code 8710400000000", "selector": "#scanned"},
+                          {"click": "#scan"}, {"expect_text": "Cancelled", "selector": "#scanned"}]})
+            tests["tests"].append({
+                "name": "takes a photo and stores it",
+                "device": {"takePhoto": [{"base64": "/9j/4AAQ", "content_type": "image/jpeg"}]},
+                "steps": [{"click": "#photo"}, {"expect_text": "Photo 6", "selector": "#scanned"},
+                          {"expect_files": {"count": 1, "prefix": "photos/"}}]})
+            tests_path.write_text(json.dumps(tests), encoding="utf-8")
+    return edit
+
+
+@needs_browser
+@pytest.mark.asyncio
+async def test_ui_tests_answer_the_camera_with_fixtures_and_need_the_device_grant() -> None:
+    report = await check_package(clippings(_scanner(["camera"]), name="scanner"))
+    assert report["ok"], report["problems"]
+    names = [test["name"] for test in report["tests"] if test["ok"]]
+    assert "scans a code, then the owner cancels" in names and "takes a photo and stores it" in names
+
+    ungranted = (await check_package(clippings(_scanner([]), name="ungranted")))["problems"]
+    assert any('answers device.scanBarcode, but the manifest has no "camera"' in problem for problem in ungranted)
+    untested = (await check_package(clippings(_scanner(["camera"], with_tests=False), name="untested")))["problems"]
+    assert any("calls cockpit.device.scanBarcode: add a test" in problem for problem in untested)
+    assert any("calls cockpit.device.takePhoto: add a test" in problem for problem in untested)

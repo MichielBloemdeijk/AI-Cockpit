@@ -50,6 +50,7 @@ class ActiveApp:
             "collections": sorted(self.collections),
             "functions": sorted(self.manifest.get("functions") or {}),
             "files": bool(self.manifest.get("files")),
+            "device": list((self.manifest.get("grants") or {}).get("device") or []),
             "jarvis_summary": (self.manifest.get("jarvis") or {}).get("summary", ""),
             "url": f"/apps/{self.slug}",
         }
@@ -263,8 +264,8 @@ async def find_app(reference: str) -> ActiveApp:
     raise AppNotFound(reference)
 
 
-async def package_file(slug: str, version: int, relative: str) -> Path:
-    """A file inside an installed version's ui/ folder, or AppNotFound."""
+async def package_file(slug: str, version: int, relative: str) -> tuple[Path, dict[str, Any]]:
+    """A file inside an installed version's ui/ folder with that version's manifest, or AppNotFound."""
     async with apps_session() as session:
         row = await session.get(AppVersion, (slug, version))
     if row is None:
@@ -273,7 +274,7 @@ async def package_file(slug: str, version: int, relative: str) -> Path:
     candidate = (ui_root / relative).resolve()
     if not candidate.is_relative_to(ui_root) or not candidate.is_file():
         raise AppNotFound(relative)
-    return candidate
+    return candidate, row.manifest_json
 
 
 
