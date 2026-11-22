@@ -62,12 +62,41 @@ async def worker_call(request: WorkerCall) -> dict[str, Any]:
                 "error": f"{request.function} changes something outside Cockpit; a test instance never runs it"}
     started = time.monotonic()
     try:
-        result = await app_platform.run_function(app.slug, request.function, request.input, trigger="worker")
+        result = await app_platform.run_function(app.slug, request.function, request.input, trigger="task")
     except app_platform.FunctionError as exc:
         message = str(exc)
         if classify(message) == "setup":
             return {"found": True, "ran": False, "needs_you": {"problem": message, "what_to_do": setup_fix(message)},
                     "next": "Only the owner can fix this; say what they need to do in your result."}
         return {"found": True, "ran": False, "error": message, "functions": app.summary()["functions"]}
-    return {"found": True, "ran": True, "app": app.slug, "version": app.version,
+    view = {"found": True, "ran": True, "app": app.slug, "version": app.version,
             "seconds": round(time.monotonic() - started, 2), **result.view()}
+    if not result.ok:
+        view.update(await failure_kind(app, result.error or ""))
+    return view
+
+
+async def failure_kind(app, error: str) -> dict[str, Any]:
+    """Whose problem a failed run is: the owner's setup, or a bug in Jarvis's own app (plan 19)."""
+    from app.app_platform.errors import classify, setup_fix
+
+    if classify(error) == "setup" or await _scope_missing(app, error):
+        problem = error if classify(error) == "setup" else (
+            error + " | fix: connect the app's Google account again in Settings, App access, and grant all "
+            "the access it asks for")
+        return {"kind": "setup", "needs_you": {"problem": problem, "what_to_do": setup_fix(problem)},
+                "next": "Only the owner can fix this; say what they need to do in your result."}
+    return {"kind": "app_bug", "next": (
+        "This is a bug or a missing piece in Jarvis's own app, not the owner's setup: it is recorded and Jarvis "
+        "fixes its apps itself. Get it fixed with app_change (describe the failing call and this error), then "
+        "continue the task. Don't ask the owner to fix it.")}
+
+
+async def _scope_missing(app, error: str) -> bool:
+    """A scope error is setup only when the owner didn't grant a scope the app asks for."""
+    if "insufficient authentication scopes" not in error.lower():
+        return False
+    from app.app_platform.oauth import connection
+    wanted = set((app.manifest.get("oauth") or {}).get("scopes") or [])
+    granted = await connection(app.slug)
+    return granted is None or not wanted <= set(granted.get("scopes") or [])

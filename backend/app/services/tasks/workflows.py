@@ -23,6 +23,8 @@ from app.services.results.types import COLLECTION_PREFIX, is_output_schema, RESU
 _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 # Capabilities only core workflows may hold.
 CORE_ONLY_CAPABILITIES = {"app.package@1", "core.change@1"}
+# Changes to Jarvis itself think harder than other work; the rest uses task_reasoning_effort (plan 19).
+WORKFLOW_EFFORT = {"change_core": "high"}
 
 
 class _UniqueSafeLoader(yaml.SafeLoader):
@@ -206,7 +208,7 @@ def resolve_workflow_config(config: dict[str, Any] | None, *, inherited: dict | 
     from app.services.tasks.execution_preferences import REASONING_EFFORTS, normalize_agent_preferences
     from app.services.harness import harness_order
     model = request.get("model") or harness_order()[0].default_model()
-    effort = request.get("reasoning_effort") or settings.task_reasoning_effort
+    effort = request.get("reasoning_effort") or WORKFLOW_EFFORT.get(loaded.id) or settings.task_reasoning_effort
     if not isinstance(model, str) or not model.strip() or effort not in REASONING_EFFORTS:
         raise ValueError("Workflow model or reasoning effort is invalid")
     preferences = normalize_agent_preferences({key: value for key, value in request.items() if key != "definition"}, inherited={key: value for key, value in (inherited or {}).items() if key in {"model", "reasoning_effort", "override_reason", "tools"}})

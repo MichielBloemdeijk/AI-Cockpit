@@ -319,14 +319,17 @@ class Translator:
 
 def base_options(profile: Path, workspace: Path, *, route: str | None, instructions: str, model: str,
                  server: ToolServer, tools: list[str], thinking: bool = True, scratch: Path | None = None,
-                 browser: ToolServer | None = None, **extra: Any) -> Any:
+                 browser: ToolServer | None = None, claude_code: bool = False, **extra: Any) -> Any:
+    """claude_code keeps Claude Code's own system prompt (its way of working through a task) and appends
+    Jarvis's instructions; without it the instructions replace that prompt (plan 19)."""
     from claude_agent_sdk import ClaudeAgentOptions
     servers = [server] + ([browser] if browser else [])
     return ClaudeAgentOptions(
         tools=tools, allowed_tools=tools + [mcp_tool(item.name, tool) for item in servers for tool in item.tools],
         permission_mode="dontAsk", setting_sources=[], strict_mcp_config=True,
         mcp_servers={item.name: {"type": "stdio", "command": item.command, "args": list(item.args)} for item in servers},
-        system_prompt=instructions, model=model, cwd=str(workspace),
+        system_prompt={"type": "preset", "preset": "claude_code", "append": instructions} if claude_code
+        else instructions, model=model, cwd=str(workspace),
         env=runtime_environment(profile, route, scratch),
         thinking={"type": "adaptive", "display": "summarized"} if thinking else None, **extra)
 
@@ -405,6 +408,7 @@ class ClaudeSession:
         self.thread_id = resume or str(uuid4())
         self.client = ClaudeSDKClient(options=base_options(request.profile, request.workspace, route=request.route,
             instructions=instructions, model=model, server=request.server, tools=self.builtin, effort=effort,
+            claude_code=True,
             scratch=request.scratch if request.local_trusted else None, browser=request.browser,
             plugins=plugins, skills=skills, forward_subagent_text=True,
             # Echoes each user message as the CLI takes it in: proof a steering message arrived.

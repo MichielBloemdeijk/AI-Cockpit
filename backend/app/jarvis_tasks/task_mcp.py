@@ -168,6 +168,16 @@ def _app_use_tools() -> list[dict[str, Any]]:
              "app": {"type": "string"}, "function": {"type": "string"}, "input": {},
              "operation_key": {"type": "string"}},
              "required": ["app", "function", "operation_key"], "additionalProperties": False}},
+        {"name": "app_change", "description": (
+            "Get an installed app fixed or extended, as Jarvis does when it maintains its apps: use it when "
+            "app_call reports kind app_bug or the app lacks a function you need. Describe the change (the failing "
+            "call and its error, or the function you need). Jarvis's app builder makes it, tests and installs it "
+            "(or joins a repair already running); this task waits: stop tools when the result says changing, and "
+            "after the task resumes call app_change again with the same arguments for the outcome. One change per "
+            "app per task; it never creates a new app."),
+         "inputSchema": {"type": "object", "properties": {
+             "app": {"type": "string"}, "request": {"type": "string"}},
+             "required": ["app", "request"], "additionalProperties": False}},
     ]
 
 
@@ -564,6 +574,14 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)
         return await _app_use_call(name, dict(arguments), args)
+    if name == "app_change":
+        app_ref, change = arguments.get("app"), arguments.get("request")
+        if (set(arguments) != {"app", "request"} or not isinstance(app_ref, str) or not app_ref.strip()
+                or not isinstance(change, str) or not change.strip()):
+            raise ValueError("app_change needs app and request")
+        from app.services.tasks.app_changes import request_change
+        return await request_change(args.task_id, app_ref.strip(), change, fence=dict(
+            attempt_id=args.attempt_id, execution_run_id=args.run_id, claim_token=args.claim_token))
     if name.startswith("debug_"):
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)

@@ -661,3 +661,22 @@ def test_bridge_arguments_survive_a_spawn_that_drops_empty_values(monkeypatch):
 def test_desktop_profiles_are_never_the_jarvis_profile():
     assert harness("claude").desktop_profile() == (Path.home() / ".claude").resolve()
     assert harness("codex").desktop_profile() == (Path.home() / ".codex").resolve()
+
+
+def test_a_claude_worker_keeps_claude_codes_prompt_and_background_work_does_not(tmp_path):
+    """Plan 19: a plain system prompt replaces Claude Code's own; workers append to it instead."""
+    from app.services.harness.claude import base_options
+    from app.services.harness.types import ToolServer
+
+    server = ToolServer("jarvis_task", sys.executable, (), ("task_finish",))
+    worker = base_options(tmp_path, tmp_path, route=None, instructions="Jarvis rules", model="m",
+                          server=server, tools=[], claude_code=True)
+    assert worker.system_prompt == {"type": "preset", "preset": "claude_code", "append": "Jarvis rules"}
+    background = base_options(tmp_path, tmp_path, route=None, instructions="Decide", model="m", server=server, tools=[])
+    assert background.system_prompt == "Decide"
+
+
+def test_core_changes_think_harder_than_other_work():
+    from app.services.tasks.workflows import WORKFLOW_EFFORT
+
+    assert WORKFLOW_EFFORT == {"change_core": "high"} and settings.task_reasoning_effort == "medium"

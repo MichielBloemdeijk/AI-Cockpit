@@ -128,9 +128,11 @@ def browser_mcp_arguments(context: AgentExecutionContext) -> list[str]:
 def worker_instructions(workflow: dict | None, *, local_trusted: bool, roots: tuple[Path, ...] = (),
                         browser: bool = False) -> str:
     from app.services.tasks.worker_access import instructions as access_rules
+    from app.services.tasks.worker_context import METHOD, identity
     places = ", ".join(str(root) for root in roots[1:])
     return (
-        "You are a Jarvis task worker. Use the configured native capabilities for substantive work. "
+        identity() + METHOD
+        + "Use the configured native capabilities for substantive work. "
         "Skills and subagents never expand permission. "
         "Subagents belong to this same task and inherit the sandbox and narrower tool policy. "
         "Jarvis lifecycle tools retain task history, frozen images and typed publication. "
@@ -142,9 +144,10 @@ def worker_instructions(workflow: dict | None, *, local_trusted: bool, roots: tu
            "request; say where in your result. Ask with task_question only when a write would be a significant "
            "decision for the owner, such as deleting or reorganizing much of their data or changing another "
            "project. " + access_rules() + " " if local_trusted else "")
-        + ("You have a web browser (the browser_* tools) for sites without an API: Jarvis's own Chrome "
-           "profile, where the owner signs in to the sites they want you to use. Prefer an installed app "
-           "(app_list) or web search when they do the job. Never type a password, code or payment details, "
+        + ("You have a web browser (the browser_* tools): Jarvis's own Chrome profile, where the owner signs in "
+           "to the sites they want you to use. Use an installed app (app_list) when it has the data, web search to "
+           "find a page, and the browser when you need the page itself: to read what it says, to compare sources "
+           "that disagree, or for a site without an API. Never type a password, code or payment details, "
            "never buy or pay, never solve a CAPTCHA and never accept terms for a new account: ask the owner "
            "with task_question to do that step. A submit that changes something outside (send, book, post, "
            "delete) asks the owner first; when the result says waiting_for_input, stop tools. " if browser else "")
@@ -155,8 +158,8 @@ def worker_instructions(workflow: dict | None, *, local_trusted: bool, roots: tu
         "completed webSearch event sequences. Provider research is not a local download proof. "
         + ("Use publication, clarification or finish with a stable operation_key; a final message alone "
            "does not complete this workflow. Stop tools after terminal success.\n\n" + workflow["instructions"]
-           if workflow else "Finish with a concise result grounded in observed work. "
-           "If you could not do part of what was asked, say so at the very start of the result.")
+           if workflow else "Finish with a concise result grounded in observed work. If, after trying the "
+           "other routes, you still could not do part of what was asked, say so at the very start of the result.")
     )
 
 
@@ -207,7 +210,7 @@ class AgentTaskRuntime:
             profile_mode += f":{workflow['id']}@{workflow['version']}:{workflow['digest']}"
         if result_intent:
             profile_mode += f":result:{result_intent['mode']}"
-        enabled_tools = workflow_tools(workflow) if workflow else ["task_history", "app_list", "app_call", "task_question", "task_finish"]
+        enabled_tools = workflow_tools(workflow) if workflow else ["task_history", "app_list", "app_call", "app_change", "task_question", "task_finish"]
         if answer_only:
             enabled_tools = [name for name in enabled_tools if name != "result_publish"]
         if await cancellation_requested():
@@ -351,6 +354,9 @@ class AgentTaskRuntime:
                         "Do not create or edit a surrogate document file unless the user explicitly requests a file. "
                         + VISUAL_BLOCK.replace("\n", " ")
                     )
+            from app.services.tasks.worker_context import task_context
+            if known := task_context(context.goal):
+                prompt += "\n\n" + known
             # Native history cannot contain user turns committed by Jarvis while
             # the host was stopped. Supply the run input on resume as well.
             prompt += (

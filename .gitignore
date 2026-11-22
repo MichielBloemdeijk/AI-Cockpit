@@ -54,6 +54,10 @@ tools/llama.cpp/
 knowledge/.chroma/
 knowledge/preferences.yaml
 !knowledge/preferences.example.yaml
+# Facts about the owner and Jarvis that Jarvis keeps (plan 19): personal, never committed
+knowledge/owner.md
+knowledge/notes/*.md
+!knowledge/notes/README.md
 
 # Local verifier and scratch harness files
 backend/.tmp/

@@ -120,4 +120,42 @@ async def test_the_backend_runs_a_function_for_a_worker_and_reports_setup_needs(
             "app": "clippings", "function": "daily_summary", "task_id": "t1"})).json()
         assert ran["ran"] is True
     status = await app_platform.status("clippings")
-    assert status["recent_runs"][0]["trigger"] == "worker"
+    assert status["recent_runs"][0]["trigger"] == "task"
+
+
+@pytest.mark.asyncio
+async def test_a_failing_task_call_is_recorded_and_labelled_as_jarvis_own_bug() -> None:
+    def broken(manifest, root):
+        manifest["version"] = 2
+        (root / "functions" / "daily_summary.py").write_text(
+            "def handle(input, cockpit):\n    raise RuntimeError('Google API error 500: boom')\n", encoding="utf-8")
+
+    await app_platform.install_package(clippings(broken))
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        await client.post("/api/auth/login", json={"password": ""})
+        failed = (await client.post("/api/worker-apps/call", json={
+            "app": "clippings", "function": "daily_summary", "task_id": "t1"})).json()
+    assert failed["ok"] is False and failed["kind"] == "app_bug" and "app_change" in failed["next"]
+    errors = await app_platform.recent_errors("clippings")
+    assert errors and errors[0]["message"].startswith("Function daily_summary failed (task)")
+
+
+@pytest.mark.asyncio
+async def test_a_scope_error_is_setup_only_when_the_owner_did_not_grant_the_scope(monkeypatch) -> None:
+    from app.api import worker_apps
+
+    app_ = SimpleNamespace(slug="mail", manifest={"oauth": {"scopes": ["calendar.events"]}})
+    error = "RuntimeError: Google API error 403: Request had insufficient authentication scopes."
+
+    async def granted(slug):
+        return {"scopes": ["openid", "calendar.events"]}
+
+    monkeypatch.setattr("app.app_platform.oauth.connection", granted)
+    assert (await worker_apps.failure_kind(app_, error))["kind"] == "app_bug"
+
+    async def partial(slug):
+        return {"scopes": ["openid"]}
+
+    monkeypatch.setattr("app.app_platform.oauth.connection", partial)
+    setup = await worker_apps.failure_kind(app_, error)
+    assert setup["kind"] == "setup" and "connect" in setup["needs_you"]["what_to_do"].lower()

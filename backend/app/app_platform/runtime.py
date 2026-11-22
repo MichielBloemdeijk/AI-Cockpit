@@ -119,9 +119,15 @@ async def start_repairs(starter: RepairStarter, now: datetime | None = None) -> 
     for app in await list_apps():
         async with apps_session() as session:
             repair = await session.get(AppRepair, app.slug)
-            if repair is not None and now - _aware(repair.started_at) < REPAIR_INTERVAL:
-                continue
             since = _aware(repair.started_at) if repair else None
+            if since is not None and now - since < REPAIR_INTERVAL:
+                # Within the interval only a new kind of error starts another repair (plan 19): the same
+                # error waits, so a repair that didn't help doesn't loop.
+                fresh = (await session.execute(select(AppError.id).where(
+                    AppError.app_slug == app.slug, AppError.version == app.version,
+                    AppError.first_seen_at > repair.started_at).limit(1))).scalar_one_or_none()
+                if fresh is None:
+                    continue
             newest = (await session.execute(select(AppError.last_seen_at).where(
                 AppError.app_slug == app.slug, AppError.version == app.version)
                 .order_by(AppError.last_seen_at.desc()).limit(1))).scalar_one_or_none()

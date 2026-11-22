@@ -14,7 +14,7 @@ CAPABILITY_TOOLS: dict[str, tuple[str, ...]] = {
     "debug.read@1": ("debug_findings", "debug_logs", "debug_live_events", "debug_tasks", "debug_app_runs",
                      "debug_releases"),
     "debug.live@1": ("debug_app_call", "debug_jarvis_turn"),
-    "apps.use@1": ("app_list", "app_call"),
+    "apps.use@1": ("app_list", "app_call", "app_change"),
 }
 
 INPUT_CONTEXTS = {

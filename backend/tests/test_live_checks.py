@@ -66,7 +66,7 @@ async def test_a_worker_runs_an_apps_read_function_but_never_an_external_one(cli
         "app": "clippings", "function": "daily_summary", "task_id": "t1"})).json()
     assert ran["ran"] is True and ran["ok"] is True and ran["seconds"] >= 0
     status = await app_platform.status("clippings")
-    assert status["recent_runs"][0]["trigger"] == "worker"
+    assert status["recent_runs"][0]["trigger"] == "debug"
     refused = (await client.post("/api/debug/app-call", json={
         "app": "clippings", "function": "fetch_page", "input": {"url": "https://www.example.org"},
         "task_id": "t1"})).json()

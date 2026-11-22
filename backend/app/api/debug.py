@@ -55,7 +55,7 @@ async def app_call(request: AppCall) -> dict[str, Any]:
             "Test it with mocked fetch in tests/functions.json instead.")}
     started = time.monotonic()
     try:
-        result = await app_platform.run_function(app.slug, request.function, request.input, trigger="worker")
+        result = await app_platform.run_function(app.slug, request.function, request.input, trigger="debug")
     except app_platform.FunctionError as exc:
         return {"found": True, "ran": False, "error": str(exc), "functions": app.summary()["functions"]}
     return {"found": True, "ran": True, "app": app.slug, "version": app.version,

@@ -1,27 +1,25 @@
-# Knowledge Base Notes
+# Knowledge notes
 
-Drop approved markdown knowledge here. In the current POC this directory is a simple, file-backed knowledge layer that chat and background agents can inspect directly as normal documents.
+Facts Jarvis keeps about the owner, their world and Jarvis itself, as plain
+Markdown that the owner and Jarvis's workers read and edit (plan 19,
+`docs/jarvis-tasks/19-workers-that-keep-going.md`).
 
-## Structure
+- `../owner.md`: the short owner profile every task worker gets in full.
+- `notes/<topic>.md`: one topic per note. Workers find notes by searching;
+  a task gets the notes whose title or summary matches its request.
 
-- `notes/` — General notes, research, ideas
-- `projects/` — Per-project context (create subdirectories)
-- `decisions/` — Key architectural decisions
-
-## Current Behavior
-
-- Approved knowledge items can be written here from the reviewed memory flow.
-- This directory is intended to stay human-readable and easy to reorganize.
-- There is no vector database or advanced retrieval layer in the current POC.
+Both are personal and ignored by git; only this README is tracked.
 
 ## Format
 
-Use standard markdown. Front matter is supported:
+```markdown
+---
+title: Library in Stein
+summary: Bibliotheek Stein, Heerstraat Centrum 38; hours and phone.
+---
 
-```yaml
----
-title: My Note
-tags: [python, fastapi]
-date: 2026-04-15
----
+- Opening hours (checked 2026-11-22): ...
 ```
+
+Keep the summary to one line: it is what a task sees before opening the note.
+Add a date to facts that change.

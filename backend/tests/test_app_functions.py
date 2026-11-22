@@ -284,14 +284,17 @@ async def test_new_errors_start_one_repair_a_day(monkeypatch) -> None:
     now = datetime.now(timezone.utc)
     assert await runtime.start_repairs(starter, now) == []
     await app_platform.record_error("clippings", "TypeError: x is undefined")
-    assert await runtime.start_repairs(starter, now) == ["clippings"]
+    first = datetime.now(timezone.utc)  # errors carry real timestamps, so the repair starts after them
+    assert await runtime.start_repairs(starter, first) == ["clippings"]
     assert started == [("clippings", ["TypeError: x is undefined"])]
-    # The same day, nothing more starts, even for new errors.
+    # The same day, the same error again starts nothing, so a repair that didn't help doesn't loop...
+    await app_platform.record_error("clippings", "TypeError: x is undefined")
+    assert await runtime.start_repairs(starter, first + timedelta(hours=1)) == []
+    # ...but a new kind of error does (plan 19).
     await app_platform.record_error("clippings", "Another error")
-    assert await runtime.start_repairs(starter, now + timedelta(hours=1)) == []
-    # A day later, errors seen after the last repair started trigger the next one...
-    assert await runtime.start_repairs(starter, now + timedelta(days=1, minutes=1)) == ["clippings"]
-    # ...but old errors alone do not, and neither do errors of older versions.
+    assert await runtime.start_repairs(starter, first + timedelta(hours=1)) == ["clippings"]
+    assert started[-1] == ("clippings", ["Another error", "TypeError: x is undefined"])
+    # Old errors alone start nothing later, and neither do errors of older versions.
     assert await runtime.start_repairs(starter, now + timedelta(days=3)) == []
 
     def bump(manifest, _root):

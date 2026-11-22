@@ -381,8 +381,8 @@ async def run_function(slug: str, name: str, input: Any = None, *, trigger: str 
                        depth: int = 0) -> RunResult:
     """Run an installed app's function for real and log it.
 
-    trigger is "call" (Jarvis or the UI), "schedule", "event" or "worker" (a debugging worker's own
-    call, which records no app error). `depth` is the
+    trigger is "call" (Jarvis or the UI), "task" (a task worker's app_call), "schedule", "event" or
+    "debug" (a repairing worker's debug_app_call, which records no app error). `depth` is the
     event chain depth of what triggered it; the run's own writes are one deeper.
     """
     from app.app_platform.errors import record_error
@@ -420,7 +420,7 @@ async def run_function(slug: str, name: str, input: Any = None, *, trigger: str 
         stale = select(AppFunctionRun.id).where(AppFunctionRun.app_slug == slug).order_by(
             AppFunctionRun.started_at.desc()).offset(RUNS_KEPT_PER_APP)
         await session.execute(delete(AppFunctionRun).where(AppFunctionRun.id.in_(stale)))
-    if not result.ok and trigger != "worker":  # a debugging worker's own call must not start a repair of it
+    if not result.ok and trigger != "debug":  # a repairing worker's own call must not start a repair of it
         await record_error(slug, f"Function {name} failed ({trigger}): {result.error}",
                            "\n".join(part for part in (result.traceback, result.logs) if part))
     return result
