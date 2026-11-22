@@ -1,7 +1,11 @@
 package nl.sander.aicockpit.jarvis.web
 
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Message
 import android.graphics.Color
@@ -10,12 +14,14 @@ import android.widget.TextView
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -36,6 +42,25 @@ open class JarvisWebViewActivity : ComponentActivity() {
     private var refreshInProgress = false
     private var targetUrl = ""
     private var voiceBridge: NativeVoiceBridge? = null
+    // An app's camera request waiting for Android's camera permission, and an open file chooser (plan 20).
+    private var pendingCamera: PermissionRequest? = null
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val request = pendingCamera ?: return@registerForActivityResult
+        pendingCamera = null
+        if (granted) request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) else request.deny()
+    }
+    private val fileChooser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val callback = fileCallback ?: return@registerForActivityResult
+        fileCallback = null
+        val data = result.data
+        val clips = data?.clipData
+        callback.onReceiveValue(when {
+            result.resultCode != Activity.RESULT_OK -> null
+            clips != null -> Array(clips.itemCount) { clips.getItemAt(it).uri }
+            else -> WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
+        })
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -122,8 +147,42 @@ open class JarvisWebViewActivity : ComponentActivity() {
                 }
 
                 override fun onPermissionRequest(request: PermissionRequest) {
-                    // Android voice belongs to the service, never a WebView recorder.
-                    request.deny()
+                    // The camera for apps' scans and photos; never the microphone: Android voice
+                    // belongs to the service, never a WebView recorder.
+                    val cameraPermitted = ContextCompat.checkSelfPermission(this@JarvisWebViewActivity,
+                        Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                    when (val decision = WebDevicePolicy.decide(store.serverUrl, request.origin.toString(),
+                            request.resources, cameraPermitted)) {
+                        is WebDevicePolicy.Decision.Grant -> request.grant(decision.resources)
+                        WebDevicePolicy.Decision.AskForCamera -> {
+                            pendingCamera?.deny()
+                            pendingCamera = request
+                            cameraPermission.launch(Manifest.permission.CAMERA)
+                        }
+                        WebDevicePolicy.Decision.Deny -> request.deny()
+                    }
+                }
+
+                override fun onPermissionRequestCanceled(request: PermissionRequest) {
+                    if (pendingCamera == request) pendingCamera = null
+                }
+
+                override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>,
+                        params: FileChooserParams): Boolean {
+                    // An app's "pick photos or files" (plan 20): the system picker, one at a time.
+                    fileCallback?.onReceiveValue(null)
+                    fileCallback = callback
+                    val intent = params.createIntent().apply {
+                        if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
+                    return try {
+                        fileChooser.launch(intent)
+                        true
+                    } catch (_: ActivityNotFoundException) {
+                        fileCallback = null
+                        callback.onReceiveValue(null)
+                        true
+                    }
                 }
 
             }

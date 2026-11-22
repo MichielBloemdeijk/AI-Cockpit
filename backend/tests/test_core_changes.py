@@ -222,3 +222,66 @@ async def test_an_acceptance_run_deploys_to_its_test_instance_and_merges_into_a_
     assert git(releases.home, "branch", "--show-current") == "main"
     assert git(releases.home, "show", "jarvis-acceptance/merged:backend/app.py") == "VALUE = 4"
     assert (releases.home / "backend/app.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+
+
+@pytest.mark.asyncio
+async def test_a_phone_app_change_is_checked_before_deploying_and_published_after_the_merge(home, monkeypatch):
+    """Plan 20, workstream E: core_android."""
+    from app.jarvis_tasks import android_ship
+    from app.services import incidents
+
+    releases, _ = home
+    ran: list[tuple[str, Path]] = []
+    monkeypatch.setattr(android_ship, "check", lambda root, log: ran.append(("check", root)))
+    monkeypatch.setattr(android_ship, "publish", lambda root, log: ran.append(("publish", root)))
+    claim = await claimed("android")
+    change = CoreChange(Path(claim.workspace_path), claim.task_id, releases=releases)
+    change.checkout("Phone camera")
+    edit(change, "VALUE = 2\n")
+    assert (await change.android("check"))["status"] == "nothing_to_do" and not ran
+
+    (change.path / "android").mkdir()
+    (change.path / "android/Main.kt").write_text("// camera\n", encoding="utf-8")
+    checked = await change.android("check")
+    assert checked["status"] == "passed" and ran == [("check", change.path)]
+    assert (await change.android("publish"))["status"] == "not_merged"
+
+    commit = change.commit("Camera for apps.")
+    change.state["deploys"] = [{"commit": commit, "outcome": "deployed"}]
+    assert (await change.merge())["status"] == "merged"
+    published = await change.android("publish")
+    assert published["status"] == "published" and ran[-1] == ("publish", releases.home)
+
+    def broken(root, log):
+        raise RuntimeError("publish-update.py failed (exit 1)")
+    monkeypatch.setattr(android_ship, "publish", broken)
+    recorded = []
+
+    async def record(kind, component, summary, **details):
+        recorded.append((kind, component, details["evidence"]["task"]))
+    monkeypatch.setattr(incidents, "record", record)
+    failed = await change.android("publish")
+    assert failed["status"] == "failed" and "publish-update.py failed" in failed["detail"]
+    assert recorded == [("deploy_failed", "android", claim.task_id)]  # owned by the task: the healer starts nothing
+
+
+@pytest.mark.asyncio
+async def test_an_acceptance_run_never_publishes_to_the_phones(home, monkeypatch):
+    from app.jarvis_tasks import android_ship
+
+    releases, _ = home
+    ran: list[str] = []
+    monkeypatch.setattr(android_ship, "check", lambda root, log: ran.append("check"))
+    monkeypatch.setattr(android_ship, "publish", lambda root, log: ran.append("publish"))
+    claim = await claimed("android-acceptance")
+    change = CoreChange(Path(claim.workspace_path), claim.task_id, releases=releases)
+    monkeypatch.setattr(CoreChange, "override", property(lambda self: {"deploy": "test_instance"}))
+    change.checkout("Phone camera")
+    (change.path / "android").mkdir()
+    (change.path / "android/Main.kt").write_text("// camera\n", encoding="utf-8")
+    commit = change.commit("Camera for apps.")
+    change.state["deploys"] = [{"commit": commit, "outcome": "deployed"}]
+    change.state["merge"] = {"result": {"status": "merged"}}
+    result = await change.android("publish")
+    assert result["status"] == "passed" and result["detail"].startswith("Acceptance run: checked, not published")
+    assert ran == ["check"]

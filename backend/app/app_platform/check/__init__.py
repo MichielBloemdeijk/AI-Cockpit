@@ -346,9 +346,14 @@ def _file_coverage_problems(root: Path, tests: UiTests) -> list[str]:
     """A UI that uploads or shows files needs tests that do the same."""
     source = _ui_source(root)
     problems = []
-    if "files.put" in source and not any(isinstance(step, Upload) for test in tests.tests for step in test.steps):
-        problems.append(f"The UI uploads files: add a test in {TESTS_FILE.as_posix()} with an upload step "
-                        "and expect_files")
+    # A file reaches files.put from an <input type=file> (an upload step) or from Cockpit's camera or picker
+    # (device answers, plan 20); either way the test checks what was stored.
+    stores = any(isinstance(step, Upload) or (
+        (test.device.takePhoto or test.device.pickFiles) and isinstance(step, ExpectFiles))
+        for test in tests.tests for step in test.steps)
+    if "files.put" in source and not stores:
+        problems.append(f"The UI uploads files: add a test in {TESTS_FILE.as_posix()} with an upload step, or "
+                        "device answers for takePhoto or pickFiles, and expect_files")
     if "files.get" in source and not any(test.files for test in tests.tests):
         problems.append(f"The UI shows stored files: add a test in {TESTS_FILE.as_posix()} that seeds \"files\" "
                         "and checks they are shown")

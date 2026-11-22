@@ -27,6 +27,9 @@ health gate and the automatic rollback guard them.
    typecheck, lint and the affected tests. Fix every failure you caused. When
    the change is visible live (a reply, a tool, timing), also check it on the
    test instance (core_instance, then debug_jarvis_turn with instance test).
+   When the change touches android/ (the phone app), also call core_android
+   with action check before deploying; it runs the Android unit tests, a debug
+   build and an emulator start. Fix what fails.
 5. Call core_deploy with a summary. It commits your work on the branch and
    hands it to the supervisor, which builds the release, runs the self-tests,
    switches, checks its health and watches it; stop tools. On resume call
@@ -41,7 +44,11 @@ health gate and the automatic rollback guard them.
 6. Call core_merge. It merges the branch into the owner's current branch
    without asking, only onto a clean checkout without conflicts; otherwise the
    branch waits and Jarvis tells the owner. It never pushes. Don't work around
-   a refused merge.
+   a refused merge. After a merged change that touches android/, call
+   core_android with action publish: it checks the merged code again and puts
+   the new phone app on the update channel; phones install it themselves. A
+   failed publish leaves the phones on the previous app: fix the cause in a
+   follow-up change, or report it.
 7. Call result_publish with a short title ("Changed task list order") and a
    body: what changed and why, the evidence when it was a problem, the checks
    you ran, the deploy and merge outcome, test turns used (task_test_turns),

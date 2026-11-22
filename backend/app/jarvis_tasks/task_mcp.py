@@ -143,6 +143,14 @@ def _core_change_tools() -> list[dict[str, Any]]:
              "summary": {"type": "string", "description": "For the commit and the task: what changes and why, in a few sentences."},
              "retry": {"type": "boolean", "description": "Deploy the same commit again after a failure whose cause was outside it."}},
              "required": ["summary"], "additionalProperties": False}},
+        {"name": "core_android", "description": (
+            "The phone app's step when the change touches android/: check runs the Android unit tests, a debug "
+            "build and an emulator start on ./core (before core_deploy); publish, after core_merge, runs the same "
+            "check on the merged code and publishes the signed app to the phones' update channel, without asking. "
+            "Each takes several minutes; returns passed, published, failed (with the log) or nothing_to_do."),
+         "inputSchema": {"type": "object", "properties": {
+             "action": {"type": "string", "enum": ["check", "publish"]}},
+             "required": ["action"], "additionalProperties": False}},
         {"name": "core_merge", "description": (
             "After a successful deploy: merge the branch into the owner's current branch (no-ff), without asking. "
             "Only onto a clean checkout without conflicts; otherwise the branch waits and Jarvis tells the owner. "
@@ -566,7 +574,7 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
         if action == "start":
             return await asyncio.to_thread(target.start, fresh_data=arguments.get("fresh_data") is True)
         return target.stop() if action == "stop" else target.status()
-    if name in {"core_checkout", "core_deploy", "core_merge"}:
+    if name in {"core_checkout", "core_deploy", "core_merge", "core_android"}:
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)
         return await _core_change_call(name, arguments, args)
@@ -773,6 +781,10 @@ async def _core_change_call(name: str, arguments: dict[str, Any], args: argparse
                 or not isinstance(retry, bool)):
             raise ValueError("core_deploy needs a summary (and optionally retry)")
         return await change.deploy(summary, fence=fence, retry=retry)
+    if name == "core_android":
+        if set(arguments) != {"action"} or arguments["action"] not in {"check", "publish"}:
+            raise ValueError("core_android takes action check or publish")
+        return await change.android(arguments["action"])
     if arguments:
         raise ValueError("core_merge takes no arguments")
     return await change.merge()

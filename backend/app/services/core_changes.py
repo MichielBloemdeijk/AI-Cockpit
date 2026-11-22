@@ -235,6 +235,46 @@ class CoreChange:
 
     # --- merge ------------------------------------------------------------------
 
+    async def android(self, action: str) -> dict[str, Any]:
+        """The phone app's step (plan 20): check a change to android/ before deploying it, publish it after the
+        merge. It runs inside the tool call (the harnesses allow 30 minutes): unit tests, a debug build and an
+        emulator start, and for publish the signed release APK on the phones' update channel."""
+        from app.jarvis_tasks import android_ship
+
+        if action == "check":
+            # The checkout as it is now, uncommitted work included.
+            self._require_checkout()
+            changed = (await asyncio.to_thread(_git, self.path, "diff", "--name-only", self.state["base"])).stdout.split()
+            changed += (await asyncio.to_thread(_git, self.path, "ls-files", "--others", "--exclude-standard")).stdout.split()
+        else:
+            if (self.state.get("merge", {}).get("result") or {}).get("status") != "merged":
+                return {"status": "not_merged", "detail": "Publish the phone app after core_merge has merged the change."}
+            # The merge removed the checkout; the deployed commit is in the owner's repository.
+            deployed = [item["commit"] for item in self.state.get("deploys", []) if item.get("outcome") == "deployed"]
+            changed = (await asyncio.to_thread(_git, self.releases.home, "diff", "--name-only", self.state["base"],
+                                               deployed[-1])).stdout.split()
+        if not any(path.startswith("android/") for path in changed):
+            return {"status": "nothing_to_do", "detail": "The change doesn't touch android/."}
+        # Acceptance runs never reach the owner's phones: their publish is a check of the merged code.
+        mode = "check" if action == "check" or self.override.get("deploy") == "test_instance" else "publish"
+        root = self.path if mode == "check" else self.releases.home
+        log = self.workspace / f"android-{action}.log"
+        try:
+            await asyncio.to_thread(android_ship.check if mode == "check" else android_ship.publish, root, log)
+            outcome = {"status": "passed" if mode == "check" else "published", "detail": android_ship.tail(log, 3)}
+        except Exception as error:  # noqa: BLE001 - every failure goes back to the worker
+            outcome = {"status": "failed", "detail": f"{error}\n{android_ship.tail(log)}"}
+            if action == "publish":
+                from app.services import incidents
+                await incidents.record("deploy_failed", "android", "The phone app wasn't published: " + str(error)[:200],
+                                       key=f"android:{self.task_id}", evidence={"task": self.task_id,
+                                                                               "detail": outcome["detail"][-1500:]})
+        if action == "publish" and mode == "check":
+            outcome["detail"] = "Acceptance run: checked, not published. " + outcome["detail"]
+        self.state.setdefault("android", {})[action] = outcome
+        self.save()
+        return {**outcome, "log": str(log)}
+
     async def merge(self) -> dict[str, Any]:
         """Merge the deployed branch into the owner's current branch, without asking, only onto a clean checkout."""
         merge = self.state.setdefault("merge", {})

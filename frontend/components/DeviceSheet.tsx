@@ -22,7 +22,10 @@ export function DeviceSheet({ request, appTitle, onDone }: {
   const pickRef = useRef<HTMLInputElement>(null);
   const doneRef = useRef(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [typing, setTyping] = useState(false);
+  const [typing, setTypingState] = useState(false);
+  // Once the owner chooses to type the code, the camera stops scanning.
+  const typingRef = useRef(false);
+  const setTyping = (value: boolean) => { typingRef.current = value; setTypingState(value); };
   const [typed, setTyped] = useState("");
   const [torch, setTorch] = useState<{ on: boolean; track: MediaStreamTrack } | null>(null);
   const [ready, setReady] = useState(false);
@@ -72,7 +75,7 @@ export function DeviceSheet({ request, appTitle, onDone }: {
       const canvas = document.createElement("canvas");
       const tick = async () => {
         if (stopped || doneRef.current) return;
-        if (video.videoWidth) {
+        if (video.videoWidth && !typingRef.current) {
           const scale = Math.min(1, SCAN_SIDE / Math.max(video.videoWidth, video.videoHeight));
           canvas.width = Math.round(video.videoWidth * scale);
           canvas.height = Math.round(video.videoHeight * scale);
@@ -97,7 +100,7 @@ export function DeviceSheet({ request, appTitle, onDone }: {
 
   return (
     <div role="dialog" aria-modal="true" aria-label={`${title} for ${appTitle}`}
-      className="fixed inset-0 z-50 flex flex-col bg-black/95 text-zinc-100">
+      className="fixed inset-0 z-50 flex flex-col bg-black text-zinc-100">
       <div className="flex items-center gap-3 px-4 py-3">
         <span className="flex-1 text-sm font-medium">{title}<span className="text-zinc-500"> · {appTitle}</span></span>
         {torch && (
