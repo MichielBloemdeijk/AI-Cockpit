@@ -317,19 +317,33 @@ class Translator:
         return events
 
 
+# Jarvis's worker instructions, appended to Claude Code's own system prompt from a file (plan 19).
+INSTRUCTIONS_FILE = ".jarvis-instructions.md"
+
+
 def base_options(profile: Path, workspace: Path, *, route: str | None, instructions: str, model: str,
                  server: ToolServer, tools: list[str], thinking: bool = True, scratch: Path | None = None,
                  browser: ToolServer | None = None, claude_code: bool = False, **extra: Any) -> Any:
     """claude_code keeps Claude Code's own system prompt (its way of working through a task) and appends
-    Jarvis's instructions; without it the instructions replace that prompt (plan 19)."""
+    Jarvis's instructions; without it the instructions replace that prompt (plan 19).
+
+    The appended instructions go in a file: an app build's run to about 27,000 characters, and with the
+    tool servers on the same command line that passes Windows' 32,767-character limit, which the CLI
+    reports as "Claude Code not found"."""
     from claude_agent_sdk import ClaudeAgentOptions
     servers = [server] + ([browser] if browser else [])
+    system_prompt: Any = instructions
+    if claude_code:
+        prompt_file = workspace / INSTRUCTIONS_FILE
+        prompt_file.parent.mkdir(parents=True, exist_ok=True)
+        prompt_file.write_text(instructions, encoding="utf-8")
+        system_prompt = {"type": "preset", "preset": "claude_code"}
+        extra["extra_args"] = {**extra.get("extra_args", {}), "append-system-prompt-file": str(prompt_file)}
     return ClaudeAgentOptions(
         tools=tools, allowed_tools=tools + [mcp_tool(item.name, tool) for item in servers for tool in item.tools],
         permission_mode="dontAsk", setting_sources=[], strict_mcp_config=True,
         mcp_servers={item.name: {"type": "stdio", "command": item.command, "args": list(item.args)} for item in servers},
-        system_prompt={"type": "preset", "preset": "claude_code", "append": instructions} if claude_code
-        else instructions, model=model, cwd=str(workspace),
+        system_prompt=system_prompt, model=model, cwd=str(workspace),
         env=runtime_environment(profile, route, scratch),
         thinking={"type": "adaptive", "display": "summarized"} if thinking else None, **extra)
 
