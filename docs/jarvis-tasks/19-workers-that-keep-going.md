@@ -1,6 +1,6 @@
 # Workers that keep going
 
-Status: **approved** 2026-11-22 (owner decisions at the end). Follows
+Status: **built and accepted** 2026-11-22 (see "Built" and "Acceptance"; owner decisions at the end). Follows
 the second acceptance round of [18 Worker access](18-worker-access.md)
 (findings 1-3) and the [vision](../VISION.md): "quietly handles what it can",
 "asks only when necessary", and "modular add-ons that Jarvis builds and
@@ -240,6 +240,49 @@ Stages 1-3 are independent and small; stage 4 builds on 1 (the joined repair).
 Tests: `test_app_changes.py`, `test_worker_context.py`, and additions to
 `test_worker_apps.py`, `test_harness_contract.py`, `test_app_functions.py`,
 `test_live_checks.py`.
+
+## Acceptance (2026-11-22, releases c8de484 to 181c211, all on Claude)
+
+Run on the live Jarvis; the owner allowed answering ask-first questions for
+the test, with the results deleted afterwards.
+
+- *App bug, fixed through `app_change` (task 4eca2d3a): passed.* A test app
+  `countdown` (version 2) crashed with `.dayz`; the worker got `kind: app_bug`,
+  called `app_change`, waited, the builder fixed it in 43 s (version 3), the
+  waker resumed the worker and it answered from the app (84 days). Gap 1 on its
+  own (task fa4bc1bd, version 1 with a date-format bug): the error was recorded
+  and the healer started a repair within a minute; the worker worked around
+  that bug instead of calling `app_change`, which is fine when a workaround
+  exists.
+- *Mail (task f6f04c8d): passed.* One broad search, both receipts read, note in
+  Documents, summary sent in Dutch after approval; it noticed the earlier test
+  mail in the inbox.
+- *Library (task 756fdf32): passed.* No location question (owner profile); it
+  searched, then opened the listing in the browser to check the hours, and
+  created the event after approval; result in Dutch.
+- *Negative case, Steam (task b16d744b): passed.* Searched by sender, read the
+  2018 receipt mail (no price in it), opened its receipt link in the browser
+  (Steam error page) and said plainly what it tried and why no price.
+- Cleanup: the event was deleted by a Jarvis task with `delete_event`, the note
+  and the test app removed; the two summary mails stay for the owner.
+
+Found and fixed during the run:
+
+1. **Orchestrator retry crashed** (`can't compare offset-naive and
+   offset-aware datetimes`): `TaskService._queue_position` sorted a retried
+   task's aware `queue_entered_at` with naive ones from SQLite whenever another
+   task was queued. The failed repair then waited for the owner instead of
+   being retried. Fixed in 24a438a with a regression test.
+2. **App builds couldn't start on Claude** ("Claude Code not found"): with the
+   Claude Code preset the instructions went in `--append-system-prompt`, and
+   `build_app`'s 27,000 characters plus the tool servers passed Windows'
+   32,767-character command-line limit; the SDK reports any spawn
+   `FileNotFoundError` as a missing CLI. Fixed in 181c211: the instructions go
+   in `.jarvis-instructions.md` in the task workspace via
+   `--append-system-prompt-file`.
+
+Not seen yet: a worker saving a fact to `knowledge/` (no task learned one from
+the owner this round).
 
 ## Testing
 
