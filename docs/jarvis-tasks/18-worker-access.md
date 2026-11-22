@@ -1,7 +1,8 @@
 # Worker access: closer to what Claude Code can do
 
 Status: stages 1-6 **built** 2026-11-16 (see "Built"); the acceptance (stage 7)
-is open. Owner answers folded in 2026-11-16 (see "Owner decisions" at the end). Follows [17 Self-debugging](17-self-debugging.md) and the
+**passed** on 2026-11-22 after app repairs Jarvis made itself, with six open
+findings (see "Acceptance, second round"). Owner answers folded in 2026-11-16 (see "Owner decisions" at the end). Follows [17 Self-debugging](17-self-debugging.md) and the
 [vision](../VISION.md): Jarvis should do "anything non-physical that a human
 personal assistant can do", and "security is secondary for a personal project"
 reached only over the owner's Tailscale network.
@@ -368,6 +369,62 @@ is checked at admission); `gpt-6.1-sol` is refused for a ChatGPT account, so
   Needs the owner to reconnect Google, then a rerun.
 - *3. Website (task 06a52100): waiting for the owner.* The worker asked where
   the owner is before searching for the nearest library.
+
+Acceptance, second round (2026-11-22, release 0ba2506, all on Claude; the
+owner reconnected Google first and allowed answering the tasks' questions,
+with the results deleted afterwards).
+
+- *1. Code, Claude (task fee80e31): passed.* `change_core@1`, deployed to the
+  test instance and merged into `jarvis-acceptance/plan18-duration-claude`
+  (d641c92: `taskDuration` helper, its test and the task row, +25/−1). Grep,
+  Read and Bash; it ran the typecheck itself; no `project_*` call. Item 1 now
+  passes on both harnesses.
+- *2. Mail: passed on the third run (task 9a2b1d93).* It searched in Dutch and
+  English, read both receipts with `read_mail`, wrote the note in Documents and
+  asked first before `send_email`. The runs before it:
+  - 33e8de6e failed: `mail-calendar` returned only one-line snippets and had no
+    way to read a whole mail; Gmail in the worker browser isn't signed in. A
+    `build_app` change (41f5f16c, a few minutes) added `read_mail` (version 4).
+  - c73a27cd failed: it searched in English only, missed the Dutch
+    "Transactiebewijs" and told the owner there was no Nintendo receipt.
+- *3. Website: passed on the second run (task 4491896d).* A web search, the
+  ask-first `create_event`, the event created. The run before it (0823f8bf)
+  failed: `create_event` read `/users/me/settings/timezone`, which the granted
+  `calendar.events` scope doesn't allow (403), and the worker told the owner to
+  reconnect Google. A `build_app` repair (74a073c4) fixed it (version 5).
+- Clean: no incidents, no `task.writes.outside` events.
+
+Findings, open (round two):
+
+1. **A worker's failing `app_call` records no app error.** `api/worker_apps.py`
+   runs functions with `trigger="worker"`, which `function_host.run_function`
+   excludes from `record_error` so a repairing worker doesn't start a repair of
+   itself (plan 17). Since plan 18 every task uses that path, so the 403 above
+   started no repair: the healer never saw it. Record errors for worker calls
+   except from a `build_app` task of that same app.
+2. **A worker can't extend or repair an app it uses.** `fix_app` and
+   `build_app` are tools of the orchestrator and the healer only. With a
+   missing function (`read_mail`) or a broken one (`create_event`) the worker
+   gave up and asked the owner; both fixes then took Jarvis minutes once
+   started. Workers need a way to request an app change and continue when it
+   is installed.
+3. **Diagnosis and giving up.** "Reconnect Google" while the scope was granted,
+   and "no receipt in your mail" after one English search. The instructions
+   should say: before concluding something is absent, search by sender and in
+   Dutch and English; before blaming the owner's setup, check `app_status`
+   (granted scopes, recent errors) and treat an app's own bug as Jarvis's.
+4. **Owner facts aren't kept.** Each library run asked where the owner lives
+   (three times). Known owner facts such as the home town belong in the
+   worker's context.
+5. **The browser path isn't exercised by real tasks.** Both website runs used
+   a web search, not the browser, and read different Saturday hours from the
+   same listing ("none" and 10:00–14:00) without opening it. The browser is
+   covered only by the httpbin pilot.
+6. **Cleanup.** `mail-calendar` had no way to delete: a `build_app` change
+   (79f6290d) added an ask-first `delete_event` (version 6), and a task
+   (576242df) deleted the test event. Its Gmail scopes (`gmail.readonly`,
+   `gmail.send`) can't delete mail, so the sent summary stays for the owner to
+   delete; the note in Documents was removed by hand.
 
 ## Owner decisions (2026-11-16)
 
