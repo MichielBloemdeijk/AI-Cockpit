@@ -198,6 +198,7 @@ class Settings(BaseSettings):
     app_check_playwright_dir: str = "../frontend"
     worker_heartbeat_interval_seconds: float = 5.0
     worker_stale_after_seconds: float = 20.0
+    worker_hung_after_seconds: float = 300.0  # a busy worker whose process runs but which writes nothing this long
     worker_lease_ttl_seconds: float = 30.0
     worker_poll_interval_seconds: float = 0.5
     worker_max_busy: int = 8

@@ -26,6 +26,10 @@ os.environ.setdefault("TASK_COMMAND_MODE", "trusted")
 # Tests drive the app runtime's steps directly instead of its background loop.
 os.environ.setdefault("APP_RUNTIME_ENABLED", "false")
 os.environ.setdefault("HEALER_ENABLED", "false")
+# A process a test starts must never open the owner's database by default; tests that start one
+# point it at their own.
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + (
+    Path(tempfile.gettempdir()) / f"cockpit-tests-no-database-{os.getpid()}.db").as_posix()
 # Tests load Android harness scripts by path; they import their shared harness_support module.
 sys.path.append(str(Path(__file__).resolve().parents[2] / "android" / "scripts"))
 

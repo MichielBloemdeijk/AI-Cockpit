@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager, contextmanager
 from contextlib import closing
 import asyncio
+import logging
 import sqlite3
 from collections.abc import AsyncIterator
 import os
@@ -28,6 +29,9 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.services.jarvis.admission_timing import span, record_interval, monotonic_ns
 from app.services.commit_signals import capture_state_committed, live_event_committed, task_feedback_committed
+
+logger = logging.getLogger(__name__)
+SLOW_WRITE_SECONDS = 5.0
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
@@ -146,7 +150,36 @@ def _create_engine(resolved_url: str) -> AsyncEngine:
             if started := connection_record.info.pop("connect_started_ns", None):
                 record_interval("db_connection_open", started)
 
+        _watch_write_lock(engine)
+
     return engine
+
+
+def _watch_write_lock(engine: AsyncEngine) -> None:
+    """Name what waits for, and what holds, SQLite's one write lock too long (plan 21)."""
+    def head(statement: str) -> str:
+        return " ".join(statement.split())[:140]
+
+    @event.listens_for(engine.sync_engine, "before_cursor_execute")
+    def _before(conn, _cursor, _statement, _parameters, _context, _many):
+        conn.info["statement_started_ns"] = monotonic_ns()
+
+    @event.listens_for(engine.sync_engine, "after_cursor_execute")
+    def _after(conn, _cursor, statement, _parameters, _context, _many):
+        now = monotonic_ns()
+        waited = (now - conn.info.pop("statement_started_ns", now)) / 1e9
+        if waited > SLOW_WRITE_SECONDS:
+            logger.warning("A statement took %.1f s: %s", waited, head(statement))
+        if statement.lstrip()[:6].upper() in {"INSERT", "UPDATE", "DELETE"}:
+            conn.info.setdefault("write_held", (now, head(statement)))
+
+    def _released(conn):
+        held = conn.info.pop("write_held", None)
+        if held is not None and (seconds := (monotonic_ns() - held[0]) / 1e9) > SLOW_WRITE_SECONDS:
+            logger.warning("The database write lock was held %.1f s, from: %s", seconds, held[1])
+
+    event.listen(engine.sync_engine, "commit", _released)
+    event.listen(engine.sync_engine, "rollback", _released)
 
 
 def get_session_factory() -> async_sessionmaker[AsyncSession]:

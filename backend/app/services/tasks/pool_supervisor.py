@@ -7,6 +7,7 @@ import logging
 import os
 import socket
 import sys
+import time
 from uuid import uuid4
 
 from app.config import settings
@@ -35,6 +36,8 @@ class TaskPoolSupervisor:
         self.generation: int | None = None
         self.children: dict[str, SupervisedChild] = {}
         self._terminating: set[str] = set()
+        self._lost = asyncio.Event()
+        self.last_error: str | None = None
 
     async def run(self, stop_event: asyncio.Event | None = None) -> None:
         stop = stop_event or asyncio.Event()
@@ -42,52 +45,86 @@ class TaskPoolSupervisor:
         if generation is None:
             raise SupervisorLeaseBusy("Another healthy task-pool supervisor owns the lease")
         self.generation = generation
+        renewal = asyncio.create_task(self._renew_lease(generation, stop), name="task-pool-lease")
+        failures = 0
         try:
             while not stop.is_set():
-                await self._reap_children()
-                if not await self.coordinator.heartbeat_supervisor(self.owner_identity, generation):
+                if self._lost.is_set():
                     raise RuntimeError("Task-pool supervisor lost its generation lease")
-                requested = await self.coordinator.stop_requested_identities(generation)
-                for identity in requested:
-                    child = self.children.get(identity)
-                    if child is not None and identity not in self._terminating:
-                        self._terminating.add(identity)
-                        await self._terminate_process_tree(child)
-                await self.coordinator.reconcile_availability()
-                for child in self.children.values():
-                    if child.process.returncode is not None or child.identity in self._terminating:
-                        continue
-                    worker_id = await self.coordinator.worker_id_for_identity(child.identity)
-                    if worker_id is not None:
-                        await self.coordinator.assign_next(
-                            worker_id, owner_identity=self.owner_identity, generation=generation,
-                        )
-                unregistered_child = False
-                for child in self.children.values():
-                    if (
-                        child.process.returncode is None
-                        and await self.coordinator.worker_id_for_identity(child.identity) is None
-                    ):
-                        unregistered_child = True
-                        break
-                # Read occupancy AFTER registration checks. A child registering
-                # between these awaits must not disappear from both the
-                # unregistered guard and an older occupancy snapshot.
-                snapshot = await self.coordinator.pool_snapshot()
-                if (
-                    snapshot.busy < settings.worker_max_busy
-                    and snapshot.standby + snapshot.starting < settings.worker_standby_count
-                    and not unregistered_child
-                ):
-                    await self._spawn_child(generation)
-                await self.coordinator.confirm_pool_commands()
+                delay = settings.worker_poll_interval_seconds
                 try:
-                    await asyncio.wait_for(stop.wait(), timeout=settings.worker_poll_interval_seconds)
+                    await self._step(generation)
+                    failures = 0
+                except Exception as error:  # noqa: BLE001 - a failed step never costs the running workers
+                    failures += 1
+                    delay = min(10.0, max(delay, 0.5 * 2 ** min(failures, 5)))
+                    if failures in {1, 10}:
+                        logger.exception("Task-pool step failed; workers keep running, retrying")
+                    self.last_error = f"{type(error).__name__}: {str(error)[:300]}"
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=delay)
                 except TimeoutError:
                     pass
         finally:
-            await self._stop_children()
+            renewal.cancel()
+            await asyncio.gather(renewal, return_exceptions=True)
+            await self._stop_children("shutdown" if stop.is_set() else (
+                "another supervisor took over the task pool" if self._lost.is_set()
+                else f"the supervisor stopped ({self.last_error or 'no recorded error'})"))
             await self.coordinator.release_supervisor(self.owner_identity, generation)
+
+    async def _renew_lease(self, generation: int, stop: asyncio.Event) -> None:
+        """Keep the lease in its own loop, so slow assignment can't expire it. Only a newer owner ends it."""
+        interval = max(0.05, settings.supervisor_lease_ttl_seconds / 5)
+        renewed = time.monotonic()
+        while not stop.is_set():
+            try:
+                if not await self.coordinator.heartbeat_supervisor(self.owner_identity, generation):
+                    self._lost.set()
+                    return
+                gap, renewed = time.monotonic() - renewed, time.monotonic()
+                if gap > settings.supervisor_lease_ttl_seconds:
+                    logger.warning("The task-pool lease was renewed late, after %.1f s", gap)
+            except Exception:  # noqa: BLE001 - a busy database is retried; losing the lease is decided above
+                logger.warning("Could not renew the task-pool lease; retrying", exc_info=True)
+            await asyncio.sleep(interval)
+
+    async def _step(self, generation: int) -> None:
+        await self._reap_children()
+        requested = await self.coordinator.stop_requested_identities(generation)
+        for identity in requested:
+            child = self.children.get(identity)
+            if child is not None and identity not in self._terminating:
+                self._terminating.add(identity)
+                await self._terminate_process_tree(child)
+        await self.coordinator.reconcile_availability()
+        for child in self.children.values():
+            if child.process.returncode is not None or child.identity in self._terminating:
+                continue
+            worker_id = await self.coordinator.worker_id_for_identity(child.identity)
+            if worker_id is not None:
+                await self.coordinator.assign_next(
+                    worker_id, owner_identity=self.owner_identity, generation=generation,
+                )
+        unregistered_child = False
+        for child in self.children.values():
+            if (
+                child.process.returncode is None
+                and await self.coordinator.worker_id_for_identity(child.identity) is None
+            ):
+                unregistered_child = True
+                break
+        # Read occupancy AFTER registration checks. A child registering
+        # between these awaits must not disappear from both the
+        # unregistered guard and an older occupancy snapshot.
+        snapshot = await self.coordinator.pool_snapshot()
+        if (
+            snapshot.busy < settings.worker_max_busy
+            and snapshot.standby + snapshot.starting < settings.worker_standby_count
+            and not unregistered_child
+        ):
+            await self._spawn_child(generation)
+        await self.coordinator.confirm_pool_commands()
 
     async def _spawn_child(self, generation: int) -> None:
         identity = f"{socket.gethostname()}:{uuid4()}"
@@ -128,7 +165,7 @@ class TaskPoolSupervisor:
             )
         logger.info("Task worker child %s exited with %s", child.identity, return_code)
 
-    async def _stop_children(self) -> None:
+    async def _stop_children(self, cause: str) -> None:
         children = list(self.children.values())
         for child in children:
             if child.process.returncode is None:
@@ -142,6 +179,7 @@ class TaskPoolSupervisor:
                     worker_id,
                     process_identity=child.identity,
                     exit_code=child.process.returncode,
+                    cause=cause,
                 )
         self.children.clear()
         self._terminating.clear()

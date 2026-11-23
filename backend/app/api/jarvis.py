@@ -527,6 +527,6 @@ async def close_live_session(
     generation: int = Query(gt=0),
 ) -> None:
     try:
-        await jarvis_coordinator.close_session(session_id, generation=generation)
+        await jarvis_coordinator.close_session(session_id, generation=generation, reason="client_requested")
     except ValueError as exc:
         raise _http_error(exc) from exc

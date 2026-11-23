@@ -53,7 +53,7 @@ async def test_child_registration_race_cannot_spawn_an_extra_standby(monkeypatch
     async def spawn(generation):
         spawns.append(generation)
 
-    async def stop_children():
+    async def stop_children(cause):
         supervisor.children.clear()
 
     monkeypatch.setattr(supervisor, "_spawn_child", spawn)

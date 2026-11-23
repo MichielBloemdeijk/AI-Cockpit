@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from app.db.tables import AssistantPromise, LiveSession, Task, TaskPresentation
 from app.services.tasks.vocabulary import WAITING_TO_RUN_STATUSES, TaskStatus
+from app.services.jarvis.append_limit import fit_lines
 from app.services.jarvis.task_updates import TERMINAL_WORDS
 from app.services.orchestration.visibility import live_context_visible, visible_attention
 from app.services.updates.presentations import task_presentation_service
@@ -23,6 +24,7 @@ RECENTLY_TOLD = timedelta(hours=12)
 RECENTLY_TOLD_LIMIT = 5
 FOLLOW_UP_WINDOW = timedelta(hours=1)
 RESULT_SUMMARY_LIMIT = 500
+BRIEF_TOKENS = 400  # leaves room for the wrapper an append adds
 
 
 def utc(value: datetime | None) -> datetime | None:
@@ -147,21 +149,29 @@ async def render(db, *, session_id: str, now: datetime | None = None) -> dict:
     checking = [row for row in (await db.execute(select(TaskPresentation).where(TaskPresentation.state == "pending",
         TaskPresentation.candidate_type == "question", ~visible_attention()))).scalars().all() if row.id not in listed]
     lines = ["JARVIS NOTES - your own memory of what the user is waiting for. Facts, not a script."]
+    waiting = [waiting_line(row, now, session_start, statuses.get(row.task_id)) for row in pending]
+    open_questions = [open_question_line(row) for row in checking]
     lines.append("Waiting for the user:")
-    lines += ([waiting_line(row, now, session_start, statuses.get(row.task_id)) for row in pending]
-        + [open_question_line(row) for row in checking]) or ["- Nothing."]
+    lines += waiting + open_questions or ["- Nothing."]
     follow_ups = list((await db.execute(select(Task).where(Task.origin_surface == "orchestration",
         Task.status.in_(sorted(WAITING_TO_RUN_STATUSES | {TaskStatus.running})), Task.created_at >= now - FOLLOW_UP_WINDOW)
         .order_by(Task.created_at))).scalars().all())
-    if follow_ups:
-        lines.append("Started in the background on the user's behalf (mention briefly when relevant, e.g. after a failure):")
-        lines += [f'- "{clean(t.goal, 120)}" ({t.status})' for t in follow_ups]
-    if promises:
-        lines.append("You promised:")
-        lines += [f'- "{clean(p.text)}" ({ago(utc(p.created_at), now)}). Keep it when the moment comes.' for p in promises]
-    if raised or told:
-        lines.append("Already told them (do not bring it up again unless they ask):")
-        lines += [told_line(row, now) for row in raised + told]
+    started = ("Started in the background on the user's behalf (mention briefly when relevant, e.g. after a failure):",
+        [f'- "{clean(t.goal, 120)}" ({t.status})' for t in follow_ups])
+    promised = ("You promised:",
+        [f'- "{clean(p.text)}" ({ago(utc(p.created_at), now)}). Keep it when the moment comes.' for p in promises])
+    already_told = ("Already told them (do not bring it up again unless they ask):",
+        [told_line(row, now) for row in raised + told])
+    for heading, items in (started, promised, already_told):
+        if items:
+            lines += [heading, *items]
+    # What a running call is sent: questions and asked-for outcomes first, then the newest (plan 21).
+    ranked = sorted(zip(pending, waiting), key=lambda pair: (
+        pair[0].candidate_type not in {"question", "reminder"},
+        ((pair[0].required_facts_json or {}).get("notification") or {}).get("intent") != "requested",
+        -(utc(pair[0].created_at) or now).timestamp()))
+    current = [line for _, line in ranked] + open_questions or ["- Nothing."]
+    brief = fit_lines([(lines[0] + "\nWaiting for the user:", current), promised, started, already_told], BRIEF_TOKENS)
     signature = sha256(json.dumps({
         "pending": [(r.id, r.source_task_event_id, ((r.required_facts_json or {}).get("notification") or {}).get("intent"),
             ((r.required_facts_json or {}).get("communication_assessment") or {}).get("classification"),
@@ -169,4 +179,4 @@ async def render(db, *, session_id: str, now: datetime | None = None) -> dict:
         "promises": [(p.id, p.status) for p in promises], "told": [r.id for r in raised + told],
         "checking": [r.id for r in checking], "statuses": sorted(statuses.items()),
         "follow_ups": [(t.id, t.status) for t in follow_ups]}).encode()).hexdigest()[:16]
-    return {"text": "\n".join(lines), "signature": signature}
+    return {"text": "\n".join(lines), "brief": brief, "signature": signature}

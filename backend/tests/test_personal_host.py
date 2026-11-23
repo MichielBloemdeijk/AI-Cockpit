@@ -327,7 +327,7 @@ def test_a_release_keeps_its_own_code_but_uses_the_home_checkouts_data_and_env(t
     script = ("import json; from app.config import settings; print(json.dumps({'db': str(settings.database_path), "
               "'alembic': str(settings.alembic_config_path), 'notes': str(settings.knowledge_notes_path), "
               "'model': settings.task_agent_model}))")
-    environment = {key: value for key, value in os.environ.items() if key != "AI_COCKPIT_ENV_FILE"}
+    environment = {key: value for key, value in os.environ.items() if key not in {"AI_COCKPIT_ENV_FILE", "DATABASE_URL"}}
     output = subprocess.check_output([sys.executable, "-c", script], text=True,
                                      env=environment | {"AI_COCKPIT_HOME": str(tmp_path)}, cwd=Path(__file__).parents[1])
     paths = json.loads(output)

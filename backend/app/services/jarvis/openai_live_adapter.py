@@ -19,6 +19,7 @@ import certifi
 import httpx
 
 from app.config import settings
+from app.services.jarvis.append_limit import fit_append
 from app.services.jarvis.tool_catalog import get_jarvis_tool_definitions
 from app.services.jarvis.model_diagnostics import LiveModelDiagnostics, tool_metadata
 from app.services.jarvis.traffic import LiveTrafficObserver
@@ -113,6 +114,7 @@ class _LiveSession:
     handled_calls: set[tuple[str, str, str]] = field(default_factory=set)
     tool_tasks: set[asyncio.Task[None]] = field(default_factory=set)
     pending_commentary: dict[str, tuple[str, tuple[str, ...], str]] = field(default_factory=dict)
+    close_reason: str | None = None
     user_fragments: list[_TranscriptFragment] = field(default_factory=list)
     assistant_fragments: list[_TranscriptFragment] = field(default_factory=list)
     user_segments: list[_TranscriptSegment] = field(default_factory=list)
@@ -182,6 +184,8 @@ class _ConnectionTrace:
 _TRANSCRIPT_GAP_SECONDS = 0.75
 _TRANSCRIPT_TIMELINE_GAP_MS = 750
 _DELEGATION_MATCH_WINDOW_MS = 2_500
+# Client event ids of updates Jarvis appends on its own; one being refused never ends the call.
+OWN_UPDATE_IDS = ("jarvis-live-update:", "jarvis-live-attention-context:", "client-result:", "client-error:")
 
 
 class OpenAILiveAdapter:
@@ -489,6 +493,28 @@ class OpenAILiveAdapter:
         await self._send_notes_update(provider_session, request_id=request_id, facts=facts,
             notes=context["assistant_notes"])
 
+    async def _own_update_rejected(self, provider_session: _LiveSession, error: Any) -> bool:
+        """One of Jarvis's own updates was malformed or too long: the call is fine, so only that update is dropped."""
+        if not isinstance(error, dict) or error.get("type") != "invalid_request_error":
+            return False
+        client_event_id = str(error.get("client_event_id") or "")
+        pending = provider_session.pending_commentary.pop(client_event_id, None)
+        if pending is None and not client_event_id.startswith(OWN_UPDATE_IDS):
+            return False
+        from app.services import incidents
+        kind = client_event_id.split(":", 1)[0]
+        await incidents.record("live_update_rejected", "openai_live", (
+            f"OpenAI rejected a {kind} update: {str(error.get('message') or error.get('code'))[:200]}"),
+            key=f"{kind}:{error.get('code')}:{error.get('param')}", severity="high",
+            evidence={"session_id": provider_session.session_id, "generation": provider_session.generation,
+                      "update": kind, **{name: error.get(name) for name in ("code", "message", "param")}})
+        if pending is not None:
+            request_id, presentation_ids, _ = pending
+            await self._emit(provider_session, "assistant_update_submitted", {
+                "request_id": request_id, "presentation_ids": list(presentation_ids), "response_kind": "task_update",
+                "submission_ack": "rejected"}, event_id=f"live-update-rejected:{client_event_id}")
+        return True
+
     async def _send_notes_update(self, provider_session: _LiveSession, *, request_id: str,
                                  facts: tuple[dict[str, Any], ...], notes: dict[str, Any]) -> None:
         """Requested outcomes as spoken-update commentary; everything else as refreshed notes."""
@@ -506,7 +532,7 @@ class OpenAILiveAdapter:
         if notes.get("signature") != provider_session.notes_signature:
             verified = json.dumps({"assistant_notes": notes.get("signature"), "presentation_ids": quiet_ids},
                 separators=(",", ":"))
-            appends.append(("session.thinking.append", "(Private context, not a message to respond to.)\n" + notes["text"],
+            appends.append(("session.thinking.append", "(Private context, not a message to respond to.)\n" + str(notes.get("brief") or notes["text"]),
                 tuple(quiet_ids), verified))
             provider_session.notes_signature = str(notes.get("signature") or "")
         if not appends:
@@ -672,7 +698,9 @@ class OpenAILiveAdapter:
             provider_session.final_usage = usage if isinstance(usage, dict) else None
             if provider_session.final_usage is not None:
                 await self._emit(provider_session, "usage", {"usage": provider_session.final_usage})
-            await self._emit(provider_session, "disconnected", {"reason": "session_closed"})
+            # Closed by Jarvis (and why), or by the provider on its own.
+            await self._emit(provider_session, "disconnected", {"reason": "session_closed",
+                "closed_by": provider_session.close_reason or "provider"})
             # The close waiter may cancel the sideband receiver. Release it
             # only after the coordinator has committed the disconnected state.
             provider_session.closed.set()
@@ -715,6 +743,8 @@ class OpenAILiveAdapter:
                     "delegation": {"type": "responses", "responses": {"service_tier": "default"}}}})
                 await self._emit(provider_session, "delegation_tier_fallback", {
                     "requested_tier": "priority", "fallback_tier": "default", "reason": error["code"]})
+                return
+            if await self._own_update_rejected(provider_session, error):
                 return
             await self._emit(provider_session, "provider_error", {"error": outer.get("error")})
             return
@@ -1210,6 +1240,7 @@ class OpenAILiveAdapter:
             # rejection must not strand its socket or background work after
             # close() has removed the session from the adapter's registry.
             provider_session.closing = True
+            provider_session.close_reason = reason
             task = provider_session.receiver_task
             if provider_session.started and not provider_session.closed.is_set():
                 try:
@@ -1277,6 +1308,8 @@ class OpenAILiveAdapter:
                                        generation=provider_session.generation, payload=payload)
         if provider_session.closing:
             raise ValueError("GPT-Live session is closing")
+        if payload.get("type") in {"session.thinking.append", "session.commentary.append"}:
+            payload = {**payload, "content": fit_append(str(payload.get("content") or ""))}
         await provider_session.socket.send(json.dumps(payload, separators=(",", ":"), ensure_ascii=False))
         provider_session.last_activity_monotonic = time.monotonic()
 

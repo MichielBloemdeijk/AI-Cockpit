@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import socket
-from typing import cast
+from typing import Any, cast
 from uuid import uuid4
 
 from sqlalchemy import CursorResult, case, delete, func, select, update
@@ -435,8 +435,11 @@ class WorkerCoordinator:
         *,
         now: datetime | None = None,
     ) -> bool:
-        timestamp = now or utc_now()
         async with session_scope() as session:
+            # Wait for the write lock first: a time taken before a long wait is a lease that expired on arrival.
+            await session.execute(update(TaskSupervisorLease).where(
+                TaskSupervisorLease.lease_key == "task-pool").values(generation=TaskSupervisorLease.generation))
+            timestamp = now or utc_now()
             result = cast(CursorResult, await session.execute(
                 update(TaskSupervisorLease)
                 .where(
@@ -661,10 +664,14 @@ class WorkerCoordinator:
         process_identity: str,
         exit_code: int | None,
         now: datetime | None = None,
+        cause: str | None = None,
     ) -> tuple[str, ...]:
-        """Reconcile a directly observed child exit after its process tree stopped."""
+        """Reconcile a directly observed child exit after its process tree stopped.
+
+        `cause` is why the supervisor stopped it; None is a death of its own, and "shutdown" an intended stop."""
         timestamp = now or utc_now()
         recovered: list[str] = []
+        died: list[dict[str, Any]] = []
         snapshots = await self._snapshots_at_worker_exit(worker_id)
         file_write_proofs = await self._file_write_proofs_at_worker_exit(worker_id)
         async with session_scope() as session:
@@ -704,6 +711,8 @@ class WorkerCoordinator:
                 if attempt.active_operation:
                     operation = await session.get(TaskOperation, attempt.active_operation)
                 await lifecycle.end_attempt(session, attempt, reason="worker_exit", now=timestamp)
+                died.append({"task": task.id, "attempt": attempt.attempt_number, "exit_code": exit_code,
+                             "cause": cause or "the worker process ended on its own"})
                 metadata = dict(attempt.recovery_metadata_json or {})
                 consecutive = int(metadata.get("consecutive_crashes", 0) or 0)
                 if operation is not None and operation.state == "started":
@@ -811,6 +820,12 @@ class WorkerCoordinator:
             )
         from app.services.runtime_auth_routes import release_stopped_owner
         await release_stopped_owner(owner_kind="worker", owner_id=worker_id)
+        if cause != "shutdown":
+            from app.services import incidents
+            for evidence in died:
+                await incidents.record("worker_died", "tasks", (
+                    f"The worker of task {evidence['task'][:8]} stopped mid-run: {evidence['cause'][:300]}"),
+                    key=evidence["task"], severity="high", evidence=evidence)
         return tuple(recovered)
 
     async def reconcile_availability(self, *, now: datetime | None = None) -> tuple[int, int]:
@@ -853,6 +868,7 @@ class WorkerCoordinator:
         interrupted = 0
         changed = 0
         async with session_scope() as session:
+            supervisor_row = await session.get(TaskSupervisorLease, "task-pool")
             workers = list((await session.execute(
                 select(WorkerInstance)
                 .where(
@@ -863,7 +879,7 @@ class WorkerCoordinator:
             )).scalars().all())
             live = [worker for worker in workers if _aware(worker.heartbeat_at) >= cutoff]
             for worker in workers:
-                if worker not in live:
+                if worker not in live and not self._slow_not_gone(worker, supervisor_row, timestamp):
                     interrupted += len(await self._reconcile_stale_worker(
                         session,
                         worker,
@@ -878,6 +894,17 @@ class WorkerCoordinator:
             else:
                 changed = len(await self._hold_queued_tasks(session, timestamp=timestamp))
         return interrupted, changed
+
+    @staticmethod
+    def _slow_not_gone(worker: WorkerInstance, supervisor: TaskSupervisorLease | None, now: datetime) -> bool:
+        """A supervised worker whose process still runs is late (a busy database), not stale, for a while."""
+        metadata = worker.metadata_json or {}
+        pid, stamp = metadata.get("pid"), metadata.get("process_creation_stamp")
+        return bool(
+            os.name == "nt" and metadata.get("supervised") and worker.state == "busy"
+            and supervisor is not None and worker.supervisor_generation == supervisor.generation
+            and now - _aware(worker.heartbeat_at) < timedelta(seconds=settings.worker_hung_after_seconds)
+            and isinstance(pid, int) and isinstance(stamp, int) and process_has_exited(pid, stamp) is False)
 
     async def claim_next(
         self, worker_id: str, *, now: datetime | None = None,
@@ -1188,9 +1215,12 @@ class WorkerCoordinator:
         claim_token: str | None = None,
         now: datetime | None = None,
     ) -> bool:
-        timestamp = now or utc_now()
-        lease_expiry = timestamp + timedelta(seconds=settings.worker_lease_ttl_seconds)
         async with session_scope() as session:
+            # As for the supervisor's lease: the time counts from holding the write lock.
+            await session.execute(update(WorkerInstance).where(WorkerInstance.id == worker_id).values(
+                heartbeat_at=WorkerInstance.heartbeat_at))
+            timestamp = now or utc_now()
+            lease_expiry = timestamp + timedelta(seconds=settings.worker_lease_ttl_seconds)
             supervisor = await session.get(TaskSupervisorLease, "task-pool")
             attempt_generation = (await session.execute(
                 select(TaskAttempt.supervisor_generation).where(TaskAttempt.id == attempt_id)

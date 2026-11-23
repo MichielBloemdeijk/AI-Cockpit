@@ -53,6 +53,10 @@ def classify(kind: str, count: int, evidence: dict) -> str:
         return "waiting"
     if kind == "worker_wrote_outside":
         return "owned"  # a record of what a task did, shown with that task; nothing to fix
+    if kind == "worker_died":
+        return "code" if count > 1 else "transient"  # once: the orchestrator retries it; the same task again: ours
+    if kind == "response_lost" and evidence.get("error_type") == "invalid_request_error":
+        return "code"  # a request of Jarvis's own was refused: a retry can't help
     if kind in {"response_lost", "typed_turn_failed"} and count < TRANSIENT_REPEATS:
         text = f"{evidence.get('error') or ''} {evidence.get('reason') or ''}"
         if kind == "response_lost" or any(marker in text for marker in _TRANSIENT):

@@ -1223,7 +1223,12 @@ class JarvisCoordinator:
 
     async def _record_lost_response(self, session_id: str, generation: int, event: VoiceProviderEvent) -> None:
         """A session that ends with a response in flight loses it; the watchdog records its own closes."""
-        reason = str(event.payload.get("reason") or event.payload.get("error") or event.kind)
+        error = event.payload.get("error")
+        if isinstance(error, dict):
+            # Without the request's own ids, so repeats of one error count as one incident.
+            reason = ": ".join(str(error.get(name)) for name in ("type", "code", "message") if error.get(name))
+        else:
+            reason = str(event.payload.get("reason") or error or event.kind)
         gate = self._response_gates.get((session_id, generation))
         if gate is None or reason in {"response_watchdog_timeout", "explicit_fresh_start", "superseded",
                                                            "shell_requested", "developer_immediate", "wake_gate_timeout"}:
@@ -1235,6 +1240,7 @@ class JarvisCoordinator:
             evidence = {"session_id": session_id, "generation": generation, "request_id": attempt.request_id,
                         "response_id": attempt.provider_response_id, "state": attempt.state, "reason": reason,
                         "last_event": attempt.last_event_kind, "last_tool": attempt.tool_name,
+                        "error_type": error.get("type") if isinstance(error, dict) else None,
                         "response_seconds": round(time.monotonic() - attempt.started_monotonic, 1)}
         from app.services import incidents
         await incidents.record("response_lost", "jarvis_coordinator", (

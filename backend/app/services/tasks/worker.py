@@ -24,6 +24,10 @@ from app.services.tasks.worker_coordinator import ClaimedTask, WorkerCoordinator
 logger = logging.getLogger(__name__)
 
 
+def _locked(exc: OperationalError) -> bool:
+    return "database is locked" in str(exc).casefold()
+
+
 @dataclass(frozen=True, slots=True)
 class WorkerRunResult:
     task_id: str | None
@@ -90,7 +94,7 @@ class TaskWorker:
                 try:
                     result = await self.run_once()
                 except OperationalError as exc:
-                    if "database is locked" not in str(exc).casefold():
+                    if not _locked(exc):
                         raise
                     logger.warning("Task worker is waiting for the SQLite write lock")
                     try:
@@ -116,7 +120,14 @@ class TaskWorker:
         stop = stop_event or asyncio.Event()
         try:
             while not stop.is_set():
-                result = await self.run_once()
+                try:
+                    result = await self.run_once()
+                except OperationalError as exc:
+                    if not _locked(exc):
+                        raise
+                    logger.warning("Standby worker is waiting for the SQLite write lock")
+                    await asyncio.sleep(settings.worker_poll_interval_seconds)
+                    continue
                 if result.task_id is not None:
                     if self.externally_supervised:
                         await self.coordinator.retire(self.worker_id)
@@ -136,7 +147,15 @@ class TaskWorker:
     async def _execute_claim(self, claim: ClaimedTask) -> WorkerRunResult:
         assert self.worker_id is not None
         self._release_writers_stopped = True
-        permitted, resource_changes = await self.coordinator.verify_reacquired_targets(claim)
+        while True:
+            try:
+                permitted, resource_changes = await self.coordinator.verify_reacquired_targets(claim)
+                break
+            except OperationalError as exc:
+                if not _locked(exc):
+                    raise
+                logger.warning("Task worker is waiting for the database before it starts")
+                await asyncio.sleep(settings.worker_poll_interval_seconds)
         if not permitted:
             await self.coordinator.release_claim(
                 self.worker_id,
@@ -177,11 +196,17 @@ class TaskWorker:
                 )
                 if done:
                     break
-                renewed = await self.coordinator.renew_claim(
-                    self.worker_id,
-                    claim.attempt_id,
-                    claim_token=claim.claim_token,
-                )
+                try:
+                    renewed = await self.coordinator.renew_claim(
+                        self.worker_id,
+                        claim.attempt_id,
+                        claim_token=claim.claim_token,
+                    )
+                except OperationalError as exc:
+                    if not _locked(exc):
+                        raise
+                    logger.warning("Task worker could not renew its claim: the database is busy; retrying")
+                    continue
                 if not renewed:
                     # Publication or an answer may commit before the runtime
                     # finishes draining/closing. A closed committed attempt
@@ -212,10 +237,15 @@ class TaskWorker:
                     execution.cancel()
                     await asyncio.gather(execution, return_exceptions=True)
                     return WorkerRunResult(task_id=claim.task_id, status="lost_claim")
-                command = await task_service.pending_control(
-                    claim.task_id,
-                    attempt_id=claim.attempt_id,
-                )
+                try:
+                    command = await task_service.pending_control(
+                        claim.task_id,
+                        attempt_id=claim.attempt_id,
+                    )
+                except OperationalError as exc:
+                    if not _locked(exc):
+                        raise
+                    continue
                 if command is not None and command.state == "stop_requested":
                     if self.externally_supervised:
                         self._release_writers_stopped = False

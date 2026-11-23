@@ -1,0 +1,319 @@
+# Reliable large builds
+
+Status: **approved** 2026-11-24 (owner decisions at the end). Follows
+plans 19 and 20 and the [vision](../VISION.md): "always available, quick and
+needs no maintenance", "asks only when necessary" and "modular add-ons that
+Jarvis builds and maintains".
+
+## Goal
+
+The owner asks once, by voice, for an app described in a document. The call
+stays up, the build survives whatever else Jarvis is doing, the result is
+checked against the whole document, and the owner hears the outcome without
+asking.
+
+## What happened (2026-11-23, UTC; local is one hour later)
+
+| Time | Event |
+|---|---|
+| 22:16-22:18 | Barcode scanner asked for, briefed, built and installed in 42 s of work. Two calls dropped |
+| 22:26-22:27 | The owner pastes the guide's path twice. Jarvis asks what to do with it, then says it can't read it and asks for an upload |
+| 22:27 | The owner says Jarvis should be able to open a pasted "URL". Jarvis starts a core change for web pages; the local file stays unreadable |
+| 22:29 | The food tracker is briefed. "The agent can read it" goes to `continue_task`, which refuses: the task is still being briefed. Call drops |
+| 22:32:58 | "Start building the app": the build starts |
+| 22:33:57 | Both workers stopped at once; the core change was running the full test suite. Both retried |
+| 22:35:30 | Both stopped again in the same way. No further retry, no message to the owner, no incident |
+| 22:42 | The owner asks. Jarvis can only say "the worker stopped before a safe point" |
+| 22:43-22:48 | Restarted by the owner; built in 5 min 22 s and installed |
+| Core change | Still interrupted; its unfinished code is in its task workspace |
+
+## Findings
+
+**Proven** means seen in the logs, database or code. **Likely** fits the
+evidence but has another possible cause.
+
+### A. Calls drop
+
+1. **Proven: notes over 500 tokens.** Five `provider_error` events (22:16:52,
+   22:18:01, 22:28:01, 22:29:57, 22:33:12): "Context append text must not exceed
+   500 tokens". `notes.render` has no total cap and
+   `openai_live_adapter.py` sends it whole on any change.
+2. **Proven: one rejected update ends the call.** `provider_error` sets the
+   session to `disconnected` (`coordinator.py`). The phone then stops listening
+   for "Hey Jarvis" until it is rearmed (reported by the diagnosis session).
+3. **Proven: self-healing misses it.** The incident key holds the unique
+   `client_event_id`, so five drops are five first-time "transient" incidents;
+   `healer.classify` needs three of the same.
+4. **Unexplained:** closes at 22:15:24 and 22:23:34. Who closed a call is not
+   stored.
+
+### B. Workers die together
+
+1. **Proven: losing the supervisor lease kills every worker.** Any exception in
+   `TaskPoolSupervisor.run` reaches `finally: _stop_children()`. First time:
+   "Supervisor assignment authority is stale". Second: "database is locked" on
+   a worker heartbeat update.
+2. **Proven: no other supervisor took over.** Generations went 78, 79, 80 in
+   one process. The first error therefore fits a lease (15 s) that expired
+   between its heartbeat and the assignment.
+3. **Not supported: load alone** (checked 2026-11-24, see "Built"). Both times the full suite ran (8 test processes on a
+   16-thread machine, no lower priority) while the phone wrote to the same
+   database. What held the lock for 30 s (`busy_timeout`) is not recorded.
+4. **Proven: the phone writes once per event.** `JarvisEventStream.kt` calls
+   `updateDevice` for every stream event: 5,325 `PATCH` requests in about
+   35 minutes, each a write to the core database.
+5. **Proven: no checkpoint, no word.** The build had one recovery decision; the
+   second death had none, no presentation, no notification and no incident.
+   Why the second got none is not established.
+
+### C. From request to build
+
+1. **Proven: Jarvis can't read a local file.** Workers can (plan 18); the
+   conversation has no tool for it and didn't offer a worker.
+2. **Proven: the request was misread.** The owner meant the pasted path; the
+   core change reads public web pages only.
+3. **Proven: the brief adds a round.** The owner had said "build the app from
+   this document"; the build still waited 3 min 41 s for "go".
+   A correction during briefing is refused instead of changing the brief.
+4. **Proven: "I've drafted the app"** was said when only a brief existed.
+5. **Proven: overheard video was taken as the owner's words** for minutes and
+   stored in the conversation.
+
+### D. The food tracker itself
+
+The import function, run in memory on the real file, took 0.9 s: 608 foods,
+all 2,310 entries, 4 meals. The earlier worry about loading large data was
+wrong. Nothing is imported in the installed app yet (no records, files or runs).
+
+| Guide | Result |
+|---|---|
+| Today screen, quick add, recents, meals, undo, barcode cache | Built, checked with fixtures only |
+| Offline NEVO search | **Empty until the owner downloads and imports a file.** The report says it "couldn't access NEVO"; the build made no attempt, and RIVM's page answers |
+| Backup and export | **Incomplete:** the latest 200 entries of 2,310 |
+| Per-100 g or per-100 mL basis | **Lost on import:** every food becomes per 100 g, though 118 entries are in ml |
+| Open Food Facts | Never called by the build; the endpoint answers |
+| Screenshots, required by the builder's own step 3 | Never opened |
+| Seed recents from Virtuagym | A button the owner has to find, and a file to pick |
+
+### E. Missing capabilities
+
+1. **Records can't be paged or filtered by range.** `query_records` has equality
+   only and at most 200 rows, although plan 13 promises ranges. This caused the
+   incomplete backup and will limit any history, trend or chart.
+2. **A builder can't deliver data with an app.** It may read the owner's files
+   but has no step to load them after installing.
+3. **A builder stops at install.** It never runs the installed app, so no real
+   lookup, import or photo is tried.
+4. **No requirement check.** Nothing compares the result with the document;
+   gaps appear only in the report's small print.
+5. **Jarvis can't explain a dead worker.** `get_task` returns "no_checkpoint";
+   the supervisor's error is only in the log.
+
+## Workstreams
+
+### 1. Calls that stay up (A)
+
+1. Cap what is appended: at most 400 estimated tokens per append, newest and
+   asked-about tasks first, "and N more" for the rest, which Jarvis looks up.
+   Applies to notes and to spoken announcements.
+2. A rejected client update (`invalid_request_error` with one of our
+   `jarvis-live-update` ids) releases its reservation, records one incident and
+   leaves the call open. Authentication, session and transport errors still end it.
+3. Incident keys use the error code and message without ids. A rejected
+   request of our own is classified `code` at once, not `transient`.
+4. Store who closed a call and why on every close path.
+5. The phone returns to "Hey Jarvis" after a failed call.
+
+### 2. Workers that survive (B)
+
+1. A lost lease or locked database no longer kills workers. The supervisor
+   stops assigning, retries with back-off and takes its lease back under the
+   same identity; it stops workers only when another live owner holds a newer
+   generation, or on shutdown. The fence checks on every worker write stay.
+2. Renew the lease in its own small loop, apart from assignment and spawning,
+   so slow assignment can't expire it. Record the time between renewals.
+3. Run worker commands below normal priority, and `change_core` test runs with
+   four test processes; say so in its instructions.
+4. The phone sends its cursor at most every five seconds and on lock changes
+   (latest wins).
+5. Log the statement and duration of any write that waits over five seconds, so
+   a lock's holder can be named.
+6. A worker death records an incident with the supervisor's error, and two
+   deaths of one task within ten minutes count as Jarvis's fault: the healer
+   investigates instead of a blind retry.
+7. Interrupted runs: one automatic retry after the pool is healthy for 30 s; if
+   that fails too, the owner is told in one line, with the cause.
+
+### 3. Request to build in one go (C)
+
+1. A `read_file` tool for Jarvis: text files under the owner's folders, with
+   the worker deny list; returns the start and outline, and passes the path to
+   the builder. A pasted path is something to read, never a reason to ask for
+   an upload.
+2. When the request already says to build and names its specification, the
+   build starts at once; a brief opens only when an answer would change the
+   build. `continue_task` on a briefing task edits the brief.
+3. "Started", "briefed" and "installed" come from the tool result's state.
+4. Speech that isn't addressed to Jarvis: first measure how often it happens
+   with the existing observer records, then decide. No guess here.
+
+### 4. The app platform (E)
+
+1. `data.query` gets ranges (`gte`, `gt`, `lte`, `lt`) and a cursor for paging;
+   at most 200 rows per page stays. The SDK adds `data.all(collection, options)`
+   that pages. Functions get the same. Builder instructions and plan 13 follow.
+2. A package may carry `seed` steps: files the builder copied from the owner's
+   folders and a function to run once after install, with its result in the
+   build report. Runs once per app, never on an update, and only into empty
+   collections.
+3. After installing, the builder runs the app for real: each read-only function
+   on real input and the main flow on a copy of the app's data, and fixes what
+   fails before reporting.
+
+### 5. Builds checked against their document (D, E)
+
+1. For a build from a document, the builder first writes a numbered requirement
+   list into the workspace, and the report gives each as done, partly or not
+   done with its evidence. "Couldn't" needs the attempt that failed.
+2. A fresh reviewer pass (a subagent without the builder's context) compares the
+   installed app with the document and the screenshots; the builder fixes its
+   findings once. `app_check` requires that the screenshots were opened.
+3. Builds from a document use the large tier (workstream 8); small builds stay
+   on the normal one.
+
+### 7. Plan first, then build (owner's request, 2026-11-24)
+
+1. **A planning workflow, `plan_app@1`.** For a complicated app Jarvis first makes
+   the planning document with the owner: it researches, reads the owner's files,
+   asks only what changes the design, and publishes a text page with numbered
+   requirements, data sources, screens, open questions and what the platform
+   can't do. The owner changes it by voice or on the page, like any page.
+2. **The document is the build's input.** "Build it" starts `build_app` from that
+   page's current revision; its numbered requirements are the list of 5.1, and
+   the page shows each one's status and evidence. A later change updates the
+   document first, so it stays the description of the app.
+3. A small app skips this. Jarvis decides by size, says so in one line, and the
+   owner can ask for a plan either way.
+
+### 8. The model follows the work (owner's request, 2026-11-24)
+
+1. Tiers in one table, used by every dispatch: **large** (planning, builds from a
+   document, core changes, reviews): Opus 5.5 at medium, high for core changes
+   and repairs; **normal** (other builds and tasks): Sonnet 5.5 at medium;
+   **small** (lookups, simple edits): Haiku 5.5. Haiku 5.5 and Codex's
+   equivalents join the execution allowlist. The small tier doesn't get
+   workflows until it has passed a pilot.
+2. Jarvis picks the tier when it starts a task (a parameter on its task and build
+   tools) and may raise a failed run one tier, not more. Other models can't be
+   named from a conversation.
+3. The owner can say "use Opus for this", or change a tier's model and effort by
+   voice or in Settings; the change is stored and shown there. The allowlist
+   stays the limit on what can be chosen.
+4. The task page shows model, effort and usage, so the choice can be judged.
+   Opus uses the subscription faster: when the quota window is nearly spent, a
+   large task waits or asks instead of silently dropping a tier.
+
+### 6. Repair the food tracker, through Jarvis
+
+After workstreams 4 and 5, one `build_app` change given only the outcome wanted:
+complete backup, g and ml basis, NEVO included, Virtuagym data loaded, checked
+against the guide. This is also the acceptance test below. Until then the
+current version works for daily logging; import the diary after the ml fix.
+
+## Stages
+
+| Stage | What | Size | Phone update |
+|---|---|---|---|
+| 1 | 1.1-1.4: calls stay up | small-medium | no |
+| 2 | 2.1, 2.2, 2.5, 2.6: workers survive, causes recorded | medium | no |
+| 3 | 2.3, 2.4, 2.7, 1.5: load, retries, phone | medium | yes |
+| 4 | 3.1-3.3: request to build | medium | no |
+| 5 | 4.1-4.3: ranges and paging, seeding, real runs | medium-large | no |
+| 6 | 5.1-5.3: requirement list and review | small-medium | no |
+| 7 | 8: model tiers | medium | no |
+| 8 | 7: planning workflow | medium-large | no |
+| 9 | 6 and acceptance | - | no |
+
+Stages 1 and 2 come first: without them any large build by voice can fail again.
+Deploy once per stage, with no call or build running.
+
+## Built (2026-11-24, stages 1 and 2)
+
+- **Calls.** `append_limit.py` keeps every append under an estimated 450 tokens;
+  the notes a running call gets are a ranked brief of at most 400. A refused
+  update of Jarvis's own is dropped and recorded (`live_update_rejected`), and
+  the call stays open; other errors still end it. Lost-response incidents no
+  longer carry request ids, and a refused request is classified `code` at once.
+  A closed call stores who closed it (`closed_by`, `client_requested`).
+- **Workers.** The lease is renewed in its own loop; a failed step retries with
+  back-off and stops no worker; only a newer generation or a shutdown does. Lease
+  and claim times count from holding the write lock. A locked database no longer
+  fails a task at its start or at a renewal, nor kills a standby. A busy worker whose process
+  runs is late, not stale, for up to five minutes. A death records `worker_died` with its
+  cause; a second death of the same task goes to the healer.
+- **Evidence.** `db/session.py` logs any statement over five seconds and any
+  write transaction that held the lock over five seconds, with its statement.
+- **Tests** can't reach the owner's database through a child process any more.
+
+Checked: `test_reliable_calls_and_workers.py`. Holding the write lock past the
+lease on the old code gives the build's own error ("Supervisor assignment
+authority is stale") and ends the pool; on the new code the workers live.
+
+**The load explanation is not supported.** A supervisor, a real worker and 23
+writes a second beside the full suite for four minutes: old and new code both
+survive, slowest write 0.9 s. So what held the lock for 15 to 30 s is still
+unknown, and 2.3 and 2.4 are not known to fix it; the new log lines should name
+it the next time. A write of a running task (an event, a result) that itself
+waits over 30 s can still fail that task.
+
+Why nobody was told: a worker's death is the event `task.recovery.needed`, which
+is not one that notifies (2.7, stage 3).
+
+Not checked live: a voice call with many pending updates.
+
+## Testing
+
+- **Offline:** 50 pending tasks with long results stay under the cap; the exact
+  rejected-append error leaves the session ready while a transport error closes
+  it; five errors with different ids make one `code` incident; a lease that
+  expires mid-loop and a locked database leave a running worker alive, and a
+  newer generation still stops it; two deaths escalate; paging returns all of
+  2,310 records in order; seeding runs once; `continue_task` edits a brief.
+- **Load:** on a test instance, a worker runs for ten minutes beside the full
+  suite and a simulated phone stream, with no worker lost. This also tells
+  whether the load explanation (B3) is right: first run it on the current
+  release and see it fail. If it doesn't, 2.5 has to name the lock before 2.3
+  counts as a fix.
+- **Phone:** unit tests for the cursor rate and rearming; emulator for both.
+- **Live pilots** (provider discipline in `AGENTS.md`): one voice call during a
+  small build; one document build.
+- **Only the owner can test:** real voice calls on the phone, and scanning real
+  products.
+
+## Acceptance
+
+1. A call of ten minutes during a build with twenty or more pending updates
+   stays up, and Jarvis answers "Hey Jarvis" after it ends.
+2. The owner pastes a path and says "build this". The build starts with no
+   further prompt while a core change runs its full suite, and finishes without
+   a worker lost.
+3. A worker killed on purpose: one retry, then a one-line message naming the
+   cause, and an incident the healer takes up.
+4. The food tracker repair (workstream 6) passes an independent check of every
+   requirement in the guide, with a backup holding all entries.
+
+## Not in this plan
+
+Apps without a connection to the PC; deleting mail; narrowing worker writes.
+The full Codex run of plan 19 stays open.
+
+## Owner decisions (2026-11-24)
+
+1. Stages 1 and 2 first, the rest after.
+2. A build starts at once when the request names its specification.
+3. The unfinished web-page reader (task 66dcde5c) is set aside as a later change.
+4. Builds from a document may use more of the subscription.
+5. Jarvis may download NEVO, asking only if terms need accepting.
+6. Added: planning documents made through Jarvis and then built from
+   (workstream 7, "in the future"); complicated builds on Opus 5.5 at medium or
+   high, smaller tasks on Sonnet or Haiku 5.5, settable by Jarvis (workstream 8).

@@ -171,6 +171,8 @@ PROPOSED_FIXES = {
     "typed_turn_failed": "Read the exception in the backend log at that time and reproduce the typed turn.",
     "response_watchdog_closed": ("The response watchdog closed the session; check what the response was doing "
                                  "(the tool in flight, the last event) and whether that should count as silence."),
+    "live_update_rejected": "OpenAI refused one of Jarvis's own live updates; fix its size or shape where it is built.",
+    "worker_died": "A task worker was stopped or died mid-run; the cause is in the evidence and the backend log.",
     "response_lost": "A provider disconnect dropped a response in flight; check the live events and provider logs.",
     "service_start_failed": "Read the service log and personal-host.err.log around that time; reproduce the start.",
     "service_crash_loop": "Read the service log; the last release may be broken (see debug_releases).",
