@@ -45,6 +45,15 @@ export function DeviceSheet({ request, appTitle, onDone }: {
   }, []);
 
   useEffect(() => {
+    // Leaving the system picker without a choice closes the sheet too (React has no onCancel for inputs).
+    const input = pickRef.current;
+    const onCancel = () => finish(null);
+    input?.addEventListener("cancel", onCancel);
+    return () => input?.removeEventListener("cancel", onCancel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     if (request.kind === "pick") return;
     let stream: MediaStream | null = null;
     let timer: number | undefined;
@@ -130,7 +139,8 @@ export function DeviceSheet({ request, appTitle, onDone }: {
         </div>
       ) : (
         <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden">
-          <video ref={videoRef} playsInline muted className="h-full w-full object-cover" />
+          {/* Hidden until it plays: the Android WebView shows a placeholder before that. */}
+          <video ref={videoRef} playsInline muted className={`h-full w-full object-cover ${ready ? "" : "invisible"}`} />
           {request.kind === "scan" && ready && (
             <div aria-hidden className="pointer-events-none absolute h-40 w-72 max-w-[80%] rounded-2xl border-2 border-white/80" />
           )}

@@ -1,6 +1,7 @@
 # Camera and photos for apps
 
-Status: **approved** 2026-11-22 (owner decisions at the end). Follows
+Status: stages 1-6 **built** (see "Built"); the new phone app is not published yet
+and the acceptance (stage 7) is open. Owner decisions at the end. Follows
 [19 Workers that keep going](19-workers-that-keep-going.md) and the
 [vision](../VISION.md): "modular add-ons that Jarvis builds and maintains" on a
 shared platform, and "show, don't just tell". The first user is the food
@@ -49,9 +50,9 @@ scanning, and the app checks would need a real camera path per app. Through the
 bridge, one tested implementation serves every app, the grant is enforced in
 one place, and the app frame keeps its sandbox.
 
-**Decoding:** `BarcodeDetector` where the browser has it (Chrome on Android
-and desktop; to be confirmed in the Android WebView), otherwise a pinned
-`zxing-wasm` bundled with the frontend. EAN-13, EAN-8, UPC-A/E and QR first.
+**Decoding:** a pinned `zxing-wasm` bundled with the frontend, everywhere.
+`BarcodeDetector` was the first choice, but the emulator's WebView lists every
+format and then reads nothing, without an error to fall back on. EAN-13, EAN-8, UPC-A/E and QR first.
 
 ## Workstreams
 
@@ -120,6 +121,27 @@ without storing it first. Owner decision 3.
 | 5 | E: Android step in `change_core`, publish | medium |
 | 6 | F (if approved) | small |
 | 7 | Acceptance | below |
+
+## Built (2026-11-22/23)
+
+- **A, B, D, F:** `grants.device`, `frontend/lib/device.ts`,
+  `frontend/components/DeviceSheet.tsx`, the SDK's device calls, check fixtures,
+  builder instructions, and images from an app's network hosts.
+- **C:** camera permission, `WebDevicePolicy` (the camera for the Jarvis origin
+  only, never the microphone) and the file chooser.
+- **E:** `core_android` (check, publish). Tested with the Android steps mocked;
+  no live check or publish through it yet.
+
+Checked with Chromium's fake camera (scan, typed code, cancel, photo, pick) and
+on the API 37 emulator, with a disposable backend on localhost (a secure
+origin): the permission prompt and grant, an EAN-13 scan, a photo, cancelling
+the system picker and picking a photo. Emulator findings, fixed: the WebView's
+own barcode reader (above), a sheet that stayed open after cancelling the
+picker, and a video placeholder before the camera started.
+
+The emulator can't reach the running Jarvis: it doesn't resolve Tailscale names,
+and the Secure session cookie isn't stored for http://localhost. Not checked: a
+real phone camera (focus, light, small or curved labels).
 
 ## Testing
 

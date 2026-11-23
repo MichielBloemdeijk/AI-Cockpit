@@ -59,42 +59,15 @@ export interface ScanResult {
   format: BarcodeFormat | "typed";
 }
 
-interface NativeDetector {
-  detect(source: CanvasImageSource): Promise<{ rawValue: string; format: string }[]>;
-}
-
-declare global {
-  interface Window {
-    BarcodeDetector?: {
-      new (options: { formats: string[] }): NativeDetector;
-      getSupportedFormats(): Promise<string[]>;
-    };
-  }
-}
-
-/** Decodes frames: the browser's own BarcodeDetector where it has the formats, else zxing (WebAssembly). */
+/**
+ * Decodes frames with zxing (WebAssembly) everywhere. The browser's BarcodeDetector is not used: the Android
+ * WebView lists every format yet can read nothing, without an error to fall back on (emulator, 2026-11-23).
+ */
 export interface FrameDecoder {
   decode(canvas: HTMLCanvasElement): Promise<ScanResult | null>;
 }
 
 export async function createDecoder(formats: BarcodeFormat[]): Promise<FrameDecoder> {
-  const Native = typeof window !== "undefined" ? window.BarcodeDetector : undefined;
-  if (Native) {
-    try {
-      const supported = new Set(await Native.getSupportedFormats());
-      if (formats.every((format) => supported.has(format))) {
-        const detector = new Native({ formats });
-        return {
-          async decode(canvas) {
-            const found = (await detector.detect(canvas))[0];
-            return found ? { code: found.rawValue, format: found.format as BarcodeFormat } : null;
-          },
-        };
-      }
-    } catch {
-      // Fall through to zxing.
-    }
-  }
   const zxing = await import("zxing-wasm/reader");
   zxing.prepareZXingModule({
     overrides: { locateFile: (path: string, prefix: string) => (path.endsWith(".wasm") ? "/zxing/zxing_reader.wasm" : prefix + path) },
