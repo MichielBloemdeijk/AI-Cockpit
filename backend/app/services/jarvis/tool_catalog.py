@@ -153,7 +153,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
         {
             "type": "function",
             "name": "continue_task",
-            "description": "Add a follow-up to the same task. While it is still working, the content reaches the agent at once, as a remark it takes into its current work; give only content then. When the task has a result (a recipe, document or other record in one of the user's apps), omitting result revises that record in place (the way to edit, extend or correct an existing result). Select result mode answer for a question that changes nothing, or new for a separate additional result.",
+            "description": "Add a follow-up to the same task. While it is still working, the content reaches the agent at once, as a remark it takes into its current work; give only content then. On a build that is still being briefed it adds the content to the brief and starts nothing. When the task has a result (a recipe, document or other record in one of the user's apps), omitting result revises that record in place (the way to edit, extend or correct an existing result). Select result mode answer for a question that changes nothing, or new for a separate additional result.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -347,12 +347,21 @@ def _canonical_tools() -> list[dict[str, Any]]:
             "needs neither is a create_page. This first opens a brief the user sees on the task page: write a short "
             "draft, then ask only the one to three details that would change what gets built (none if nothing "
             "would), revise the brief with update_brief as they answer, and start it with update_brief when they "
-            "say go. When the user says to start right away, set start_now and say in a sentence what you assume."),
+            "say go. When the user says to start right away, set start_now and say in a sentence what you assume. "
+            "When the user asks to build from a document (a path they gave), pass it as specification: the build "
+            "starts at once, without a brief or a 'go'. The result's state is all there is: briefed means only a "
+            "brief exists, started means the builder has it; nothing is made or installed yet."),
             "parameters": {"type": "object", "properties": {
                 "request": {"type": "string", "description": "What the app should do or what should change, in the user's words with any details they gave."},
                 "brief": {"type": "string", "description": (
                     "The draft brief in a few short lines: what it will do, the choices that matter and what you "
                     "assume. Markdown lines, no headings.")},
+                "specification": {"type": "string", "description": (
+                    "The full path of the document to build from, as the user gave it. The builder reads all of it; "
+                    "you don't have to.")},
+                "ask_first": {"type": "boolean", "description": (
+                    "With a specification: open a brief anyway, only because an answer would change what gets built "
+                    "and the document can't settle it.")},
                 "start_now": {"type": "boolean", "description": "Skip the briefing because the user said to just start."},
                 "app": {"type": "string", "description": "The installed app to change; omit for a new app."},
                 "core": {"type": "boolean", "description": (
@@ -383,6 +392,12 @@ def _canonical_tools() -> list[dict[str, Any]]:
             "parameters": {"type": "object", "properties": {
                 "app": {"type": "string", "description": "The app's name or slug."},
             }, "required": ["app"], "additionalProperties": False}},
+        {"type": "function", "name": "read_file", "description": (
+            "Read a text file on the user's PC, or list a folder, from the path they gave or pasted: the start and "
+            "the headings. Never ask them to upload or paste a file whose path you have."),
+            "parameters": {"type": "object", "properties": {
+                "path": {"type": "string", "minLength": 1, "maxLength": 1000, "description": "The full path."},
+            }, "required": ["path"], "additionalProperties": False}},
         {"type": "function", "name": "check_health", "description": (
             "Jarvis's own health: problems it noticed in itself or the apps (a reply that didn't arrive, a failed "
             "deploy, an app needing setup) and the fixes running for them. Use it when the user asks whether "

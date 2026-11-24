@@ -24,7 +24,7 @@ from jsonschema import Draft202012Validator
 ROUNDS = 6
 # Reads run for real. call_app_function runs for real only for functions without an external effect.
 REAL_TOOLS = frozenset({"list_tasks", "get_task", "list_reminders", "history_grep", "list_apps", "query_app_data",
-                        "app_status", "check_health", "call_app_function"})
+                        "app_status", "check_health", "read_file", "call_app_function"})
 _conversations: dict[str, list[dict[str, Any]]] = {}
 COVERS = ("Only the router, Jarvis's tools and their results. Not covered: the coordinator (sessions, the "
           "response watchdog, delivery of the reply, voice). A problem with timing, a missing or late reply, or a "

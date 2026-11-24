@@ -305,6 +305,47 @@ Checked: `test_background_writes.py`, the suite twice, the Android unit tests, a
 `verify-audio-controls.py` on the emulator (real WebRTC audio): all checks passed,
 the failed call among them. Not checked: the real phone.
 
+## Built (2026-11-24, stage 4)
+
+- **Reading a path.** `read_file` (`services/jarvis/file_reader.py`): the first
+  4,000 characters and the headings of a text file, or a folder's names, inside
+  the owner's home folder. Never program folders (AppData, dot folders), the
+  worker deny list, network shares, or a link that leads out.
+- **Building from a document.** `build_app` takes `specification`: the file must
+  exist and not be denied, its path goes into the task's goal, and the build
+  starts at once. A brief opens only with `ask_first`. Without a document a
+  build still opens a brief.
+- **Adding to a brief.** `continue_task` on a briefing task adds a line to the
+  brief, from Jarvis and from the task page; a repeated delivery adds nothing.
+- **How far a build is.** `build_app`, `fix_app`, `update_brief`, `continue_task`
+  (while briefing) and `get_task` return `state`: briefed, started, installed
+  (only while the app is installed), or how it ended.
+
+Checked: `test_request_to_build.py`, the suite, and a live pilot of four isolated
+typed turns (nothing created): the pasted guide path went straight to
+`build_app` with the document; a question about it was answered from the file;
+an SSH file was refused; a vague request opened a brief. Not checked: the same
+by voice.
+
+**Speech not meant for Jarvis, measured** (all voice calls in the current
+database, 3 to 23 November, transcripts read by hand):
+
+- 36 calls, 28 with any speech. In 5 of the 28 (18%) Jarvis took in other speech:
+  two on 23 November (video), one on each of 3, 6 and 7 November (conversation).
+- 552 of 1,714 stored words (32%) were not meant for Jarvis. Nearly all are
+  from the two calls with a video playing.
+- All five were among the 31 calls opened by the wake word. Four held nothing for Jarvis at
+  all, so the wake word itself was most likely false; in the fifth, the video
+  played before the owner asked.
+- No overheard speech started, changed or cancelled anything. Jarvis answered
+  aloud in three of them, including reading out earlier results.
+
+The observer records alone can't show this: they judge what Jarvis told the
+owner, not whom speech was meant for. Words without context are ambiguous, so
+these are estimates from a small sample. False wakes look like the larger cause,
+and a filter on transcripts would come after they already opened a call. Nothing
+was built; the owner decides.
+
 ## Testing
 
 - **Offline:** 50 pending tasks with long results stay under the cap; the exact

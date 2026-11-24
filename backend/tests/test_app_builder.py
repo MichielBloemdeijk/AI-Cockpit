@@ -289,8 +289,6 @@ async def test_a_build_is_briefed_before_any_worker_takes_it(monkeypatch) -> Non
     assert detail.task.goal == "Build a new app: A plant tracker\n- Tracks watering per plant\n- Assumes: one user, no photos"
     worker = await worker_coordinator.activate(process_identity="brief-worker")
     assert (await worker_coordinator.claim_next(worker.worker_id)).task is None
-    with pytest.raises(ValueError, match="being briefed"):
-        await task_service.continue_task(task_id, content="Also photos", origin="test", idempotency_key="brief-follow")
 
     revised = await _app_tool("update_brief", {"task_reference": "this task",
         "brief": "- Tracks watering per plant\n- With a photo per plant"})

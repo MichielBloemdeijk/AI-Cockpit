@@ -529,8 +529,16 @@ class TaskService:
             raise ValueError("Task turn content cannot be empty")
         async with session_scope() as session:
             task = await lifecycle.lock_task(session, task_id)
-            if task.status == TaskStatus.briefing:
-                raise ValueError("This task is still being briefed: change the brief, or start it")
+            brief_key = f"task.brief:{task_id}:{idempotency_key}"
+            if task.status == TaskStatus.briefing or await self._event_by_key(session, brief_key) is not None:
+                # Nothing runs yet: what the owner adds belongs in the brief (a replay adds nothing).
+                if decision_authority is not None:
+                    raise ValueError("Only the owner changes a brief")
+                run, turn = await self._revise_brief(session, task, event_key=brief_key,
+                                                     brief=f"{task.goal}\n- {normalized}")
+                await session.flush()
+                return TaskTurnAdmission(task=task, turn=turn, run=run,
+                                         queue_position=await self._queue_position(session, task))
             if decision_authority is not None and idempotency_key != decision_authority.idempotency_key:
                 raise ValueError("Background idempotency identity is backend-owned")
             receipt = await begin_action(session, decision_authority, action="continue", task_id=task_id, arguments={
@@ -1366,35 +1374,40 @@ class TaskService:
         if normalized is None and not start:
             raise ValueError("Give a brief, or start the task")
         async with session_scope() as session:
-            repo = TaskRepository(session)
             task = await lifecycle.lock_task(session, task_id)
-            event_key = f"task.brief:{task_id}:{idempotency_key}"
-            if await self._event_by_key(session, event_key) is None:
-                if task.status != TaskStatus.briefing:
-                    raise ValueError("This task is not being briefed")
-                run = await lifecycle.current_run(session, task)
-                turn = await session.get(TaskTurn, run.input_turn_id) if run else None
-                if run is None or turn is None:
-                    raise RuntimeError("Briefing task has no request turn")
-                now = utc_now()
-                if normalized is not None and normalized != task.goal:
-                    task.goal, turn.content = normalized, normalized
-                    turn.input_fingerprint = _fingerprint({"content": normalized, "execution_kind": run.execution_kind,
-                                                           "configuration": run.configuration_json or {}})
-                    task.goal_revision += 1
-                    task.updated_at = now
-                if start:
-                    lifecycle.requeue(task, run, now=now)
-                await repo.append_event(
-                    task_id=task.id, attempt_id=task.current_attempt_id,
-                    event_type="task.brief.started" if start else "task.brief.updated",
-                    payload_json={"brief": task.goal, "goal_revision": task.goal_revision},
-                    idempotency_key=event_key,
-                )
-                if start:
-                    await lifecycle.assign_worker_eligibility(session, task, idempotency_key=f"task.waiting-for-worker:{task.id}")
+            await self._revise_brief(session, task, event_key=f"task.brief:{task_id}:{idempotency_key}",
+                                     brief=normalized, start=start)
             await session.flush()
             return TaskSnapshot(task=task, queue_position=await self._queue_position(session, task))
+
+    async def _revise_brief(self, session, task: Task, *, event_key: str, brief: str | None,
+                            start: bool = False) -> tuple[TaskExecutionRun, TaskTurn]:
+        run = await lifecycle.current_run(session, task)
+        turn = await session.get(TaskTurn, run.input_turn_id) if run else None
+        if run is None or turn is None:
+            raise RuntimeError("Briefing task has no request turn")
+        if await self._event_by_key(session, event_key) is not None:
+            return run, turn
+        if task.status != TaskStatus.briefing:
+            raise ValueError("This task is not being briefed")
+        now = utc_now()
+        if brief is not None and brief != task.goal:
+            task.goal, turn.content = brief, brief
+            turn.input_fingerprint = _fingerprint({"content": brief, "execution_kind": run.execution_kind,
+                                                   "configuration": run.configuration_json or {}})
+            task.goal_revision += 1
+            task.updated_at = now
+        if start:
+            lifecycle.requeue(task, run, now=now)
+        await TaskRepository(session).append_event(
+            task_id=task.id, attempt_id=task.current_attempt_id,
+            event_type="task.brief.started" if start else "task.brief.updated",
+            payload_json={"brief": task.goal, "goal_revision": task.goal_revision},
+            idempotency_key=event_key,
+        )
+        if start:
+            await lifecycle.assign_worker_eligibility(session, task, idempotency_key=f"task.waiting-for-worker:{task.id}")
+        return run, turn
 
     async def steerable_turns(self, task_id: str, *, attempt_id: str, execution_run_id: str,
                               claim_token: str) -> list[TaskTurn]:

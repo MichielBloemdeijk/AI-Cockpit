@@ -1,6 +1,7 @@
 """Restricted capability gateway exposed to the Live Jarvis voice session."""
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import re
@@ -39,6 +40,7 @@ ALLOWED_SHELL_TOOLS = frozenset(
         "list_reminders",
         "get_attention_checklist",
         "check_health",
+        "read_file",
         "history_grep",
         "set_jarvis_voice",
         "start_new_jarvis_log",
@@ -141,15 +143,39 @@ class RestrictedBrainGateway:
                 origin_turn_id=origin_turn_id, execution_kind="workflow",
                 execution_config={"definition": definition}, idempotency_key=f"jarvis-shell:{call_id}:build-app")
         except ValueError as exc:
-            return {"started": False, "error": str(exc)}
+            return {"started": False, "state": "not_started", "error": str(exc)}
         await natural_task_resolver.touch(snapshot.task.id)
         if brief is not None:
-            return {"started": False, "briefing": True, "task_id": snapshot.task.id,
+            return {"started": False, "briefing": True, "state": "briefed", "task_id": snapshot.task.id,
                     "next": ("The brief is on the task page. Ask only what would change the build, update the brief "
                              "with the answers, and start it when the user says go."),
                     "internal_fields_are_not_user_facing": True}
-        return {"started": True, "task_id": snapshot.task.id, "status": snapshot.task.status,
+        return {"started": True, "state": "started", "task_id": snapshot.task.id, "status": snapshot.task.status,
                 "queue_position": snapshot.queue_position, "internal_fields_are_not_user_facing": True}
+
+    async def _build_state(self, detail) -> str | None:
+        """How far a build really is, for Jarvis to say; None for other tasks."""
+        from app import app_platform
+
+        definition = str((detail.runs[0].configuration_json or {}).get("definition") or "") if detail.runs else ""
+        if definition not in {BUILD_WORKFLOW, CORE_WORKFLOW}:
+            return None
+        status = detail.task.status
+        if status == TaskStatus.briefing:
+            return "briefed"
+        if status in ACTIVE_TASK_STATUSES:
+            return "started"
+        if status != TaskStatus.completed:
+            return str(status)
+        for artifact in reversed(detail.artifacts):
+            content = artifact.content_json or {}
+            if content.get("schema") == "app-build.v1":
+                try:
+                    await app_platform.find_app(str((content.get("content") or {}).get("slug") or ""))
+                except app_platform.AppNotFound:
+                    return "uninstalled"
+                return "installed"
+        return "completed"
 
     async def _write_app_data(self, app, arguments: dict[str, Any]) -> dict[str, Any]:
         """Add, change or delete one record in an app the way its own UI would."""
@@ -224,8 +250,19 @@ class RestrictedBrainGateway:
         request = " ".join(str(arguments.get("request") or arguments.get("problem") or "").split())
         if len(request) > 4000:
             raise ValueError("App request is too long")
-        # A build opens a brief unless the owner said to start right away.
-        brief = None if arguments.get("start_now") is True else (
+        document = str(arguments.get("specification") or "").strip()
+        if tool_name == "build_app" and document and request:
+            from app.services.jarvis.file_reader import FileReadError, specification
+            try:
+                path = await asyncio.to_thread(specification, document)
+            except FileReadError as exc:
+                return {"started": False, "state": "not_started", "error": str(exc)}
+            # On the request's own line: a revised brief keeps that line.
+            request += (f' (Specification: "{path}". Read the whole document before designing and build everything '
+                        "it asks for; where it and this request differ, this request wins.)")
+        # A build opens a brief unless the owner said to start right away or named the document to build from.
+        brief = None if arguments.get("start_now") is True or (
+            document and arguments.get("ask_first") is not True) else (
             str(arguments.get("brief") or "").strip() or f"- {request}")
         if tool_name == "build_app" and arguments.get("core") is True:
             if not request:
@@ -601,6 +638,8 @@ class RestrictedBrainGateway:
                 output["diagnostic_error"] = detail.task.terminal_summary
             async with read_session_scope() as session:
                 output["results"] = await result_links(session, task.id)
+            if state := await self._build_state(detail):
+                output["state"] = state
             return BrainResult(output=output)
 
         if tool_name == "answer_task_question":
@@ -630,7 +669,8 @@ class RestrictedBrainGateway:
                 start=arguments.get("start") is True, idempotency_key=f"jarvis-shell:{call_id}:brief")
             await natural_task_resolver.touch(task.id)
             return BrainResult(output={"title": task_title(task), "status": snapshot.task.status,
-                                       "started": snapshot.task.status != "briefing"})
+                                       "started": snapshot.task.status != "briefing",
+                                       "state": "briefed" if snapshot.task.status == "briefing" else "started"})
 
         if tool_name == "cancel_task":
             task = await self._resolve_task(arguments, mutation=True)
@@ -686,7 +726,10 @@ class RestrictedBrainGateway:
             committed_ns = __import__("time").perf_counter_ns()
             await natural_task_resolver.touch(task.id)
             async with read_session_scope() as session:
-                result_url = await admission_result_url(session, task.id, f"jarvis-shell:{call_id}:continue", turn=admission.turn)
+                # An edited brief has no turn of its own, and no result yet.
+                result_url = None if admission.task.status == TaskStatus.briefing else await admission_result_url(
+                    session, task.id, f"jarvis-shell:{call_id}:continue",
+                    turn=admission.turn if admission.turn.request_identity == f"jarvis-shell:{call_id}:continue" else None)
             return BrainResult(output={
                 "accepted": True,
                 "title": task_title(task),
@@ -695,6 +738,9 @@ class RestrictedBrainGateway:
                 "turn_id": admission.turn.id,
                 "execution_run_id": admission.run.id,
                 "status": admission.task.status,
+                **({"state": "briefed", "started": False,
+                    "next": "Only the brief changed. Start it with update_brief when the user says go."}
+                   if admission.task.status == TaskStatus.briefing else {}),
                 "result_url": result_url,
                 "run_ordinal": admission.run.ordinal,
                 "queue_position": admission.queue_position,
@@ -779,6 +825,13 @@ class RestrictedBrainGateway:
                 "total_pending": checklist.total_pending,
                 "next_cursor": checklist.next_cursor,
             })
+
+        if tool_name == "read_file":
+            from app.services.jarvis.file_reader import FileReadError, read_file
+            try:
+                return BrainResult(output=await asyncio.to_thread(read_file, str(arguments.get("path") or "")))
+            except (FileReadError, OSError) as exc:
+                return BrainResult(output={"error": str(exc)})
 
         if tool_name == "check_health":
             from app.services.incidents import health_report
