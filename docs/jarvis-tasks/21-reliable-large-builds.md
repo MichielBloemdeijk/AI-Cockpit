@@ -56,9 +56,9 @@ evidence but has another possible cause.
 2. **Proven: no other supervisor took over.** Generations went 78, 79, 80 in
    one process. The first error therefore fits a lease (15 s) that expired
    between its heartbeat and the assignment.
-3. **Not supported: load alone** (checked 2026-11-24, see "Built"). Both times the full suite ran (8 test processes on a
+3. **Found 2026-11-24: the disk** (see "Built"). Both times the full suite ran (8 test processes on a
    16-thread machine, no lower priority) while the phone wrote to the same
-   database. What held the lock for 30 s (`busy_timeout`) is not recorded.
+   database. What held the lock was not recorded then.
 4. **Proven: the phone writes once per event.** `JarvisEventStream.kt` calls
    `updateDevice` for every stream event: 5,325 `PATCH` requests in about
    35 minutes, each a write to the core database.
@@ -259,12 +259,22 @@ Checked: `test_reliable_calls_and_workers.py`. Holding the write lock past the
 lease on the old code gives the build's own error ("Supervisor assignment
 authority is stale") and ends the pool; on the new code the workers live.
 
-**The load explanation is not supported.** A supervisor, a real worker and 23
-writes a second beside the full suite for four minutes: old and new code both
-survive, slowest write 0.9 s. So what held the lock for 15 to 30 s is still
-unknown, and 2.3 and 2.4 are not known to fix it; the new log lines should name
-it the next time. A write of a running task (an event, a result) that itself
-waits over 30 s can still fail that task.
+**The cause: the disk.** A full test run beside the live Jarvis stalls its
+database. While the suite ran for this change (00:44 and 00:47 local, 24
+November), the old release lost its pool twice more with the same two errors,
+with no task and no phone traffic. On the new release the same run lost no worker
+(generation unchanged), although single writes waited up to 32 s and the lease
+was renewed up to 30 s late. CPU was about 30 %; the disk was over 80 % busy in
+34 of 49 samples. A first simulation on a separate small database stalled
+neither release, so it didn't represent this. Likely mechanism: every test
+database and the live one commit with `synchronous=FULL`, so they queue for the
+same disk flushes. 2.3 therefore becomes: test databases commit without
+flushing, and Jarvis's own background writers are fewer and shorter; lower CPU
+priority would not help. 2.4 removes the largest of those writers.
+
+A write of a running task (an event, a result) that waits over 30 s can still
+fail that task, and other background loops still report locked-database errors
+during such a stall.
 
 Why nobody was told: a worker's death is the event `task.recovery.needed`, which
 is not one that notifies (2.7, stage 3).
