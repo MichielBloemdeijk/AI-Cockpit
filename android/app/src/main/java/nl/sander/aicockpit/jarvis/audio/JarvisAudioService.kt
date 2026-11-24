@@ -29,6 +29,8 @@ private class SpareController(
     val factory: (android.content.Context, CockpitApi) -> LiveController,
 )
 
+private const val REARM_AFTER_FAILURE_MS = 4_000L
+
 /** The only Android owner of wake recording, WebRTC capture and playback. */
 class JarvisAudioService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -196,13 +198,20 @@ class JarvisAudioService : Service() {
         if (token != machine.epoch) return
         machine.fail(token, "Unable to connect"); publish()
         live?.stopAudio()
-        scope.launch { transitionLock.withLock {
-            releaseAudio()
-            if (token == machine.epoch) {
-                ServiceCompat.stopForeground(this@JarvisAudioService, ServiceCompat.STOP_FOREGROUND_DETACH)
-                stopSelf()
+        scope.launch {
+            transitionLock.withLock {
+                releaseAudio()
+                // The foreground microphone is kept for listening again: Android doesn't let a
+                // background app start it anew.
+                if (token == machine.epoch && !(machine.rearms(token) && foreground)) {
+                    ServiceCompat.stopForeground(this@JarvisAudioService, ServiceCompat.STOP_FOREGROUND_DETACH)
+                    stopSelf()
+                    return@launch
+                }
             }
-        } }
+            delay(REARM_AFTER_FAILURE_MS) // long enough to read what went wrong
+            if (machine.rearms(token) && store.credential() != null) idle(true)
+        }
     }
 
     internal fun pause() = idle(false)

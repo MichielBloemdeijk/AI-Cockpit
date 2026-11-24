@@ -59,6 +59,8 @@ class AudioControlMachine(var wakePreferred: Boolean) {
     fun fail(token: Long, message: String) {
         if (token == epoch) state = AudioControlState(AudioMode.ERROR, error = message)
     }
+    /** After a failed call the phone listens for "Hey Jarvis" again, if that was on before the call. */
+    fun rearms(token: Long): Boolean = token == epoch && state.mode == AudioMode.ERROR && wakePreferred
     fun permitsStop(activation: String?, session: String?, version: Int?): Boolean =
         state.liveActive && activation != null && activation == state.activationId &&
             (session == null || session == state.sessionId && version == state.generation)

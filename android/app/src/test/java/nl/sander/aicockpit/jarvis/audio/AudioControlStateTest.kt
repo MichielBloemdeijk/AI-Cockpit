@@ -18,6 +18,21 @@ class AudioControlStateTest {
         }
         assertEquals("Microphone permission needed", AudioControlState(AudioMode.ERROR, error = "Microphone permission needed").text)
     }
+    @Test fun aFailedCallListensAgainOnlyWhenWakeWasOnAndNothingElseHappened() {
+        for (wake in listOf(true, false)) {
+            val machine = AudioControlMachine(wake)
+            machine.listen("a"); val failed = machine.epoch
+            assertFalse(machine.rearms(failed))
+            machine.fail(failed, "Unable to connect")
+            assertEquals(wake, machine.rearms(failed))
+            machine.listen("b") // the owner started another call meanwhile
+            assertFalse(machine.rearms(failed))
+        }
+        val paused = AudioControlMachine(true)
+        paused.listen("a"); val token = paused.epoch
+        paused.fail(token, "Unable to connect"); paused.idle(false)
+        assertFalse(paused.rearms(token))
+    }
     @Test fun repeatedListenDoesNotReplaceTheActiveAttempt() {
         val machine = AudioControlMachine(true)
         assertTrue(machine.listen("a")); val epoch = machine.epoch

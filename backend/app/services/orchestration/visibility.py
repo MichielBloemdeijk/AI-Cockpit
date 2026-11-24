@@ -10,7 +10,7 @@ def visible_attention(presentation=TaskPresentation):
         return true()
     raw_events = select(TaskEvent.id).where(TaskEvent.event_type.in_(
         ["task.requires_input", "task.failed", "task.interrupted"],
-    ))
+    ), func.coalesce(TaskEvent.payload_json["settled"].as_boolean(), False).is_(False))
     # Trust durable backend receipts, never a marker in worker/model facts.
     # This also recognizes pre-rollout judged candidates without rewriting them.
     sources = func.json_each(OrchestrationDecision.source_event_ids_json).table_valued("value")

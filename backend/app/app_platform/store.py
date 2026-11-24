@@ -214,6 +214,7 @@ def _get_factory() -> async_sessionmaker[AsyncSession]:
         cursor = dbapi_connection.cursor()
         try:
             cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute(f"PRAGMA synchronous={settings.sqlite_synchronous}")
             cursor.execute("PRAGMA busy_timeout=30000")
         finally:
             cursor.close()

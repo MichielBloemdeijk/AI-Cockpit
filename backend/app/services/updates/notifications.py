@@ -222,6 +222,13 @@ async def route_pending_task_notifications(
             select(NotificationOutbox)
             .where(NotificationOutbox.status.in_(["queued", "failed"]))
             .where(NotificationOutbox.attempts < settings.notification_retry_limit)
+            # What may not be sent (held by the background, or closed) is left alone: rescheduling it
+            # on every poll rewrote it five times a second for as long as it was held.
+            .where(NotificationOutbox.task_event_id.in_(
+                select(TaskPresentation.source_task_event_id)
+                .where(TaskPresentation.state == "pending")
+                .where(visible_attention())
+                .where(TaskPresentation.source_task_event_id.is_not(None))))
             .order_by(NotificationOutbox.created_at.asc(), NotificationOutbox.id.asc())
         )).scalars().all())
         settle_until = None
@@ -412,6 +419,10 @@ async def _attention_is_closed(session, task_event_id: str | None) -> bool:
 
 
 async def _reconcile_outbox_attention(session, *, outbox_id: str | None = None) -> None:
+    # An update takes the write lock even when nothing matches, and this runs several times a second.
+    if (await session.execute(select(NotificationOutbox.id).where(
+            NotificationOutbox.status.in_(["queued", "failed"])).limit(1))).scalar_one_or_none() is None:
+        return
     query = (
         update(NotificationOutbox)
         .where(NotificationOutbox.status.in_(["queued", "failed"]))

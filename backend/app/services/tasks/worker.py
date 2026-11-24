@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import logging
+import time
 import os
 import socket
 
@@ -50,6 +51,7 @@ class TaskWorker:
             runtime = agent_task_runtime
         self.runtime: TaskRuntime = runtime
         self.worker_id: str | None = None
+        self._idle_heartbeat = 0.0
         self.externally_supervised = externally_supervised
         self._release_writers_stopped = True
 
@@ -76,7 +78,10 @@ class TaskWorker:
         claim = (await self.coordinator.take_assignment(self.worker_id)
                  if self.externally_supervised else await self.coordinator.claim_next(self.worker_id))
         if claim.task is None:
-            await self.coordinator.heartbeat(self.worker_id)
+            # Often enough to stay well inside the stale limit, not on every poll.
+            if time.monotonic() - self._idle_heartbeat >= settings.worker_heartbeat_interval_seconds:
+                await self.coordinator.heartbeat(self.worker_id)
+                self._idle_heartbeat = time.monotonic()
             return WorkerRunResult(
                 task_id=None,
                 status="blocked" if claim.blocked_task_id else "idle",

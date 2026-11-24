@@ -141,6 +141,16 @@ def _supervisor_owner_has_exited(owner_identity: str) -> bool:
     return pid > 0 and stamp > 0 and process_has_exited(pid, stamp) is True
 
 
+def plain_cause(cause: str | None) -> str:
+    """Why a worker stopped, for the owner; the technical cause stays in the incident."""
+    text = (cause or "").casefold()
+    if "locked" in text or "stale" in text:
+        return "Jarvis's database was too busy"
+    if "another supervisor" in text:
+        return "another Jarvis process took over"
+    return "Jarvis stopped it after an internal error" if cause else "the worker process ended on its own"
+
+
 class WorkerCoordinator:
     async def list_pool_workers(self) -> tuple[WorkerInstance, ...]:
         async with session_scope() as session:
@@ -803,6 +813,7 @@ class WorkerCoordinator:
                         },
                         idempotency_key=f"task.worker-exit-interrupted:{attempt.id}",
                     )
+                    await self._settle_repeated_death(session, task, attempt, cause)
                 task.updated_at = timestamp
             worker.state = "stopped"
             worker.stopped_at = timestamp
@@ -896,6 +907,24 @@ class WorkerCoordinator:
         return interrupted, changed
 
     @staticmethod
+    async def _settle_repeated_death(session, task: Task, attempt: TaskAttempt, cause: str | None) -> None:
+        """One automatic retry per run. When that worker dies too, the owner is told, with the cause (plan 21)."""
+        deaths = int((await session.execute(select(func.count()).select_from(TaskAttempt).where(
+            TaskAttempt.task_id == task.id, TaskAttempt.execution_run_id == attempt.execution_run_id,
+            TaskAttempt.terminal_reason.in_(["worker_exit", "worker_stale"])))).scalar_one())
+        if cause == "shutdown" or (deaths < 2 and settings.task_orchestration_enabled):
+            return  # a restart of Jarvis, or the background's one retry comes first
+        times = {1: "once", 2: "twice"}.get(deaths, f"{deaths} times")
+        task.terminal_summary = (
+            f"Its worker stopped {times} before it could finish ({plain_cause(cause)}). "
+            "It wasn't retried again; ask for a restart when you want one.")
+        await TaskRepository(session).append_event(
+            task_id=task.id, attempt_id=attempt.id, execution_run_id=attempt.execution_run_id,
+            event_type="task.interrupted",
+            payload_json={"status": "interrupted", "summary": task.terminal_summary, "settled": True},
+            idempotency_key=f"task.worker-death-settled:{attempt.id}")
+
+    @staticmethod
     def _slow_not_gone(worker: WorkerInstance, supervisor: TaskSupervisorLease | None, now: datetime) -> bool:
         """A supervised worker whose process still runs is late (a busy database), not stale, for a while."""
         metadata = worker.metadata_json or {}
@@ -920,6 +949,14 @@ class WorkerCoordinator:
         self, worker_id: str, *, owner_identity: str, generation: int,
         now: datetime | None = None,
     ) -> ClaimResult:
+        async with session_scope() as session:
+            # With nothing to hand out, an idle worker needs no write lock twice a second.
+            state = (await session.execute(select(WorkerInstance.state).where(
+                WorkerInstance.id == worker_id))).scalar_one_or_none()
+            waiting = (await session.execute(select(Task.id).where(Task.status.in_(
+                [TaskStatus.queued, TaskStatus.waiting_for_worker])).limit(1))).scalar_one_or_none()
+        if state == "idle" and waiting is None:
+            return ClaimResult(task=None)
         return await self._assign_next(
             worker_id, owner_identity=owner_identity, generation=generation, now=now,
         )

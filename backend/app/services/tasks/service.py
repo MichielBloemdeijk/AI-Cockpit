@@ -1982,8 +1982,10 @@ class TaskService:
         async with session_scope() as session:
             return (await session.execute(
                 select(TaskNativeBinding)
+                .join(TaskExecutionRun, TaskExecutionRun.id == TaskNativeBinding.execution_run_id)
                 .where(TaskNativeBinding.task_id == task_id)
-                .order_by(TaskNativeBinding.created_at.desc(), TaskNativeBinding.generation.desc())
+                # By run, not by time: created_at has whole seconds, and two runs can share one.
+                .order_by(TaskExecutionRun.ordinal.desc(), TaskNativeBinding.generation.desc())
                 .limit(1)
             )).scalar_one_or_none()
 

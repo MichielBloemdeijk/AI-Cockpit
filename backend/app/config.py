@@ -73,7 +73,7 @@ class Settings(BaseSettings):
     openai_live_keep_warm_seconds: float = 45.0
     jarvis_update_poll_seconds: float = 0.2
     jarvis_notification_floor_stale_seconds: float = 30.0
-    jarvis_component_stale_after_seconds: float = 5.0
+    jarvis_component_stale_after_seconds: float = 30.0
     jarvis_watchdog_poll_seconds: float = 1.0
 
     # Local OpenAI-compatible model server (for example llama.cpp)
@@ -180,6 +180,8 @@ class Settings(BaseSettings):
     # Empty means next to the core SQLite database (apps.db, apps/, app-files/), so a backend with its own
     # database (a test or emulator harness) never touches another's app data.
     apps_database_url: str = ""
+    # FULL keeps commits across a power loss. Tests use OFF: their flushes stall the owner's database (plan 21).
+    sqlite_synchronous: Literal["FULL", "OFF"] = "FULL"
     apps_dir: str = ""
     # Install the packages in backend/apps (Recipes, Documents) on start.
     app_builtin_install: bool = True

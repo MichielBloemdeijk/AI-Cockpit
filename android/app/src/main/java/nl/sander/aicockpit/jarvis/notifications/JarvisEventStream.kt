@@ -25,6 +25,7 @@ class JarvisEventStream(private val context: Context, private val onConnected: (
     private val store = CredentialStore(context)
     private val api = CockpitApi(store)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val reports = CursorReports()
     private val listeners = CopyOnWriteArraySet<(JSONObject) -> Unit>()
     private var job: Job? = null
     private var activeConnectionKey: String? = null
@@ -74,6 +75,14 @@ class JarvisEventStream(private val context: Context, private val onConnected: (
     fun addListener(listener: (JSONObject) -> Unit) { listeners += listener }
     fun removeListener(listener: (JSONObject) -> Unit) { listeners -= listener }
 
+    private fun reportCursor() {
+        val wait = reports.offer(SystemClock.elapsedRealtime()) ?: return
+        scope.launch {
+            try { delay(wait) } finally { reports.sending(SystemClock.elapsedRealtime()) }
+            runCatching { api.updateDevice(lockState(context), store.eventCursor) }
+        }
+    }
+
     private fun handle(event: JSONObject) {
         if (store.credential() == null) return
         if (event.optString("event_type") == "device.unlinked" && event.optJSONObject("payload")?.optString("device_id") == store.deviceId) {
@@ -94,7 +103,7 @@ class JarvisEventStream(private val context: Context, private val onConnected: (
         val sequence = event.optLong("sequence", store.eventCursor)
         if (sequence > store.eventCursor) {
             store.eventCursor = sequence
-            scope.launch { runCatching { api.updateDevice(lockState(context), sequence) } }
+            reportCursor()
         }
         listeners.forEach { listener -> runCatching { listener(event) } }
         val eventType = event.optString("event_type")

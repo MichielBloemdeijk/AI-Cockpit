@@ -133,7 +133,7 @@ def _create_engine(resolved_url: str) -> AsyncEngine:
                     try:
                         cursor.execute("PRAGMA foreign_keys=ON")
                         # Brokered actions retain crash-durable commits.
-                        cursor.execute("PRAGMA synchronous=FULL")
+                        cursor.execute(f"PRAGMA synchronous={settings.sqlite_synchronous}")
                         cursor.execute("PRAGMA busy_timeout=30000")
                     finally:
                         cursor.close()

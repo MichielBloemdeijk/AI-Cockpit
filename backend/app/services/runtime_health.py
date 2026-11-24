@@ -50,9 +50,14 @@ class RuntimeHealthService:
         self._stop = None
         self._last_healthy_write.clear()
 
+    @staticmethod
+    def write_interval() -> float:
+        """Seldom enough to leave the disk alone, often enough to never look stale."""
+        return min(5.0, settings.jarvis_component_stale_after_seconds / 4)
+
     async def healthy(self, component: str, *, detail: str | None = None, force: bool = False) -> None:
         monotonic = time.monotonic()
-        if not force and monotonic - self._last_healthy_write.get(component, 0.0) < 1.0:
+        if not force and monotonic - self._last_healthy_write.get(component, 0.0) < self.write_interval():
             return
         self._last_healthy_write[component] = monotonic
         timestamp = utc_now()
@@ -79,6 +84,7 @@ class RuntimeHealthService:
             )
 
     async def failed(self, component: str, error: BaseException | str) -> None:
+        self._last_healthy_write.pop(component, None)  # the recovery shows at once
         timestamp = utc_now()
         detail = " ".join(str(error).split()).strip()[:500] or "Unknown component failure"
         async with session_scope() as session:

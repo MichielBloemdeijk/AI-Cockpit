@@ -15,7 +15,7 @@ from time import monotonic
 from typing import Awaitable, Callable, Protocol, cast
 from uuid import uuid4
 
-from sqlalchemy import CursorResult, select, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.config import settings
@@ -247,6 +247,7 @@ class TaskOrchestrationService:
         self._stop = asyncio.Event()
         self._wake = asyncio.Event()
         self._last_batch_full = False
+        self._lease_renewed = 0.0
         self._loops: list[asyncio.Task] = []
 
     async def intake(self, *, before_commit: Callable[[], Awaitable[None]] | None = None) -> int:
@@ -254,6 +255,14 @@ class TaskOrchestrationService:
         from app.services.updates.presentations import task_presentation_service
         from app.services.orchestration.telemetry import age_ms, record
         started = monotonic()
+        async with session_scope() as session:
+            # Nothing new is the usual answer; it needs no write lock.
+            last = (await session.execute(select(TaskProjectionCheckpoint.last_sequence).where(
+                TaskProjectionCheckpoint.projection_key == CURSOR_KEY))).scalar_one_or_none()
+            if last is not None and before_commit is None and (await session.execute(select(func.max(
+                    JarvisLiveEvent.sequence)))).scalar_one_or_none() in {None, last}:
+                self._last_batch_full = False
+                return 0
         async with session_scope() as session:
             await session.execute(sqlite_insert(TaskProjectionCheckpoint).values(
                 projection_key=CURSOR_KEY, last_sequence=0,
@@ -295,6 +304,8 @@ class TaskOrchestrationService:
             for event in events:
                 if event.idempotency_key.startswith(("orchestration:", "orchestration-audit:")):
                     continue
+                if (event.payload_json or {}).get("settled"):
+                    continue  # retried already and the owner is told: no further automatic step
                 if event.event_type in {"task.requires_input", "task.failed", "task.interrupted",
                                        "task.turn.pending", "task.turn.admitted", "task.question.answered",
                                        "task.recovery.needed"}:
@@ -629,7 +640,8 @@ class TaskOrchestrationService:
             try:
                 await self.intake()
                 await runtime_health_service.healthy("background_feedback", detail="Code-only unified event intake")
-                if self.generation is not None:
+                if self.generation is not None and monotonic() - self._lease_renewed >= 5.0:
+                    self._lease_renewed = monotonic()
                     # Liveness runs independently of a deliberately blocked
                     # model. A claim expiry remains non-authoritative.
                     async with session_scope() as session:

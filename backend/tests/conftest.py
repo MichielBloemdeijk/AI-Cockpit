@@ -26,6 +26,7 @@ os.environ.setdefault("TASK_COMMAND_MODE", "trusted")
 # Tests drive the app runtime's steps directly instead of its background loop.
 os.environ.setdefault("APP_RUNTIME_ENABLED", "false")
 os.environ.setdefault("HEALER_ENABLED", "false")
+os.environ["SQLITE_SYNCHRONOUS"] = "OFF"
 # A process a test starts must never open the owner's database by default; tests that start one
 # point it at their own.
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///" + (
