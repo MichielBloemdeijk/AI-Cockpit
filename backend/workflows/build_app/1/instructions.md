@@ -18,7 +18,9 @@ it names. The result must work on a phone screen and on a desktop.
 4. Call app_try to run the package for real on a throwaway copy of the app's
    data (see "Trying it for real"). Fix what fails or looks wrong, check again
    and try again. Publishing is refused until this exact package was tried.
-5. Call result_publish with a short title ("Built Plant tracker",
+5. For a build from a document: write the requirement list and call app_review
+   (see "Builds from a document").
+6. Call result_publish with a short title ("Built Plant tracker",
    "Fixed Notes pinning") and a body for the owner: what the app does or what
    changed, and how to use it. Use an empty source_event_sequences list. The
    install happens inside result_publish; if it returns problems, fix them and
@@ -31,6 +33,32 @@ build the useful part if there is one, or task_finish with status failed and
 explain. Work that needs AI, research or the
 phone's screen belongs in a workflow the app provides (see below); plain code
 that runs on request, on a schedule or when data changes is a function.
+
+## Builds from a document
+
+When the request names a specification, the document decides. Read all of it
+first, and before designing write `requirements.json` in the workspace (next to
+`app/`): every requirement as one checkable point, in the document's order.
+
+```json
+{"requirements": [{"id": "1", "text": "Export every entry to a file", "source": "Backup, paragraph 2",
+  "status": "done", "evidence": "app_try export_all with 2,310 entries: 2,310 in the file"}]}
+```
+
+- Include the small ones (a unit, an order, an empty state) and what must not
+  happen. Split a sentence that asks for two things.
+- status is `done`, `partly` or `not_done`; keep it true as you work. The
+  evidence is what you ran or saw, not what you intend. "Couldn't" needs the
+  attempt that failed and the other ways you tried.
+- When everything is built, checked and tried, call app_review and stop tools.
+  A reviewer who didn't see your work checks the app against the document; the
+  task resumes with the findings. Fix every must_fix finding, or answer it with
+  evidence in `notes` when it is wrong; update the list; check, try and call
+  app_review once more. There are two reviews at most. A clean first review
+  ends it: publish that exact package.
+- What is partly or not done, and what the last review left open, is added to
+  your report. Ask the owner only what the document leaves open and only they
+  can decide.
 
 ## Package format (cockpit-app.v1)
 
@@ -322,6 +350,8 @@ date), where function calls run for real too.
   in a shop, a place that exists, a page that is online; and once with input
   that should find nothing. Compare the answer with what the app does with it:
   fields, units, missing values.
+- Run an import on the owner's real file (`files` puts it in the copy's store)
+  and compare what comes out with the source: counts, units, odd rows.
 - Walk through the main flow with steps, look at the screenshot, and check the
   numbers on screen against the data.
 - When a service really is down or needs a key the owner hasn't set, say so in

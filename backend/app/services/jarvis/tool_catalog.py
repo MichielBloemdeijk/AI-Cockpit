@@ -5,7 +5,7 @@ from copy import deepcopy
 from typing import Any
 
 from app.services.jarvis.brain import ALLOWED_SHELL_TOOLS
-from app.services.tasks.workflows import enabled_workflows
+from app.services.tasks.workflows import INTERNAL_WORKFLOWS, enabled_workflows
 from app.services.tasks.vocabulary import CONTROL_ACTIONS, TASK_IMPORTANCE
 
 
@@ -31,7 +31,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
         "intent_id": {"type": "string", "minLength": 1, "maxLength": 128,
                       "description": "Stable per-outcome ID within this user turn; share across admission routes."}}
     screen_definitions: list[str] = []
-    available = enabled_workflows()
+    available = [loaded for loaded in enabled_workflows() if loaded.id not in INTERNAL_WORKFLOWS]
     for loaded in available:
         screen_definitions.append(f"{loaded.id}@{loaded.version}")
     object_schema = {"type": "object", "properties": {}, "additionalProperties": False}

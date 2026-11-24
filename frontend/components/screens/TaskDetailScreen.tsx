@@ -18,7 +18,7 @@ import { ACTIVE_TASK_STATUSES, RETRYABLE_TASK_STATUSES as RETRYABLE, relativeTim
 /** Text reports and app builds share a title and body; an app build also names the installed app. */
 function textReport(artifact: TaskArtifact): { title: string; body: string; sources: number[]; app: string | null } | null {
   const envelope = artifact.content_json;
-  if (artifact.artifact_type !== "workflow_result" || !envelope || !["text-report.v1", "app-build.v1"].includes(String(envelope.schema))) return null;
+  if (artifact.artifact_type !== "workflow_result" || !envelope || !["text-report.v1", "app-build.v1", "app-review.v1"].includes(String(envelope.schema))) return null;
   const content = envelope.content;
   if (!content || typeof content !== "object" || Array.isArray(content)) return null;
   const value = content as Record<string, unknown>;

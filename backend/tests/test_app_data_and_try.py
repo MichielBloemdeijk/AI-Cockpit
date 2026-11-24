@@ -237,6 +237,13 @@ async def test_a_new_app_seeds_and_fails_visibly_in_a_try(tmp_path, monkeypatch)
     report = await app_platform.try_package(diary(tmp_path / "v1"), calls=[], steps=[
         {"expect_text": "450 entries"}, {"click": "#go"}, {"expect_text": "kcal", "selector": "#found"}])
     assert report["seed"][0]["ok"] and report["seed"][0]["records"] == {"entry": 450}
+    real = tmp_path / "export.csv"
+    real.write_text("2026-01-01,1 2026-01-02,2")
+    given = await app_platform.try_package(diary(tmp_path / "w1", seed=False), steps=[{"expect_text": "2 entries"}],
+                                           calls=[{"function": "import_diary", "input": {}}], files={"seed/diary.csv": real})
+    assert given["ok"] and given["calls"][0]["output"] == {"imported": 2, "all": 2}
+    missing = await app_platform.try_package(tmp_path / "w1", calls=[], steps=[], files={"seed/diary.csv": tmp_path / "no"})
+    assert missing["ok"] is False and "ui" not in missing
     assert report["ok"] is False and "lookup answered 503" in json.dumps(report["ui"])
     assert await app_platform.list_apps() == [] or "diary" not in [a.slug for a in await app_platform.list_apps()]
 

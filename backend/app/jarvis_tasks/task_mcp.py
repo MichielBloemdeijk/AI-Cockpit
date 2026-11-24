@@ -130,9 +130,24 @@ def _app_package_tools() -> list[dict[str, Any]]:
                  "function": {"type": "string"}, "input": {}}, "required": ["function"], "additionalProperties": False}},
              "steps": {"type": "array", "maxItems": 60, "items": {"type": "object"},
                        "description": "UI steps as in tests/ui.json; omit to only load the app."},
+             "files": {"type": "object", "additionalProperties": {"type": "string"}, "description": (
+                 "Real files to put in the copy's file store first: {name in the store: full path}, for example an "
+                 "export the app imports.")},
              "device": {"type": "object", "description": "Camera and picker answers, as in tests/ui.json."},
              "open": {"type": "object", "description": "{collection, key} to start the app on."}},
              "additionalProperties": False}},
+        {"name": "app_review", "description": (
+            "For a build from a document: have ./app checked against it by a reviewer who didn't build it. Needs "
+            "requirements.json, and a package that passes app_check and was tried with app_try. Parks this task "
+            "until the review ends; call it again then, with the package unchanged, to get the findings. At most "
+            "two reviews. Required before result_publish."),
+         "inputSchema": {"type": "object", "properties": {"notes": {"type": "string", "maxLength": 8000, "description": (
+             "For the reviewer: what you fixed since its findings, and any finding you think is wrong, with evidence.")}},
+             "additionalProperties": False}},
+        {"name": "review_material", "description": (
+            "What to review: copies the built package into ./app (your own copy) and returns the document's path, the "
+            "builder's requirement list with its claims, its notes, and your findings of an earlier round."),
+         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     ]
 
 
@@ -488,6 +503,16 @@ async def _tool_catalog(workflow_schema: str | None = None, capabilities: list[s
     return common
 
 
+def _with_screenshot(result: dict[str, Any]) -> dict[str, Any]:
+    """app_try's screenshot goes back as an image, so it is looked at and not only saved."""
+    ui = result["structuredContent"].get("ui")
+    path = ui.get("screenshot") if isinstance(ui, dict) else None
+    if path and Path(path).is_file():
+        result["content"].append({"type": "image", "mimeType": "image/png",
+                                  "data": base64.b64encode(Path(path).read_bytes()).decode("ascii")})
+    return result
+
+
 async def _image_result(arguments: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
     if not getattr(args, "workflow_schema", None) or arguments:
         raise ValueError("Image inspection is unavailable for this workflow or arguments")
@@ -616,7 +641,7 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)
         return await _start_core_change(arguments, args)
-    if name in {"app_checkout", "app_check", "app_catalog", "app_try"}:
+    if name in {"app_checkout", "app_check", "app_catalog", "app_try", "app_review", "review_material"}:
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)
         return await _app_package_call(name, arguments, args)
@@ -627,6 +652,14 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
             raise ValueError("Result publication has missing or unsupported arguments")
         content = {field: value for field, value in arguments.items() if field not in {"operation_key", "base_revision"}}
         key = arguments["operation_key"]
+        if workflow_schema == "app-review.v1":
+            from app.services import app_reviews
+            from app.services.results.types import AppReview
+            AppReview.model_validate(content)
+            await app_reviews.check_complete(args.task_id, content)
+            # The task page shows the body: the findings belong in it.
+            if content["findings"]:
+                content["body"] += "\n\n" + app_reviews.findings_text(content["findings"])
         if workflow_schema == "app-build.v1":
             try:
                 await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
@@ -769,9 +802,19 @@ async def _app_package_call(name: str, arguments: dict[str, Any], args: argparse
     if name == "app_check":
         return await app_platform.check_package(package, screenshots=args.workspace / APP_CHECK_DIR)
     if name == "app_try":
-        if set(arguments) - {"calls", "steps", "device", "open"}:
-            raise ValueError("app_try takes calls, steps, device and open")
+        if set(arguments) - {"calls", "steps", "device", "open", "files"}:
+            raise ValueError("app_try takes calls, steps, device, open and files")
         return await _try_app(package, arguments, args)
+    if name == "review_material":
+        from app.services import app_reviews
+        if arguments:
+            raise ValueError("review_material takes no arguments")
+        return await app_reviews.material(args.task_id, args.workspace)
+    if name == "app_review":
+        notes = arguments.get("notes", "")
+        if set(arguments) - {"notes"} or not isinstance(notes, str):
+            raise ValueError("app_review takes notes")
+        return await _review_app(package, notes, args)
     if name == "app_catalog":
         if arguments:
             raise ValueError("app_catalog takes no arguments")
@@ -860,9 +903,14 @@ async def _try_app(package: Path, arguments: dict[str, Any], args: argparse.Name
     """Run ./app for real and remember what was tried on this exact package."""
     from app import app_platform
 
+    from app.services.tasks.worker_access import denied
+    files = {str(name): Path(str(path)).resolve() for name, path in (arguments.get("files") or {}).items()}
+    for path in files.values():
+        if reason := denied(path):
+            return {"ok": False, "problems": [reason]}
     report = await app_platform.try_package(
         package, calls=list(arguments.get("calls") or []), steps=list(arguments.get("steps") or []),
-        device=arguments.get("device"), target=arguments.get("open"), screenshots=args.workspace / APP_TRY_DIR)
+        device=arguments.get("device"), target=arguments.get("open"), files=files, screenshots=args.workspace / APP_TRY_DIR)
     if "ui" not in report:
         return report  # nothing ran
     digests = app_platform.tried_digests(package)
@@ -878,6 +926,31 @@ async def _try_app(package: Path, arguments: dict[str, Any], args: argparse.Name
     record = {"functions": tried, "functions_digest": digests["functions"], "package": digests["package"]}
     (args.workspace / APP_TRIED_FILE).write_text(json.dumps(record), encoding="utf-8")
     return report
+
+
+async def _untried(package: Path, args: argparse.Namespace) -> list[str]:
+    from app import app_platform
+    try:
+        current = (await app_platform.get_active(_package_identity(args)["slug"])).package_path
+    except app_platform.AppNotFound:
+        current = None
+    return app_platform.untried(package, _read_json(args.workspace / APP_TRIED_FILE), current)
+
+
+async def _review_app(package: Path, notes: str, args: argparse.Namespace) -> dict[str, Any]:
+    """A review needs a package that is ready; the outcome of one that ended needs nothing more."""
+    from app import app_platform
+    from app.services import app_reviews
+
+    found = await app_reviews.reviews(args.task_id, args.run_id)
+    starts = not found.running and (found.latest is None or found.latest["package"] != app_reviews.digest(package))
+    if starts and len(found.done) < app_reviews.MAX_REVIEWS and await app_reviews.specification(args.run_id):
+        app_reviews.read_requirements(args.workspace)
+        report = await app_platform.check_package(package, screenshots=args.workspace / APP_CHECK_DIR)
+        problems = report["problems"] if not report["ok"] else await _untried(package, args)
+        if problems:
+            return {"status": "not_ready", "problems": problems}
+    return await app_reviews.request_review(args, package, notes=notes)
 
 
 def _install_notes(args: argparse.Namespace) -> str:
@@ -896,14 +969,14 @@ async def _install_built_app(args: argparse.Namespace) -> dict[str, Any]:
     if not report["ok"]:
         return {"status": "not_installed", "problems": report["problems"],
                 "tests": [{key: test[key] for key in ("name", "ok", "error", "problems")} for test in report["tests"]]}
+    from app.services import app_reviews
     record = _read_json(args.workspace / APP_TRIED_FILE)
-    try:
-        current = (await app_platform.get_active(_package_identity(args)["slug"])).package_path
-    except app_platform.AppNotFound:
-        current = None
-    untried = app_platform.untried(package, record, current)
-    if untried:
-        return {"status": "not_installed", "problems": untried, "tests": []}
+    problems = await _untried(package, args)
+    review_lines: list[str] = []
+    if not problems:
+        problems, review_lines = await app_reviews.gate(args, package)
+    if problems:
+        return {"status": "not_installed", "problems": problems, "tests": []}
     try:
         installed = await app_platform.install_package(package)
     except app_platform.ManifestError as exc:
@@ -916,7 +989,9 @@ async def _install_built_app(args: argparse.Namespace) -> dict[str, Any]:
     lines += [line for name, error in sorted((record.get("functions") or {}).items())
               if error and (functions.get(name) or {}).get("effect") == "none"
               and (line := f"Failed when tried for real: {name}: {error}"[:500]) not in lines]
-    (args.workspace / APP_INSTALL_FILE).write_text(json.dumps({"run": args.run_id, "lines": lines}), encoding="utf-8")
+    lines += [line for line in review_lines if line not in lines]
+    (args.workspace / APP_INSTALL_FILE).write_text(
+        json.dumps({"run": args.run_id, "lines": app_reviews.clipped(lines)}), encoding="utf-8")
     failed = [seed for seed in seeds if seed["status"] == "failed"]
     if failed:
         return {"status": "installed_without_its_data", "version": installed.version, "problems": [
@@ -949,7 +1024,7 @@ async def _handle(request: dict[str, Any], args: argparse.Namespace) -> dict[str
                 raise ValueError("Tool arguments must be an object")
             result = (
                 await _image_result(arguments, args)
-                if name == "task_context_images" else _result(await _call(name, arguments, args))
+                if name == "task_context_images" else _with_screenshot(_result(await _call(name, arguments, args)))
             )
         except Exception as exc:
             result = _result({"error": type(exc).__name__, "detail": str(exc)[:250]}, error=True)

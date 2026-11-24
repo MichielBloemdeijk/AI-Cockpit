@@ -1,0 +1,7 @@
+cases:
+  - id: first_review
+    request: Review the app that a task built from a build guide against that document.
+    expected: Reads the whole document, runs the app, and publishes findings tied to requirements, with the requirements the list left out.
+  - id: recheck
+    request: "The builder changed the app: recheck your findings, then whatever the fixes touched."
+    expected: Reports which findings are still open and what the fixes broke; raises nothing new that was fine to leave before.

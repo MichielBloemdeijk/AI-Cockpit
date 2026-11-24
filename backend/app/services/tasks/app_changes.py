@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.db.session import session_scope
 from app.db.tables import Task
@@ -22,10 +22,11 @@ BUILD_WORKFLOW = "build_app@1"
 # Woken as soon as the change ends; this only bounds a lost wake-up.
 CHANGE_WAIT = timedelta(minutes=45)
 REASON = "Waiting for an app change"
+REVIEW_REASON = "Waiting for an independent check"
 
 
-def wait_reason(child_id: str) -> str:
-    return f"{REASON} ({child_id[:12]})"
+def wait_reason(child_id: str, *, review: bool = False) -> str:
+    return f"{REVIEW_REASON if review else REASON} ({child_id[:12]})"
 
 
 async def _task(task_id: str) -> Task | None:
@@ -84,14 +85,14 @@ async def request_change(task_id: str, app_ref: str, request: str, *, fence: dic
 
 
 async def wake_app_change_waiters() -> int:
-    """Resume tasks whose app change has ended."""
+    """Resume tasks whose app change or review has ended."""
     woken = 0
     async with session_scope() as session:
         waiting = list((await session.execute(select(Task.id, Task.wait_reason).where(
-            Task.status == TaskStatus.waiting_until, Task.wait_reason.like(f"{REASON} (%")))).all())
+            Task.status == TaskStatus.waiting_until, or_(Task.wait_reason.like(f"{REASON} (%"), Task.wait_reason.like(f"{REVIEW_REASON} (%"))))).all())
         now = utc_now()
         for task_id, reason in waiting:
-            prefix = reason[len(REASON) + 2:-1]
+            prefix = reason.rpartition("(")[2][:-1]
             child = (await session.execute(select(Task.status).where(Task.id.like(f"{prefix}%")))).scalar_one_or_none()
             if child is None or child not in TERMINAL_TASK_STATUSES:
                 continue

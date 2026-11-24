@@ -22,7 +22,9 @@ from app.services.results.types import COLLECTION_PREFIX, is_output_schema, RESU
 
 _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 # Capabilities only core workflows may hold.
-CORE_ONLY_CAPABILITIES = {"app.package@1", "core.change@1"}
+CORE_ONLY_CAPABILITIES = {"app.package@1", "app.review@1", "core.change@1"}
+# Started by Jarvis itself, never from a conversation.
+INTERNAL_WORKFLOWS = {"review_app"}
 # Changes to Jarvis itself think harder than other work; the rest uses task_reasoning_effort (plan 19).
 WORKFLOW_EFFORT = {"change_core": "high"}
 

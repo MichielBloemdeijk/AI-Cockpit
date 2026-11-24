@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, ValidationError
@@ -39,6 +39,30 @@ class AppBuild(TextReport):
     version: StrictInt = Field(ge=1)
 
 
+class ReviewFinding(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    requirement: StrictStr = Field(min_length=1, max_length=40,
+                                   description="The requirement's id, or \"missing\" for one the list left out.")
+    severity: Literal["must_fix", "minor"]
+    problem: StrictStr = Field(min_length=1, max_length=1500,
+                               description="What is wrong and what the document asks, concrete enough to fix.")
+    evidence: StrictStr = Field(min_length=1, max_length=1500, description="What you ran or read that shows it.")
+
+
+class CheckedRequirement(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    requirement: StrictStr = Field(min_length=1, max_length=40)
+    verdict: Literal["met", "partly", "not_met"]
+    how: StrictStr = Field(min_length=10, max_length=600, description="What you ran or read to see it, and what it showed.")
+
+
+class AppReview(TextReport):
+    """What an independent review of a build against its document found."""
+    checked: list[CheckedRequirement] = Field(min_length=1, max_length=250, description=(
+        "Your own verdict on every requirement of the builder's list, and on each one it left out."))
+    findings: list[ReviewFinding] = Field(max_length=40)
+
+
 # Filled in from the installed package rather than by the builder.
 INSTALL_FIELDS = ("slug", "version")
 
@@ -51,6 +75,7 @@ class ResultType:
 RESULT_TYPES = {
     "text-report.v1": ResultType(TextReport),
     "app-build.v1": ResultType(AppBuild),
+    "app-review.v1": ResultType(AppReview),
 }
 
 

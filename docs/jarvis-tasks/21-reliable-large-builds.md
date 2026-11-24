@@ -372,6 +372,51 @@ once), the suite, and the installed food tracker tried on a copy of its data wit
 real Open Food Facts lookups (one found, one not). Not checked: a whole build by
 a worker with these tools; that is stage 9.
 
+## Built (2026-11-25, stage 6)
+
+A loop instead of the single pass of 5.2, at most **two** reviews (owner, 2026-11-25),
+before installing rather than after, since publishing ends the build.
+
+- **Which builds.** Those whose request names a specification; the run's own
+  request decides, so a later small change of the same task isn't held to it.
+- **Requirement list.** A requirements.json in the build's workspace: each with its
+  place in the document, done, partly or not done, and evidence. The report gets
+  the counts and every one that isn't done.
+- **Reviewer.** `app_review` freezes the package, starts a `review_app@1` task and
+  parks the build, as `app_change` does (`services/app_reviews.py`). It is its own
+  worker with its own context; Jarvis starts it, not a subagent of the builder's. It reads
+  the document, checks the list for what it left out, runs its own copy of the
+  package with `app_try`, and publishes findings: must fix or minor. A minor
+  finding doesn't block.
+- **Second round.** A follow-up on the same review task with the builder's notes; it
+  rechecks its findings and what the fixes touched. After it the build may
+  publish, and what is open is in the report, also when the builder changed the app afterwards.
+- **The gate** reads the review task's published results: an approved review of
+  exactly this package (its version number aside), or two reviews. A review
+  that can't run is written in the report and stops nothing.
+- `app_try` returns its screenshot as an image, so it is looked at. This replaces
+  "`app_check` requires that the screenshots were opened".
+- Builds from a document get the large model with stage 7 (5.3); until then
+  build and review run on the normal one.
+
+Checked: `test_app_reviews.py` (both rounds, the limit, a review that can't run),
+the suite, and two live reviews of the installed food tracker against its guide
+on disposable databases, with a requirement list that claimed "done" for known
+defects and left NEVO out (Sonnet 5.5, medium; about 720,000 tokens each, 90 % cached):
+
+| Known defect | First | Second |
+|---|---|---|
+| Backup of 200 entries | found | found |
+| No NEVO data in the app | missed | found |
+| ml basis lost on import | missed | **missed** |
+
+The first took 142 s and couldn't run the import: `app_try` had no way to give a
+function a real file. So `app_try` takes `files`, and a review must give its own
+verdict on every requirement, with a finding for each that isn't met (the second
+then imported the real diary: 2,310 entries). The ml defect shows the limit: it was
+called met from the schema, without comparing units with the source. A stronger model (stage 7)
+may help; it's the check for stage 9. Not checked live: the whole loop in one build.
+
 ## Testing
 
 - **Offline:** 50 pending tasks with long results stay under the cap; the exact

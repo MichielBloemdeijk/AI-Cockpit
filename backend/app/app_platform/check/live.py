@@ -182,6 +182,7 @@ def untried(root: Path, record: dict[str, Any] | None, installed: Path | None) -
 
 async def try_package(root: Path, *, calls: list[dict[str, Any]], steps: list[dict[str, Any]],
                       device: dict[str, Any] | None = None, target: dict[str, Any] | None = None,
+                      files: dict[str, Path] | None = None,
                       screenshots: Path | None = None) -> dict[str, Any]:
     try:
         manifest, schemas = load_package(root)
@@ -202,6 +203,14 @@ async def try_package(root: Path, *, calls: list[dict[str, Any]], steps: list[di
     await services.load()
     report: dict[str, Any] = {"ok": True, "problems": [], "records_before": services.counts(), "seed": [], "calls": []}
 
+    for stored, source in (files or {}).items():
+        try:
+            if source.stat().st_size > app_files.FILE_LIMIT_BYTES:
+                raise ValueError("files are at most 25 MiB")
+            await services.files_write(stored, base64.b64encode(source.read_bytes()).decode(),
+                                       mimetypes.guess_type(source.name)[0])
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "problems": [f"{stored}: {exc}"]}
     for spec in manifest.seed:
         held = [name for name in spec.collections if services.counts().get(name)]
         if held:
