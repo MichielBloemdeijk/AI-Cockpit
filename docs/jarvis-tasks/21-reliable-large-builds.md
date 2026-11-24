@@ -281,6 +281,30 @@ is not one that notifies (2.7, stage 3).
 
 Not checked live: a voice call with many pending updates.
 
+## Built (2026-11-24, stage 3)
+
+- **Disk.** Test databases commit without flushing (`sqlite_synchronous`, FULL
+  everywhere else). A full suite beside the live Jarvis, still on the old release: no statement
+  over 5 s in three runs (before: up to 32 s), and 2:20 instead of 4:21. This
+  confirms the flushes as the cause.
+- **Idle writes** went from at least 17 a second to 3: three notifications the
+  background held back were rewritten five times a second for good; health marks
+  every 5 s (stale after 30); no write lock for empty assignment, intake and outbox
+  rounds; idle workers report every 5 s.
+- **A worker that dies.** The background retries once. The second death had been
+  dropped because its failure text equals the first, so it counted as handled.
+  Now it is settled: one notification with the plain cause, and no further
+  automatic step. The 30-second wait before the retry was not built: workers
+  no longer die of a short stall.
+- **Phone.** `CursorReports` sends at most one update per five seconds, at once
+  after a quiet spell. A failed call returns to "Hey Jarvis" after four seconds
+  when that was on; it never starts another call.
+- `latest_native_binding` orders by run: two runs within one second could swap.
+
+Checked: `test_background_writes.py`, the suite twice, the Android unit tests, and
+`verify-audio-controls.py` on the emulator (real WebRTC audio): all checks passed,
+the failed call among them. Not checked: the real phone.
+
 ## Testing
 
 - **Offline:** 50 pending tasks with long results stay under the cap; the exact

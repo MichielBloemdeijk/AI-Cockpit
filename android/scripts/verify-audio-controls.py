@@ -200,10 +200,12 @@ def main():
         report["checks"]["natural_end_restores_wake_preference"] = True
         click("Listen now"); wait_mode("live")
         local.get("/disconnect").raise_for_status()
-        failed = wait_mode("error")
-        screen.wait_for("connection loss releases audio", lambda: probe()["recorders"] == 0 and not probe()["owner"], seconds=10)
-        report["checks"]["connection_loss_releases_audio_without_live_retry"] = True
-        click("Hey Jarvis"); wait_mode("waiting")
+        calls = len(rows("SELECT id FROM live_sessions"))
+        wait_mode("error")
+        # A failed call goes back to the wake preference by itself (plan 21), never to another Live call.
+        rearmed = wait_mode("waiting")
+        assert rearmed["recorders"] == 1 and len(rows("SELECT id FROM live_sessions")) == calls, rearmed
+        report["checks"]["connection_loss_listens_again_without_live_retry"] = True
         click("Listen now"); wait_mode("live")
         count = len(rows("SELECT id FROM live_sessions"))
         screen.adb(serial, "shell", "am", "force-stop", screen.PACKAGE)
