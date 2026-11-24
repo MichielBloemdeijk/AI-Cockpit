@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from dataclasses import dataclass, field
+from datetime import timedelta
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,8 @@ from app.app_platform import files as app_files
 from app.app_platform import network
 from app.app_platform.events import event_depth
 from app.app_platform.lifecycle import ActiveApp, get_active
-from app.app_platform.records import RecordError, delete_record, get_record, put_record, query_records
+from app.app_platform.records import RecordError, delete_record, get_record, put_record, put_records, query_page
+from app.app_platform.selection import select_records
 from app.app_platform.store import AppFunctionRun, apps_session, utc_now
 
 RUNNER = Path(__file__).parent / "function_runner.py"
@@ -90,7 +92,7 @@ class Services:
             return await self.fetch(params)
         handler = {
             "data.get": self.data_get, "data.put": self.data_put, "data.delete": self.data_delete,
-            "data.query": self.data_query, "files.list": self.files_list, "files.read": self.files_read,
+            "data.page": self.data_page, "data.put_many": self.data_put_many, "files.list": self.files_list, "files.read": self.files_read,
             "files.write": self.files_write, "files.delete": self.files_delete,
             "workflows.start": self.workflows_start, "secrets.get": self.secrets_get,
             "oauth.token": self.oauth_token,
@@ -135,8 +137,11 @@ class AppServices(Services):
     async def data_delete(self, collection, key, expected_revision=None):
         return await delete_record(self.slug, collection, key, expected_revision=expected_revision)
 
-    async def data_query(self, collection, where=None, order=None, limit=50):
-        return await query_records(self.slug, collection, where=where, order=order, limit=limit or 50)
+    async def data_page(self, collection, where=None, order=None, limit=50, cursor=None):
+        return await query_page(self.slug, collection, where=where, order=order, limit=limit or 50, cursor=cursor)
+
+    async def data_put_many(self, collection, records):
+        return await put_records(self.slug, collection, records)
 
     async def files_list(self, prefix=None):
         return await app_files.list_files(self.slug, prefix)
@@ -190,9 +195,18 @@ class MemoryServices(Services):
         self.workflows = workflows or {}
         self.started: list[dict[str, str]] = []
         self.fetched: list[str] = []  # each request's host, so a check can count them
-        self.records = {(collection, key): {"key": key, "value": value, "revision": 1}
-                        for collection, values in records.items() for key, value in values.items()}
+        self.records: dict[tuple[str, str], dict[str, Any]] = {}
+        for collection, values in records.items():
+            for key, value in values.items():
+                self._store_record(collection, key, value, 1)
         self.files = dict(files)
+
+    def _store_record(self, collection, key, value, revision) -> dict[str, Any]:
+        # Each write is a moment later than the one before, so "newest first" is exact.
+        self._moment = max(utc_now(), getattr(self, "_moment", utc_now()) + timedelta(microseconds=1))
+        record = {"key": key, "value": value, "revision": revision, "updated_at": self._moment.isoformat()}
+        self.records[(collection, key)] = record
+        return record
 
     def _collection(self, collection, *, write=False):
         if collection not in self.schemas:
@@ -219,23 +233,21 @@ class MemoryServices(Services):
         revision = current["revision"] if current else 0
         if expected_revision is not None and expected_revision != revision:
             raise RecordError(f"Expected revision {expected_revision}, found {revision}")
-        record = {"key": key, "value": value, "revision": revision + 1}
-        self.records[(collection, key)] = record
-        return record
+        return self._store_record(collection, key, value, revision + 1)
+
+    async def data_put_many(self, collection, records):
+        for record in records:
+            await self.data_put(collection, record["key"], record["value"])
+        return len(records)
 
     async def data_delete(self, collection, key, expected_revision=None):
         self._collection(collection, write=True)
         return self.records.pop((collection, key), None) is not None
 
-    async def data_query(self, collection, where=None, order=None, limit=50):
+    async def data_page(self, collection, where=None, order=None, limit=50, cursor=None):
         self._collection(collection)
-        found = [record for (name, _), record in self.records.items() if name == collection
-                 and all(record["value"].get(field) == value for field, value in (where or {}).items())]
-        if order:
-            field = order.removeprefix("-")
-            found.sort(key=lambda record: str(record["key"] if field == "key" else record["value"].get(field, "")),
-                       reverse=order.startswith("-"))
-        return found[:limit or 50]
+        return select_records([record for (name, _), record in self.records.items() if name == collection],
+                              where=where, order=order, limit=limit or 50, cursor=cursor)
 
     async def secrets_get(self, name):
         # Tests never see real secrets: a granted one reads as "test-<name>".
@@ -381,8 +393,9 @@ async def run_function(slug: str, name: str, input: Any = None, *, trigger: str 
                        depth: int = 0) -> RunResult:
     """Run an installed app's function for real and log it.
 
-    trigger is "call" (Jarvis or the UI), "task" (a task worker's app_call), "schedule", "event" or
-    "debug" (a repairing worker's debug_app_call, which records no app error). `depth` is the
+    trigger is "call" (Jarvis or the UI), "task" (a task worker's app_call), "schedule", "event",
+    "seed" (loading data on install) or "debug" (a repairing worker's debug_app_call). The last two
+    record no app error: the worker that started them sees it. `depth` is the
     event chain depth of what triggered it; the run's own writes are one deeper.
     """
     from app.app_platform.errors import record_error
@@ -420,7 +433,7 @@ async def run_function(slug: str, name: str, input: Any = None, *, trigger: str 
         stale = select(AppFunctionRun.id).where(AppFunctionRun.app_slug == slug).order_by(
             AppFunctionRun.started_at.desc()).offset(RUNS_KEPT_PER_APP)
         await session.execute(delete(AppFunctionRun).where(AppFunctionRun.id.in_(stale)))
-    if not result.ok and trigger != "debug":  # a repairing worker's own call must not start a repair of it
+    if not result.ok and trigger not in {"debug", "seed"}:  # a worker's own call must not start a repair
         await record_error(slug, f"Function {name} failed ({trigger}): {result.error}",
                            "\n".join(part for part in (result.traceback, result.logs) if part))
     return result

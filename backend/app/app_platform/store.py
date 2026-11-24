@@ -156,6 +156,16 @@ class AppRepair(AppsBase):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 
+class AppSeed(AppsBase):
+    """A seed step of an app: running, loaded, skipped (its collections held data) or failed."""
+    __tablename__ = "app_seeds"
+
+    app_slug: Mapped[str] = mapped_column(String(48), ForeignKey("installed_apps.slug", ondelete="CASCADE"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(48), primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
 class AppSecret(AppsBase):
     """A secret an app's functions may read, encrypted with DPAPI (`secrets.py`)."""
     __tablename__ = "app_secrets"

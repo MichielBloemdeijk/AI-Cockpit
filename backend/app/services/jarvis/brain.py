@@ -362,13 +362,15 @@ class RestrictedBrainGateway:
             collection = next(iter(app.collections))
         where = arguments.get("where") if isinstance(arguments.get("where"), dict) else None
         try:
-            records = await app_platform.query_records(app.slug, collection, where=where,
-                                                       order=arguments.get("order") or None,
-                                                       limit=min(int(arguments.get("limit") or 20), 50))
+            page = await app_platform.query_page(app.slug, collection, where=where,
+                                                 order=arguments.get("order") or None,
+                                                 limit=min(int(arguments.get("limit") or 20), 50),
+                                                 cursor=arguments.get("cursor") or None)
         except app_platform.RecordError as exc:
             return {"found": True, "error": str(exc), "collections": sorted(app.collections)}
         return {"found": True, "app": app.title, "collection": collection,
-                "records": [{"key": record["key"], "value": record["value"]} for record in records]}
+                "records": [{"key": record["key"], "value": record["value"]} for record in page["records"]],
+                **({"cursor": page["cursor"]} if page["cursor"] else {})}
 
     async def _execute(
         self,

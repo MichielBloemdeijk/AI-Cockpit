@@ -112,23 +112,23 @@ def _record_error(exc: app_platform.RecordError) -> HTTPException:
 async def query_app_records(
     slug: str,
     collection: str,
-    where: str | None = Query(default=None, max_length=2000, description="JSON object of field equality filters"),
+    where: str | None = Query(default=None, max_length=2000, description="JSON object of field filters: a value or a range"),
     order: str | None = Query(default=None, max_length=80),
     # More than 200 returns the first 200, as in the package check and functions.
     limit: int = Query(default=50, ge=1),
+    cursor: str | None = Query(default=None, max_length=4000, description="The previous page's cursor"),
 ) -> dict[str, Any]:
     try:
         filters = json.loads(where) if where else None
         if filters is not None and not isinstance(filters, dict):
             raise app_platform.RecordError("where must be a JSON object")
-        records = await app_platform.query_records(slug, collection, where=filters, order=order, limit=limit)
+        return await app_platform.query_page(slug, collection, where=filters, order=order, limit=limit, cursor=cursor)
     except json.JSONDecodeError as exc:
         raise HTTPException(422, "where must be valid JSON") from exc
     except app_platform.AppNotFound as exc:
         raise _not_found(exc) from exc
     except app_platform.RecordError as exc:
         raise _record_error(exc) from exc
-    return {"records": records}
 
 
 @router.get("/data/{slug}/{collection}/{key}", dependencies=[Depends(app_data_access)])

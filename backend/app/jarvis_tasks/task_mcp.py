@@ -32,6 +32,9 @@ from app.services.results.types import publish_schema  # noqa: E402
 # A build_app run keeps the package it builds here, inside its workspace.
 APP_PACKAGE_DIR = "app"
 APP_CHECK_DIR = ".app-check"
+APP_TRY_DIR = ".app-try"
+APP_TRIED_FILE = ".app-tried.json"
+APP_INSTALL_FILE = ".app-installed.json"
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -115,6 +118,21 @@ def _app_package_tools() -> list[dict[str, Any]]:
             "Returns problems, each test's outcome, the rendered text and screenshot paths under "
             "./.app-check. Fix every problem before result_publish."),
          "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+        {"name": "app_try", "description": (
+            "Run ./app for real before installing it, on a throwaway copy of the app's data: its seed steps, the "
+            "functions you call with real input, real network, secrets and account, and then its UI in headless "
+            "Chromium with your steps (the same steps as in tests/ui.json), where function calls also run for "
+            "real. Nothing is kept; functions with an external effect never run. Returns each output or error, the "
+            "UI's text and a screenshot in ./.app-try. Required before result_publish when functions, UI or seed changed: "
+            "run every function, with input the owner would really use, and walk through the main flow."),
+         "inputSchema": {"type": "object", "properties": {
+             "calls": {"type": "array", "maxItems": 20, "items": {"type": "object", "properties": {
+                 "function": {"type": "string"}, "input": {}}, "required": ["function"], "additionalProperties": False}},
+             "steps": {"type": "array", "maxItems": 60, "items": {"type": "object"},
+                       "description": "UI steps as in tests/ui.json; omit to only load the app."},
+             "device": {"type": "object", "description": "Camera and picker answers, as in tests/ui.json."},
+             "open": {"type": "object", "description": "{collection, key} to start the app on."}},
+             "additionalProperties": False}},
     ]
 
 
@@ -598,7 +616,7 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)
         return await _start_core_change(arguments, args)
-    if name in {"app_checkout", "app_check", "app_catalog"}:
+    if name in {"app_checkout", "app_check", "app_catalog", "app_try"}:
         await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
             execution_run_id=args.run_id, claim_token=args.claim_token)
         return await _app_package_call(name, arguments, args)
@@ -617,11 +635,13 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
                 # Without authority nothing is installed; only replaying the
                 # completed publication can still succeed below.
                 content.update(_package_identity(args))
+                content["body"] = str(content.get("body") or "") + _install_notes(args)
             else:
                 installed = await _install_built_app(args)
                 if "problems" in installed:
                     return installed
                 content.update(installed)
+                content["body"] = str(content.get("body") or "") + _install_notes(args)
         await task_service.complete(
             args.task_id, summary=content["title"], idempotency_key=f"workflow:{args.run_id}:{key}",
             workflow_result=content, workflow_operation_key=key,
@@ -748,6 +768,10 @@ async def _app_package_call(name: str, arguments: dict[str, Any], args: argparse
     package = args.workspace / APP_PACKAGE_DIR
     if name == "app_check":
         return await app_platform.check_package(package, screenshots=args.workspace / APP_CHECK_DIR)
+    if name == "app_try":
+        if set(arguments) - {"calls", "steps", "device", "open"}:
+            raise ValueError("app_try takes calls, steps, device and open")
+        return await _try_app(package, arguments, args)
     if name == "app_catalog":
         if arguments:
             raise ValueError("app_catalog takes no arguments")
@@ -825,6 +849,44 @@ def _package_identity(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("The app package has no readable manifest") from exc
 
 
+def _read_json(path: Path) -> dict[str, Any]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+async def _try_app(package: Path, arguments: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    """Run ./app for real and remember what was tried on this exact package."""
+    from app import app_platform
+
+    report = await app_platform.try_package(
+        package, calls=list(arguments.get("calls") or []), steps=list(arguments.get("steps") or []),
+        device=arguments.get("device"), target=arguments.get("open"), screenshots=args.workspace / APP_TRY_DIR)
+    if "ui" not in report:
+        return report  # nothing ran
+    digests = app_platform.tried_digests(package)
+    record = _read_json(args.workspace / APP_TRIED_FILE)
+    if record.get("functions_digest") != digests["functions"]:
+        record["functions"] = {}
+    tried = dict(record.get("functions") or {})
+    for call in [*report["calls"]]:
+        tried[call["function"]] = None if call["ok"] else call["error"]
+    for spec, seeded in zip(_read_json(package / "cockpit-app.json").get("seed") or [], report["seed"]):
+        if "ok" in seeded:
+            tried[spec["function"]] = None if seeded["ok"] else seeded["error"]
+    record = {"functions": tried, "functions_digest": digests["functions"], "package": digests["package"]}
+    (args.workspace / APP_TRIED_FILE).write_text(json.dumps(record), encoding="utf-8")
+    return report
+
+
+def _install_notes(args: argparse.Namespace) -> str:
+    """What the install itself found, added to the report; a replayed publication adds the same."""
+    noted = _read_json(args.workspace / APP_INSTALL_FILE)
+    lines = noted.get("lines") if noted.get("run") == args.run_id else None
+    return "\n\n" + "\n".join(lines) if lines else ""
+
+
 async def _install_built_app(args: argparse.Namespace) -> dict[str, Any]:
     """Install ./app when it passes the check; returns the installed identity or the problems."""
     from app import app_platform
@@ -834,10 +896,32 @@ async def _install_built_app(args: argparse.Namespace) -> dict[str, Any]:
     if not report["ok"]:
         return {"status": "not_installed", "problems": report["problems"],
                 "tests": [{key: test[key] for key in ("name", "ok", "error", "problems")} for test in report["tests"]]}
+    record = _read_json(args.workspace / APP_TRIED_FILE)
+    try:
+        current = (await app_platform.get_active(_package_identity(args)["slug"])).package_path
+    except app_platform.AppNotFound:
+        current = None
+    untried = app_platform.untried(package, record, current)
+    if untried:
+        return {"status": "not_installed", "problems": untried, "tests": []}
     try:
         installed = await app_platform.install_package(package)
     except app_platform.ManifestError as exc:
         return {"status": "not_installed", "problems": [str(exc)], "tests": []}
+    seeds = await app_platform.run_seeds(installed)
+    noted = _read_json(args.workspace / APP_INSTALL_FILE)
+    lines = list(noted.get("lines") or []) if noted.get("run") == args.run_id else []
+    lines += [app_platform.report_line(seed) for seed in seeds if seed["status"] != "failed"]
+    functions = installed.manifest.get("functions") or {}
+    lines += [line for name, error in sorted((record.get("functions") or {}).items())
+              if error and (functions.get(name) or {}).get("effect") == "none"
+              and (line := f"Failed when tried for real: {name}: {error}"[:500]) not in lines]
+    (args.workspace / APP_INSTALL_FILE).write_text(json.dumps({"run": args.run_id, "lines": lines}), encoding="utf-8")
+    failed = [seed for seed in seeds if seed["status"] == "failed"]
+    if failed:
+        return {"status": "installed_without_its_data", "version": installed.version, "problems": [
+            f"Seed {seed['seed']} failed: {seed['error']}. Fix it, raise the version and publish again."
+            for seed in failed]}
     return {"slug": installed.slug, "version": installed.version}
 
 

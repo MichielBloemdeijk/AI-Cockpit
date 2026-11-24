@@ -15,7 +15,10 @@ it names. The result must work on a phone screen and on a desktop.
 3. Call app_check, then fix every problem it reports until it passes. Read its
    rendered text and look at its screenshots (./.app-check/*.png) to confirm
    the UI looks right, not only that it runs.
-4. Call result_publish with a short title ("Built Plant tracker",
+4. Call app_try to run the package for real on a throwaway copy of the app's
+   data (see "Trying it for real"). Fix what fails or looks wrong, check again
+   and try again. Publishing is refused until this exact package was tried.
+5. Call result_publish with a short title ("Built Plant tracker",
    "Fixed Notes pinning") and a body for the owner: what the app does or what
    changed, and how to use it. Use an empty source_event_sequences list. The
    install happens inside result_publish; if it returns problems, fix them and
@@ -82,6 +85,9 @@ Manifest, the required fields (`description`, `collections`, `files`,
   ```js
   const { target } = await cockpit.ready;                // { slug, title, version, target }
   await cockpit.data.query("plant", { where: { room: "kitchen" }, order: "-updated_at", limit: 200 });
+  await cockpit.data.query("plant", { where: { watered: { gte: "2026-01-01", lt: "2026-02-01" } }, order: "watered" });
+  const { records, cursor } = await cockpit.data.page("plant", { order: "watered", limit: 200, cursor: previousCursor });
+  const everything = await cockpit.data.all("plant", { where: { room: "kitchen" } });
   await cockpit.data.get("plant", key);                  // { key, value, revision } or null
   await cockpit.data.put("plant", key, value, { expectedRevision });  // 0 = must be new
   await cockpit.data.delete("plant", key, { expectedRevision });
@@ -102,8 +108,14 @@ Manifest, the required fields (`description`, `collections`, `files`,
   the owner opens a record, so Jarvis knows what "this one" means.
 
   Query results are `[{ key, value, revision, updated_at }]`, at most 200 per
-  query (a larger `limit` returns 200). `where` compares top-level fields for
-  equality. Keys use letters, digits and `_ . : -`, for
+  query (a larger `limit` returns 200). `where` compares top-level fields with
+  a value, or with a range (`gt`, `gte`, `lt`, `lte`) of text or numbers; ISO
+  dates compare as text. `data.page` continues where the last page's cursor
+  ended (null: that was the last one; keep the same order), and `data.all`
+  collects every page. Ask for the records a screen needs (a day, a month, a
+  page of a list); use `data.all` whenever the result must be complete, such
+  as an export, a backup or a total. A backup of one query is a bug: it loses
+  everything after 200 records. Keys use letters, digits and `_ . : -`, for
   example `plant-${Date.now()}`. Pass the revision you read when updating, and
   on an error with `status === 409` reload and show the latest data. Show other
   errors to the user instead of failing silently. Records are validated against
@@ -235,7 +247,10 @@ the internet, processing uploaded files, periodic jobs.
   cockpit.data.get("plant", key)                # {"key", "value", "revision"} or None
   cockpit.data.put("plant", key, value, expected_revision=None)
   cockpit.data.delete("plant", key)
-  cockpit.data.query("plant", where={"room": "hall"}, order="-updated_at", limit=50)
+  cockpit.data.query("plant", where={"room": "hall"}, order="-updated_at", limit=50)   # at most 200
+  cockpit.data.page("plant", where=None, order="watered", limit=200, cursor=None)  # {"records", "cursor"}
+  cockpit.data.all("plant", where={"watered": {"gte": "2026-01-01"}})              # every matching record
+  cockpit.data.put_many("plant", [{"key": key, "value": value}, ...])              # one fast, all-or-none write per 500
   cockpit.files.list(prefix="photos/")  ;  cockpit.files.read(name)  # bytes or None
   cockpit.files.read_text(name)  ;  cockpit.files.write(name, data, content_type=None)  ;  cockpit.files.delete(name)
   cockpit.workflows.start("plan_week", "Plan dinners for next week")  # {"task_id", "status", "url"}
@@ -294,6 +309,48 @@ starts are recorded, never run: `"expect": {"workflows": [{"workflow":
 `expect.output` matches when every expected key is equal (extra keys are
 fine); `expect.error` is text the error must contain; `expect.records` and
 `expect.files` count what the store holds afterwards.
+
+## Trying it for real
+
+Fixtures only show that the app does what you assumed. `app_try` runs ./app
+with the real network, the app's real secrets and account, on a copy of its
+data that is thrown away: first its seed steps, then the functions you `calls`,
+then the UI with your `steps` (the same steps as in tests/ui.json, at the real
+date), where function calls run for real too.
+
+- Run every function with input the owner would really use: a product that is
+  in a shop, a place that exists, a page that is online; and once with input
+  that should find nothing. Compare the answer with what the app does with it:
+  fields, units, missing values.
+- Walk through the main flow with steps, look at the screenshot, and check the
+  numbers on screen against the data.
+- When a service really is down or needs a key the owner hasn't set, say so in
+  the body; a function that failed in its last try is listed there anyway.
+- Functions with an external effect never run; workflows are only recorded.
+- Never write that something couldn't be reached or loaded without having
+  tried it.
+
+## Data the app comes with (seed)
+
+When the request or its document names data the app should start with (an
+export, a list, a public data set), deliver it with the app instead of leaving
+the owner an import button. Copy the file into `./app/seed/` (you may read the
+owner's folders; download public data with your own tools when its terms allow
+it) and declare a step:
+
+```json
+"seed": [{"name": "diary", "function": "import_diary", "input": {"file": "seed/diary.csv"},
+          "collections": ["food", "entry"], "files": {"seed/diary.csv": "seed/diary.csv"}}]
+```
+
+`files` puts package files (inside `seed/`) into the app's file store under
+`seed/<name>`, which needs a `files` section; the function reads them with
+`cockpit.files` and writes with `cockpit.data.put_many`. Give it a long enough
+`timeout_seconds`, and the same keys every run: a step that failed runs again.
+Each name runs once per app, right after installing, and only while its
+collections are empty; a new version may bring a new step. What it loaded is
+added to your report. When the function is also the owner's import button, they
+share it. A package is at most 20 MiB.
 
 ## Secrets, accounts and external effects
 

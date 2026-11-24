@@ -330,13 +330,17 @@ def _canonical_tools() -> list[dict[str, Any]]:
             }, "required": ["app"], "additionalProperties": False}},
         {"type": "function", "name": "query_app_data", "description": (
             "Read records from an installed app's data to answer a question about it, for example 'what's on my "
-            "notes' or 'which notes are pinned'. Filters compare top-level fields for equality."),
+            "notes' or 'which notes are pinned'. Filters compare top-level fields with a value or a range. A cursor in the "
+            "result means there are more records: pass it to get the next page before counting or adding up."),
             "parameters": {"type": "object", "properties": {
                 "app": {"type": "string", "description": "The app's name or slug."},
                 "collection": {"type": "string", "description": "Collection name; may be omitted when the app has one."},
-                "where": {"type": "object", "description": "Optional field equality filters, for example {\"pinned\": true}."},
+                "where": {"type": "object", "description": (
+                    "Optional field filters: a value, for example {\"pinned\": true}, or a range with gte, gt, lt "
+                    "and lte, for example {\"date\": {\"gte\": \"2026-01-01\", \"lt\": \"2026-02-01\"}}.")},
                 "order": {"type": "string", "description": "Optional field to sort by; prefix '-' for descending."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+                "cursor": {"type": "string", "description": "The previous page's cursor; keep the same order."},
             }, "required": ["app"], "additionalProperties": False}},
         {"type": "function", "name": "build_app", "description": (
             "Have an app built in the background, or an installed app changed, when the user asks for one, for "

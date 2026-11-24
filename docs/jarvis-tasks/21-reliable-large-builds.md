@@ -346,6 +346,32 @@ these are estimates from a small sample. False wakes look like the larger cause,
 and a filter on transcripts would come after they already opened a call. Nothing
 was built; the owner decides.
 
+## Built (2026-11-24, stage 5)
+
+- **Ranges and paging.** `where` takes `gt`, `gte`, `lt`, `lte` on text or
+  numbers (only values of the bound's own type match). `data.page` continues by
+  a cursor with the key as tie-break, `data.all` collects every page, in the UI
+  and in functions; Jarvis's `query_app_data` has both. A page stays at most 200.
+  `app_platform/selection.py` holds the rules; the UI check and function tests
+  order and page the same, so a test can't pass on an order the app never gets.
+- **Many records at once.** `data.put_many` in functions: one transaction per 500,
+  all or none. A commit per record would be thousands of disk flushes for one import.
+- **Seeds** (`app_platform/seeding.py`): as planned, with one difference. A seed
+  runs once per *name* and only into empty collections, also when an update
+  brings it; "never on an update" would have kept the installed food tracker
+  from ever getting its data. A failed seed runs again on the next install.
+- **Trying it for real.** The plan had the builder run the app after installing,
+  but publishing ends its task. `app_try` (`app_platform/check/live.py`) therefore runs it
+  *before* installing: real network, secrets and account, on a thrown-away copy
+  of the app's data, with the UI in a browser. Publishing is refused until this
+  exact package was tried and every changed function (without an external
+  effect) ran; what failed in its last try is written in the report.
+
+Checked: `test_app_data_and_try.py` (2,310 records in six orders, each returned
+once), the suite, and the installed food tracker tried on a copy of its data with two
+real Open Food Facts lookups (one found, one not). Not checked: a whole build by
+a worker with these tools; that is stage 9.
+
 ## Testing
 
 - **Offline:** 50 pending tasks with long results stay under the cap; the exact

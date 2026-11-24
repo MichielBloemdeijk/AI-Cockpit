@@ -15,7 +15,11 @@
  *         { key, revision, unchanged: true }, so watching a record costs almost nothing.
  *   await cockpit.data.put(collection, key, value, { expectedRevision })
  *   await cockpit.data.delete(collection, key, { expectedRevision })
- *   await cockpit.data.query(collection, { where, order, limit }) -> [records]  (at most 200)
+ *   await cockpit.data.query(collection, { where, order, limit }) -> [records]  (at most 200). where
+ *         compares fields with a value, or a range: { date: { gte: "2026-01-01", lt: "2026-02-01" } }
+ *   await cockpit.data.page(collection, { where, order, limit, cursor }) -> { records, cursor }
+ *         (pass the cursor for the next page; null means this was the last)
+ *   await cockpit.data.all(collection, { where, order }) -> every matching record, in as many pages as needed
  *   await cockpit.files.list({ prefix })      -> [{ name, size, content_type, updated_at }]
  *   await cockpit.files.put(name, fileOrBlobOrText, { contentType }) -> { name, size, ... }
  *   await cockpit.files.get(name)             -> Blob | null  (show it with URL.createObjectURL)
@@ -110,6 +114,21 @@
       query: function (collection, options) {
         return call("data.query", { collection: collection, where: options && options.where,
           order: options && options.order, limit: options && options.limit });
+      },
+      page: function (collection, options) {
+        return call("data.page", { collection: collection, where: options && options.where,
+          order: options && options.order, limit: options && options.limit, cursor: options && options.cursor });
+      },
+      all: function (collection, options) {
+        var found = [];
+        function next(cursor) {
+          return call("data.page", { collection: collection, where: options && options.where,
+            order: options && options.order || "key", limit: 200, cursor: cursor }).then(function (page) {
+            found = found.concat(page.records);
+            return page.cursor ? next(page.cursor) : found;
+          });
+        }
+        return next(null);
       },
     },
     files: {

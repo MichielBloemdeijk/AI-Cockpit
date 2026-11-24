@@ -77,7 +77,7 @@ export function openAppSession(slug: string): Promise<AppSession> {
 type BridgeRequest = {
   cockpit: "request";
   id: number;
-  method: "data.get" | "data.put" | "data.delete" | "data.query"
+  method: "data.get" | "data.put" | "data.delete" | "data.query" | "data.page"
     | "files.list" | "files.put" | "files.get" | "files.delete" | "functions.call" | "workflows.start"
     | DeviceMethod;
   params: {
@@ -90,6 +90,7 @@ type BridgeRequest = {
     where?: unknown;
     order?: unknown;
     limit?: unknown;
+    cursor?: unknown;
     name?: unknown;
     prefix?: unknown;
     data?: unknown;
@@ -192,13 +193,16 @@ export function bridgeHttpRequest(slug: string, request: BridgeRequest): BridgeH
       const query = typeof params.expectedRevision === "number" ? `?expected_revision=${params.expectedRevision}` : "";
       return json(`${base}/${segment(params.key, "key")}${query}`, { method: "DELETE" }, (body) => body.deleted);
     }
-    case "data.query": {
+    case "data.query":
+    case "data.page": {
       const search = new URLSearchParams();
       if (params.where && typeof params.where === "object") search.set("where", JSON.stringify(params.where));
       if (typeof params.order === "string") search.set("order", params.order);
       if (typeof params.limit === "number") search.set("limit", String(params.limit));
+      if (request.method === "data.page" && typeof params.cursor === "string") search.set("cursor", params.cursor);
       const query = search.toString();
-      return json(query ? `${base}?${query}` : base, { method: "GET" }, (body) => body.records);
+      return json(query ? `${base}?${query}` : base, { method: "GET" },
+        request.method === "data.page" ? whole : (body) => body.records);
     }
     default:
       throw new ApiError("http", `Unknown method ${(request as { method: string }).method}`, { status: 400 });

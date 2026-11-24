@@ -100,12 +100,7 @@ async def get(name: str, key: str) -> dict[str, Any] | None:
 
 
 async def query(name: str, *, where: dict[str, Any] | None = None, order: str | None = None,
-                limit: int = 50) -> list[dict[str, Any]]:
-    """Equality filters and ordering over the latest SCAN_LIMIT records, newest first by default."""
-    records = [record for record in await _rows(name)
-               if all(record["value"].get(field) == value for field, value in (where or {}).items())]
-    if order:
-        field = order.removeprefix("-")
-        records.sort(key=lambda record: str(record["key"] if field == "key" else record["value"].get(field) or ""),
-                     reverse=order.startswith("-"))
-    return records[:max(1, min(int(limit), 200))]
+                limit: int = 50, cursor: str | None = None) -> dict[str, Any]:
+    """A page over the latest SCAN_LIMIT records, newest first by default."""
+    from app.app_platform.selection import select_records
+    return select_records(await _rows(name), where=where, order=order, limit=limit, cursor=cursor)

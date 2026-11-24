@@ -100,8 +100,29 @@ class _Data:
     def delete(self, collection, key, expected_revision=None):
         return _call("data.delete", {"collection": collection, "key": key, "expected_revision": expected_revision})
 
+    def put_many(self, collection, records):
+        """Write [{"key", "value"}], replacing existing ones; far faster than one put each. Returns how many."""
+        records = list(records)
+        return sum(_call("data.put_many", {"collection": collection, "records": records[start:start + 500]})
+                   for start in range(0, len(records), 500))
+
     def query(self, collection, where=None, order=None, limit=50):
-        return _call("data.query", {"collection": collection, "where": where, "order": order, "limit": limit})
+        return self.page(collection, where, order, limit)["records"]
+
+    def page(self, collection, where=None, order=None, limit=200, cursor=None):
+        """{"records", "cursor"}; pass the cursor to get the next page, None means this was the last."""
+        return _call("data.page", {"collection": collection, "where": where, "order": order, "limit": limit,
+                                   "cursor": cursor})
+
+    def all(self, collection, where=None, order=None):
+        """Every matching record."""
+        found, cursor = [], None
+        while True:
+            page = self.page(collection, where, order or "key", 200, cursor)
+            found += page["records"]
+            cursor = page["cursor"]
+            if cursor is None:
+                return found
 
 
 class _Files:

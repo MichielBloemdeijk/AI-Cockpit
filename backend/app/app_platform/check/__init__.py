@@ -324,17 +324,22 @@ def _tests(root: Path, manifest: AppManifest, collections: dict[str, dict]) -> t
         # The harness gets every file as base64, whichever way the test wrote it.
         value["files"] = {name: {"base64": b64encode(seed.data()).decode(), "content_type": seed.content_type}
                           for name, seed in test.files.items()}
-        value["device"] = {
-            "scanBarcode": [None if scan is None else scan.model_dump() for scan in test.device.scanBarcode],
-            "takePhoto": [None if photo is None else {"base64": b64encode(photo.data()).decode(),
-                                                      "content_type": photo.content_type}
-                          for photo in test.device.takePhoto],
-            "pickFiles": [None if picked is None else [{"name": item.name, "base64": b64encode(item.data()).decode(),
-                                                        "content_type": item.content_type} for item in picked]
-                          for picked in test.device.pickFiles],
-        }
+        value["device"] = device_answers(test)
         serialized.append(value)
     return serialized, []
+
+
+def device_answers(test: UiTest) -> dict[str, Any]:
+    """What the owner does in the camera or picker, as the harness takes it."""
+    return {
+        "scanBarcode": [None if scan is None else scan.model_dump() for scan in test.device.scanBarcode],
+        "takePhoto": [None if photo is None else {"base64": b64encode(photo.data()).decode(),
+                                                  "content_type": photo.content_type}
+                      for photo in test.device.takePhoto],
+        "pickFiles": [None if picked is None else [{"name": item.name, "base64": b64encode(item.data()).decode(),
+                                                    "content_type": item.content_type} for item in picked]
+                      for picked in test.device.pickFiles],
+    }
 
 
 def _ui_source(root: Path) -> str:
@@ -468,23 +473,61 @@ async def _function_tests(root: Path, manifest: AppManifest, collections: dict[s
     return reports, problems
 
 
-async def _run_harness(job: dict[str, Any]) -> dict[str, Any]:
+async def _run_harness(job: dict[str, Any], *, serve=None, timeout: float = CHECK_TIMEOUT_SECONDS) -> dict[str, Any]:
+    """Run the harness on a job. With `serve`, a live job's platform calls are answered by it."""
     node = shutil.which("node")
     if node is None:
         raise RuntimeError("Node.js is not available to run the UI check")
     process = await asyncio.create_subprocess_exec(
         node, str(HARNESS), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE)
+        stderr=asyncio.subprocess.PIPE, limit=64 * 1024 * 1024)
+    assert process.stdin and process.stdout and process.stderr
+    stdin, stdout = process.stdin, process.stdout
+    errors = asyncio.create_task(process.stderr.read())
+    answering: set[asyncio.Task] = set()
+
+    async def send(message: dict[str, Any]) -> None:
+        stdin.write(json.dumps(message).encode() + b"\n")
+        await stdin.drain()
+
+    async def answer(message: dict[str, Any]) -> None:
+        try:
+            reply = {"id": message["id"], "ok": True,
+                     "result": await serve(str(message["call"]), dict(message.get("params") or {}))}
+        except (ValueError, TypeError, KeyError, LookupError, OSError) as exc:
+            reply = {"id": message["id"], "ok": False, "error": str(exc) or type(exc).__name__,
+                     "status": 409 if str(exc).startswith("Expected revision") else 422}
+        await send(reply)
+
+    async def converse() -> dict[str, Any] | None:
+        await send(job)
+        while line := await stdout.readline():
+            message = json.loads(line)
+            if "tests" in message:
+                return message
+            task = asyncio.create_task(answer(message))
+            answering.add(task)
+            task.add_done_callback(answering.discard)
+        return None
+
     try:
-        stdout, stderr = await asyncio.wait_for(process.communicate(json.dumps(job).encode()),
-                                                timeout=CHECK_TIMEOUT_SECONDS)
-    except TimeoutError:
-        process.kill()
-        await process.wait()
-        raise RuntimeError("The UI check timed out") from None
-    if process.returncode != 0:
-        raise RuntimeError(f"The UI check could not run: {stderr.decode(errors='replace')[-1500:]}")
-    return json.loads(stdout)
+        report = await asyncio.wait_for(converse(), timeout)
+        if report is None:
+            raise RuntimeError(f"The UI check could not run: {(await errors).decode(errors='replace')[-1500:]}")
+        return report
+    except (TimeoutError, ConnectionError) as exc:
+        raise RuntimeError("The UI check timed out" if isinstance(exc, TimeoutError)
+                           else f"The UI check stopped: {exc}") from None
+    finally:
+        for task in list(answering):
+            task.cancel()
+        stdin.close()  # the harness ends when its input does
+        try:
+            await asyncio.wait_for(process.wait(), 10)
+        except TimeoutError:
+            process.kill()
+            await process.wait()
+        await errors
 
 
 async def check_package(root: Path, *, screenshots: Path | None = None) -> dict[str, Any]:

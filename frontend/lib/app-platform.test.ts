@@ -27,6 +27,11 @@ describe("app bridge", () => {
     const query = bridgeHttpRequest("notes", { cockpit: "request", id: 2, method: "data.query",
       params: { collection: "note", where: { pinned: true }, order: "-updated_at", limit: 5 } });
     expect(query.url).toBe("/api/app-platform/data/notes/note?where=%7B%22pinned%22%3Atrue%7D&order=-updated_at&limit=5");
+
+    const page = bridgeHttpRequest("notes", { cockpit: "request", id: 3, method: "data.page",
+      params: { collection: "note", order: "key", limit: 200, cursor: "abc=" } });
+    expect(page.url).toBe("/api/app-platform/data/notes/note?order=key&limit=200&cursor=abc%3D");
+    expect(page.result({ records: [], cursor: null })).toEqual({ records: [], cursor: null });
   });
 
   it("maps file and function calls onto their routes", () => {

@@ -165,6 +165,16 @@ class OAuthSpec(_Strict):
         return values
 
 
+class SeedSpec(_Strict):
+    """Data the app comes with, loaded once into empty collections (`seeding.py`)."""
+    name: str = Field(pattern=NAME_PATTERN)
+    function: str
+    input: Any = None
+    collections: list[str] = Field(min_length=1, max_length=16)
+    # {name in the app's file store: file in the package's seed/ folder}
+    files: dict[str, str] = Field(default_factory=dict, max_length=10)
+
+
 class JarvisSpec(_Strict):
     summary: str = Field(default="", max_length=500)
     tools: list[str] = Field(default_factory=list)
@@ -183,6 +193,7 @@ class AppManifest(_Strict):
     grants: GrantSpec = Field(default_factory=GrantSpec)
     jarvis: JarvisSpec = Field(default_factory=JarvisSpec)
     oauth: OAuthSpec | None = None
+    seed: list[SeedSpec] = Field(default_factory=list, max_length=4)
     # Ids of the workflows in workflows/<id>/, which publish into result collections.
     workflows: list[str] = Field(default_factory=list, max_length=16)
 
@@ -269,6 +280,7 @@ def load_package(root: Path) -> tuple[AppManifest, dict[str, dict[str, Any]]]:
         schemas[name] = schema
     for name, spec in manifest.functions.items():
         _check_function(root, manifest, name, spec)
+    _check_seeds(root, manifest)
     package_workflows(root, manifest)
     folders = root / "workflows"
     unlisted = sorted(folder.name for folder in folders.iterdir() if folder.is_dir()
@@ -305,6 +317,26 @@ def _check_function(root: Path, manifest: AppManifest, name: str, spec: Function
                                 "or another app's collection it has a grant for")
         if trigger.event == "file_changed" and (manifest.files is None or trigger.collection is not None):
             raise ManifestError(f"Function {name}: file_changed needs a files section and takes no collection")
+
+
+def _check_seeds(root: Path, manifest: AppManifest) -> None:
+    if len({spec.name for spec in manifest.seed}) != len(manifest.seed):
+        raise ManifestError("Seed names must be unique")
+    for spec in manifest.seed:
+        function = manifest.functions.get(spec.function)
+        if function is None or function.effect == "external":
+            raise ManifestError(f"Seed {spec.name}: function must be one of the app's functions without an external effect")
+        unknown = [name for name in spec.collections if name not in manifest.collections]
+        if unknown:
+            raise ManifestError(f"Seed {spec.name}: the app has no collection {', '.join(unknown)}")
+        if spec.files and manifest.files is None:
+            raise ManifestError(f"Seed {spec.name}: files need a files section in the manifest")
+        for stored, packaged in spec.files.items():
+            path = _inside(root, packaged)
+            if not re.fullmatch(r"seed/[A-Za-z0-9_][A-Za-z0-9_.-]{0,120}", stored):
+                raise ManifestError(f"Seed {spec.name}: store files as seed/<name>")
+            if not path.is_file() or not path.is_relative_to((root / "seed").resolve()):
+                raise ManifestError(f"Seed {spec.name}: {packaged} must be an existing file inside seed/")
 
 
 def package_workflows(root: Path, manifest: AppManifest) -> dict[str, dict[str, Any]]:
