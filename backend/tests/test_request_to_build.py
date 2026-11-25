@@ -108,6 +108,17 @@ async def test_a_repair_that_names_a_document_is_a_build_from_it(home, monkeypat
     assert goal.startswith("Change the installed app Notes") and "Backups stop at 200" in goal
     assert f'(Specification: "{guide}"' in goal
 
+    # Named only in the problem's words, as the router wrote it.
+    worded = await _app_tool("fix_app", {"app": "notes", "problem": f"Complete it to match the guide at {guide}. Backups stop."})
+    goal = (await task_service.get_task(worded["task_id"])).task.goal
+    assert f'(Specification: "{guide}"' in goal
+    other = home / "Other.md"
+    other.write_text("x")
+    two = await _app_tool("fix_app", {"app": "notes", "problem": f"Compare {guide} with {other}"})
+    assert "Specification" not in (await task_service.get_task(two["task_id"])).task.goal
+    assert file_reader.named_document(f"see {home / 'gone.md'} please") is None
+    assert file_reader.named_document(f'the file "{guide}"') == str(guide)
+
 
 @pytest.mark.asyncio
 async def test_a_follow_up_while_briefing_edits_the_brief(monkeypatch) -> None:

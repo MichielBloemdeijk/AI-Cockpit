@@ -259,6 +259,10 @@ class RestrictedBrainGateway:
         if len(request) > 4000:
             raise ValueError("App request is too long")
         document = str(arguments.get("specification") or "").strip()
+        if tool_name in {"build_app", "fix_app"} and not document and not arguments.get("plan"):
+            # A document named only in the request's words is still the one to build from.
+            from app.services.jarvis.file_reader import named_document
+            document = await asyncio.to_thread(named_document, request) or ""
         if tool_name == "fix_app" and document:
             # Making an app do what a document asks is a build from that document, not a repair of errors.
             tool_name = "build_app"
@@ -800,6 +804,9 @@ class RestrictedBrainGateway:
                 "status": controlled.task.status,
                 "command_state": controlled.command.state,
                 "queue_position": controlled.queue_position,
+                **({"note": "It runs the same request as before; the reason changes nothing in it. To change what it "
+                            "does, use continue_task, or cancel it and start a new one."}
+                   if arguments.get("action") in {"retry", "restart_from_beginning"} else {}),
             })
 
         if tool_name == "set_task_update_policy":

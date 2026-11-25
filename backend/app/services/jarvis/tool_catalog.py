@@ -172,7 +172,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
         {
             "type": "function",
             "name": "control_task",
-            "description": "Change a task's importance, yield, suspend, resume, retry, restart or cancel it. Supply a brief reason for the audit trail.",
+            "description": "Change a task's importance, yield, suspend, resume, retry, restart or cancel it. Retry and restart rerun the same request; the reason is only for the audit trail and changes nothing in it.",
             "parameters": {
                 "type": "object",
                 "properties": {

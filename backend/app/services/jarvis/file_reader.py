@@ -57,6 +57,23 @@ def specification(text: str) -> Path:
     return path
 
 
+_NAMED = re.compile(r"(?:[A-Za-z]:[\\/]|~[\\/])[^\"'<>|*?\r\n]+?\.(?:md|markdown|txt|docx?|pdf|odt|rtf|html?)\b",
+                    re.IGNORECASE)
+
+
+def named_document(text: str) -> str | None:
+    """The one readable document a request names by its full path, if it names exactly one."""
+    found = []
+    for match in _NAMED.finditer(text or ""):
+        try:
+            path = specification(match.group(0))
+        except FileReadError:
+            continue
+        if path not in found:
+            found.append(path)
+    return str(found[0]) if len(found) == 1 else None
+
+
 def _in_owner_folders(path: Path) -> bool:
     home = Path.home().resolve()
     if not path.is_relative_to(home):
