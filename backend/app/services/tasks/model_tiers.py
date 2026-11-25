@@ -21,7 +21,7 @@ TIERS = ("small", "normal", "large")
 EFFORTS = ("low", "medium", "high")
 SMALL_NO_WORKFLOWS = "The small model doesn't run workflows yet; use normal or large"
 # Work that needs the strongest model, and changes to Jarvis itself that also think harder (plan 19).
-LARGE_WORKFLOWS = frozenset({"change_core", "review_app"})
+LARGE_WORKFLOWS = frozenset({"change_core", "review_app", "plan_app"})
 WORKFLOW_EFFORT = {"change_core": "high"}
 # A large run near the end of the subscription's window waits or asks; it never drops a tier by itself.
 NEARLY_SPENT = 0.9

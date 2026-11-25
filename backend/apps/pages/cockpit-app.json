@@ -2,7 +2,7 @@
   "schema": "cockpit-app.v1",
   "slug": "pages",
   "title": "Pages",
-  "version": 3,
+  "version": 4,
   "description": "Pages Jarvis makes for the owner and changes on request: visual pages, documents and sourced research.",
   "ui": {"entry": "ui/index.html"},
   "collections": {

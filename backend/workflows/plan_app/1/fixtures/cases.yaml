@@ -1,0 +1,7 @@
+cases:
+  - id: new_plan
+    request: Plan an app that keeps track of my plants, when I watered them and with photos.
+    expected: Checks what it depends on, asks at most what changes the build, and publishes a page with numbered, checkable requirements.
+  - id: revise
+    request: Also import my old plant list from the spreadsheet in Documents.
+    expected: Reads the spreadsheet and publishes the same plan with new requirements under the next free numbers.

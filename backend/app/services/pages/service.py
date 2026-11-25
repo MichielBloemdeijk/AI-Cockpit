@@ -45,9 +45,10 @@ def _view(key: str, value: dict) -> Page:
     return Page(key, value["title"], value.get("summary") or "", page_url(key))
 
 
-def _value(draft: Draft | Text, sources: list | None = None) -> dict:
+def _value(draft: Draft | Text, sources: list | None = None, plan: str | None = None) -> dict:
     content = {"html": draft.html} if isinstance(draft, Draft) else {"body": draft.body, **({"sources": sources} if sources else {})}
-    return {"title": draft.title, **content, **({"summary": draft.summary} if draft.summary else {})}
+    return {"title": draft.title, **content, **({"summary": draft.summary} if draft.summary else {}),
+            **({"plan": plan} if plan else {})}
 
 
 def view(record: dict) -> Page:
@@ -68,6 +69,12 @@ async def _keep_version(key: str, record: dict) -> None:
     stale = await app_platform.query_records(APP, VERSION, where={"page": key}, order="-revision", limit=200)
     for version in stale[KEPT_VERSIONS:]:
         await app_platform.delete_record(APP, VERSION, version["key"])
+
+
+async def replace_page(record: dict, value: dict) -> None:
+    """Jarvis's own change to a page as it was read; undo returns to it."""
+    await _keep_version(record["key"], record)
+    await _store(record["key"], value, expected_revision=record["revision"])
 
 
 @asynccontextmanager
@@ -120,6 +127,9 @@ async def change_page(instruction: str, reference: str | None = None) -> Page:
         if issue:
             instruction += f"\n\nAlso fix this script error from the page: {issue['value']['message']}"
         value = record["value"]
+        from app.services import app_plans
+        if app_plans.is_plan(value):
+            instruction += app_plans.EDIT_NOTE
         try:
             async with _working(key):
                 if "body" in value:
@@ -127,7 +137,7 @@ async def change_page(instruction: str, reference: str | None = None) -> Page:
                 else:
                     draft = await generator.change(Draft(value["title"], value.get("summary") or "", value["html"]), instruction)
                 await _keep_version(key, record)
-                await _store(key, _value(draft, value.get("sources")), expected_revision=record["revision"])
+                await _store(key, _value(draft, value.get("sources"), value.get("plan")), expected_revision=record["revision"])
         except TooLongToWaitFor:
             if key in _redesigns:
                 raise PageError("That page is still being redesigned.") from None
@@ -151,7 +161,9 @@ async def undo_page_change(reference: str | None = None) -> Page:
         record = await app_platform.get_record(APP, PAGE, key)
         if record is None:
             raise PageError("That page was deleted.")
-        value = {name: content for name, content in versions[0]["value"].items() if name not in ("page", "revision")}
+        value = {name: content for name, content in versions[0]["value"].items() if name not in ("page", "revision", "plan")}
+        if plan := record["value"].get("plan"):
+            value["plan"] = plan
         await _store(key, value, expected_revision=record["revision"])
         await app_platform.delete_record(APP, VERSION, versions[0]["key"])
     return _view(key, value)
@@ -174,7 +186,7 @@ async def _redesign(key: str, instruction: str) -> None:
             async with _locks[key]:
                 current = await app_platform.get_record(APP, PAGE, key)
                 if current is not None:
-                    await _store(key, _value(draft), expected_revision=current["revision"])
+                    await _store(key, _value(draft, plan=current["value"].get("plan")), expected_revision=current["revision"])
             designed = True
         if not designed:
             raise PageError("No section could be designed.")

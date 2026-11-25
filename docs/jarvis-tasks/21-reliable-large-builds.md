@@ -450,6 +450,30 @@ call often has no token count (about half of all runs, before this stage too), s
 task page then shows model and effort only. Not checked live: a review or build on
 Opus, the quota wait and question, and choosing a tier by voice.
 
+## Built (2026-11-25, stage 8)
+
+- `plan_app@1` (large tier, web and files, builds nothing) researches, asks the
+  owner only what changes the build, and publishes a text page in the Pages app
+  with requirements numbered `R1`, `R2`, …; publishing is refused without them or
+  with a number used twice. A follow-up on its task revises the page; a change by
+  voice keeps the numbers.
+- `build_app` takes `plan`: the page as it is at that moment is saved as a file and
+  becomes the build's specification, so stage 6's list and reviews apply. The
+  builder's list has to use every number.
+- When the app is installed, each requirement's line shows its status and evidence,
+  or what the last review left open. A requirement the owner changed during the build
+  gets none. The page's `plan` field names its app; undo keeps it.
+- A later change: `app_checkout` gives the builder the plan as a file, which it changes
+  before the app; it is saved when the app installs, unless the owner changed the page
+  meanwhile (the report says so). `build_app` with the plan again rebuilds that app.
+  This does not force a review of the whole plan on a small change.
+- A failing plan page never stops an install. The status is written at the install, not
+  while the build runs.
+- Jarvis plans a complicated app first and says so; a small one gets its brief.
+
+Checked: `test_app_plans.py`, the suite, and five typed requests through the voice
+router (complicated app, small app, plan first, build the plan, change an app): all routed as meant.
+
 ## Testing
 
 - **Pilots** run in the supervised live system or with API keys blocked: an

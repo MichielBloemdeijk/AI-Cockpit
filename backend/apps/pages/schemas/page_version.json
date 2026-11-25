@@ -7,6 +7,7 @@
     "summary": {"type": "string", "maxLength": 500},
     "html": {"type": "string", "minLength": 1, "maxLength": 200000},
     "body": {"type": "string", "minLength": 1, "maxLength": 200000},
+    "plan": {"type": "string", "maxLength": 48},
     "sources": {
       "type": "array", "maxItems": 20,
       "items": {

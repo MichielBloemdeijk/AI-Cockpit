@@ -364,7 +364,10 @@ def _canonical_tools() -> list[dict[str, Any]]:
             "would), revise the brief with update_brief as they answer, and start it with update_brief when they "
             "say go. When the user says to start right away, set start_now and say in a sentence what you assume. "
             "When the user asks to build from a document (a path they gave), pass it as specification: the build "
-            "starts at once, without a brief or a 'go'. The result's state is all there is: briefed means only a "
+            "starts at once, without a brief or a 'go'. When they say to build a plan page ('build it'), pass plan. A "
+            "complicated app (several sources or imports, much data, many screens) without a document is planned first: "
+            "start_workflow plan_app@1 with everything they said, and say so in one line; a small one needs only its "
+            "brief. The user may ask for either. The result's state is all there is: briefed means only a "
             "brief exists, started means the builder has it; nothing is made or installed yet."),
             "parameters": {"type": "object", "properties": {
                 "request": {"type": "string", "description": "What the app should do or what should change, in the user's words with any details they gave."},
@@ -374,6 +377,8 @@ def _canonical_tools() -> list[dict[str, Any]]:
                 "specification": {"type": "string", "description": (
                     "The full path of the document to build from, as the user gave it. The builder reads all of it; "
                     "you don't have to.")},
+                "plan": {"type": "string", "description": (
+                    "The plan page to build from as it is now, by title or key. The build starts at once.")},
                 "ask_first": {"type": "boolean", "description": (
                     "With a specification: open a brief anyway, only because an answer would change what gets built "
                     "and the document can't settle it.")},

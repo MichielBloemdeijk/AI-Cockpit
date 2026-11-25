@@ -45,6 +45,8 @@ first, and before designing write `requirements.json` in the workspace (next to
   "status": "done", "evidence": "app_try export_all with 2,310 entries: 2,310 in the file"}]}
 ```
 
+- A plan (lines `- **R1** …`): use its numbers as ids and leave none out; a
+  finer point of your own gets R1a.
 - Include the small ones (a unit, an order, an empty state) and what must not
   happen. Split a sentence that asks for two things.
 - status is `done`, `partly` or `not_done`; keep it true as you work. The
@@ -59,6 +61,11 @@ first, and before designing write `requirements.json` in the workspace (next to
 - What is partly or not done, and what the last review left open, is added to
   your report. Ask the owner only what the document leaves open and only they
   can decide.
+
+When app_checkout returns `plan`, ./plan.md describes this app for the owner. If
+the change alters what it says, change the plan first: edit the requirement, or
+add one with the next free number, with its status behind it (` — *Done*: how
+you saw it`). It is saved when the app installs. A repair leaves it alone.
 
 ## Package format (cockpit-app.v1)
 

@@ -27,7 +27,7 @@ from app.config import settings  # noqa: E402
 from app.services.tasks.service import task_service  # noqa: E402
 from app.services.tasks.workflows import validate_pinned_workflow  # noqa: E402
 from app.services.tasks.capabilities import workflow_tools  # noqa: E402
-from app.services.results.types import publish_schema  # noqa: E402
+from app.services.results.types import PAGE_OUTPUT, publish_schema  # noqa: E402
 
 # A build_app run keeps the package it builds here, inside its workspace.
 APP_PACKAGE_DIR = "app"
@@ -660,6 +660,8 @@ async def _call(name: str, arguments: dict[str, Any], args: argparse.Namespace) 
             # The task page shows the body: the findings belong in it.
             if content["findings"]:
                 content["body"] += "\n\n" + app_reviews.findings_text(content["findings"])
+        if workflow_schema == PAGE_OUTPUT:
+            content = await _page_content(content, args)
         if workflow_schema == "app-build.v1":
             try:
                 await task_service.validate_execution_authority(args.task_id, attempt_id=args.attempt_id,
@@ -829,7 +831,9 @@ async def _app_package_call(name: str, arguments: dict[str, Any], args: argparse
     if not (package / "cockpit-app.json").is_file():
         await app_platform.checkout(app.slug, package)
     status = await app_platform.status(app.slug)
-    return {"found": True, "path": APP_PACKAGE_DIR, **status, "next_version": app.version + 1}
+    from app.services import app_plans, app_reviews
+    plan = {} if await app_reviews.specification(args.run_id) else await app_plans.check_out(app.slug, args.workspace)
+    return {"found": True, "path": APP_PACKAGE_DIR, **status, "next_version": app.version + 1, **plan}
 
 
 async def _core_change_call(name: str, arguments: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
@@ -944,12 +948,31 @@ async def _review_app(package: Path, notes: str, args: argparse.Namespace) -> di
     found = await app_reviews.reviews(args.task_id, args.run_id)
     starts = not found.running and (found.latest is None or found.latest["package"] != app_reviews.digest(package))
     if starts and len(found.done) < app_reviews.MAX_REVIEWS and await app_reviews.specification(args.run_id):
-        app_reviews.read_requirements(args.workspace)
+        app_reviews.read_requirements(args.workspace, await app_reviews.specification(args.run_id))
         report = await app_platform.check_package(package, screenshots=args.workspace / APP_CHECK_DIR)
         problems = report["problems"] if not report["ok"] else await _untried(package, args)
         if problems:
             return {"status": "not_ready", "problems": problems}
     return await app_reviews.request_review(args, package, notes=notes)
+
+
+async def _page_content(content: dict[str, Any], args: argparse.Namespace) -> dict[str, Any]:
+    """A plan has numbered requirements, and stays the plan of its app when it is revised."""
+    from app import app_platform
+    from app.db.tables import TaskExecutionRun, TaskResult
+    from app.services import app_plans
+
+    content = {key: value for key, value in content.items() if key != "plan"}
+    async with session_scope() as session:
+        run = await session.get(TaskExecutionRun, args.run_id)
+        if ((run.configuration_json or {}) if run else {}).get("definition") != app_plans.PLAN_WORKFLOW:
+            return content
+        key = (await session.execute(select(TaskResult.record_key).where(
+            TaskResult.task_id == args.task_id).limit(1))).scalar_one_or_none()
+    app_plans.check(content)
+    record = await app_platform.get_record("pages", "page", key) if key else None
+    plan = record["value"].get("plan") if record else None
+    return {**content, **({"plan": plan} if plan else {})}
 
 
 def _install_notes(args: argparse.Namespace) -> str:
@@ -968,9 +991,9 @@ async def _install_built_app(args: argparse.Namespace) -> dict[str, Any]:
     if not report["ok"]:
         return {"status": "not_installed", "problems": report["problems"],
                 "tests": [{key: test[key] for key in ("name", "ok", "error", "problems")} for test in report["tests"]]}
-    from app.services import app_reviews
+    from app.services import app_plans, app_reviews
     record = _read_json(args.workspace / APP_TRIED_FILE)
-    problems = await _untried(package, args)
+    problems = await _untried(package, args) + app_plans.problems(args.workspace)
     review_lines: list[str] = []
     if not problems:
         problems, review_lines = await app_reviews.gate(args, package)
@@ -988,6 +1011,7 @@ async def _install_built_app(args: argparse.Namespace) -> dict[str, Any]:
     lines += [line for name, error in sorted((record.get("functions") or {}).items())
               if error and (functions.get(name) or {}).get("effect") == "none"
               and (line := f"Failed when tried for real: {name}: {error}"[:500]) not in lines]
+    review_lines = [*review_lines, *await app_reviews.plan_lines(args, package, installed.slug)]
     lines += [line for line in review_lines if line not in lines]
     (args.workspace / APP_INSTALL_FILE).write_text(
         json.dumps({"run": args.run_id, "lines": app_reviews.clipped(lines)}), encoding="utf-8")

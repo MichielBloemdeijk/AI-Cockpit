@@ -25,6 +25,7 @@ from sqlalchemy import select
 
 from app.db.session import session_scope
 from app.db.tables import Task, TaskArtifact, TaskAttempt, TaskExecutionRun, TaskTurn
+from app.services import app_plans
 from app.services.tasks import app_changes
 from app.services.tasks.service import task_service
 from app.services.tasks.vocabulary import TERMINAL_TASK_STATUSES
@@ -128,7 +129,7 @@ async def reviews(task_id: str, run_id: str) -> Reviews:
         return Reviews(task, done)
 
 
-def read_requirements(workspace: Path) -> list[dict[str, Any]]:
+def read_requirements(workspace: Path, document: str | None = None) -> list[dict[str, Any]]:
     try:
         raw = json.loads((workspace / REQUIREMENTS_FILE).read_text(encoding="utf-8"))
         found = Requirements.model_validate(raw).requirements
@@ -137,7 +138,10 @@ def read_requirements(workspace: Path) -> list[dict[str, Any]]:
                          f"{str(exc)[:600]}") from exc
     if len({item.id for item in found}) != len(found):
         raise ValueError(f"{REQUIREMENTS_FILE} uses an id twice")
-    return [item.model_dump() for item in found]
+    listed = [item.model_dump() for item in found]
+    if document and (left_out := app_plans.unlisted(document, listed)):
+        raise ValueError(f"{REQUIREMENTS_FILE} uses the plan's own numbers and leaves none out; missing: {', '.join(left_out)}")
+    return listed
 
 
 def _outcome(found: Reviews, current: str) -> dict[str, Any]:
@@ -172,7 +176,7 @@ async def request_review(args, package: Path, *, notes: str) -> dict[str, Any]:
         if found.task is not None and await _runs(found.task.id) > len(found.done):
             return {"status": "unavailable", "why": found.task.terminal_summary or found.task.status,
                     "next": "The review could not run. Publish; the report says it wasn't reviewed."}
-        requirements = read_requirements(args.workspace)
+        requirements = read_requirements(args.workspace, document)
         try:
             found.task = await _start(args, found, package, document, requirements, notes, current)
         except ValueError as exc:
@@ -273,12 +277,13 @@ def findings_text(findings: list[dict[str, Any]]) -> str:
 
 async def gate(args, package: Path) -> tuple[list[str], list[str]]:
     """(what still stops the install, what the report has to say) for a build from a document."""
-    if await specification(args.run_id) is None:
+    document = await specification(args.run_id)
+    if document is None:
         return [], []
     from app.services.tasks.workflows import current_definition
 
     try:
-        requirements = read_requirements(args.workspace)
+        requirements = read_requirements(args.workspace, document)
     except ValueError as exc:
         return [str(exc)], []
     found = await reviews(args.task_id, args.run_id)
@@ -304,6 +309,17 @@ async def gate(args, package: Path) -> tuple[list[str], list[str]]:
     else:
         lines.append("Independently checked against the document, but changed afterwards.")
     return [], lines
+
+
+async def plan_lines(args, package: Path, slug: str) -> list[str]:
+    """The installed app's plan page, brought up to date."""
+    document = await specification(args.run_id)
+    if document is None:
+        return await app_plans.record_build(slug, None, args.workspace, [], [])
+    latest = (await reviews(args.task_id, args.run_id)).latest
+    # A fix after the last review wasn't checked: what it found stays open on the page.
+    return await app_plans.record_build(slug, document, args.workspace, read_requirements(args.workspace),
+                                        must_fix(latest) if latest else [])
 
 
 def _requirement_lines(requirements: list[dict[str, Any]]) -> list[str]:

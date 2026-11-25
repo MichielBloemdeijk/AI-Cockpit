@@ -115,7 +115,10 @@ async def publish_schema(schema: str) -> dict[str, Any]:
     record_schema = await _collection_schema(schema)
     # Tool schemas may not branch at the top level; validate_result still applies the whole schema.
     flat = {key: value for key, value in record_schema.items() if key not in ("oneOf", "anyOf", "allOf")}
-    return {**flat, "properties": {**record_schema.get("properties", {}), SOURCE_EVENTS_FIELD: _SOURCE_EVENTS_SCHEMA}}
+    # Which app a page is the plan of is Cockpit's to say.
+    properties = {name: spec for name, spec in record_schema.get("properties", {}).items()
+                  if not (schema == PAGE_OUTPUT and name == "plan")}
+    return {**flat, "properties": {**properties, SOURCE_EVENTS_FIELD: _SOURCE_EVENTS_SCHEMA}}
 
 
 async def validate_result(schema: str, content: Any) -> dict[str, Any]:

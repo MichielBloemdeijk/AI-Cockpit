@@ -7,6 +7,8 @@
       "description": "A visual page: a complete, self-contained HTML document, made by Jarvis. Workflows publish body instead."},
     "body": {"type": "string", "minLength": 1, "maxLength": 200000,
       "description": "A text page, shown exactly as written. Markdown: headings, paragraphs, lists, emphasis, code, quotes, tables and http(s) links. A fenced page-html block holds self-contained HTML or SVG for a chart or diagram."},
+    "plan": {"type": "string", "maxLength": 48,
+      "description": "The app this page is the plan of. Set by Cockpit when it is built."},
     "sources": {
       "type": "array", "maxItems": 20,
       "items": {

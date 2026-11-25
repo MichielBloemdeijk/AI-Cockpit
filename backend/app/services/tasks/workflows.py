@@ -17,7 +17,7 @@ import yaml
 
 from app.config import settings
 from app.services.tasks.capabilities import INPUT_CONTEXTS, validate_capabilities
-from app.services.results.types import COLLECTION_PREFIX, is_output_schema, RESULT_TYPES
+from app.services.results.types import COLLECTION_PREFIX, PAGE_OUTPUT, is_output_schema, RESULT_TYPES
 
 
 _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -146,7 +146,8 @@ def _load_folder(folder: Path, workflow_id: str, version: int | None, *, app: st
             raise ValueError("An app workflow's output_schema must be collection:<one of the app's result collections>")
         output = f"{COLLECTION_PREFIX}{app}.{collection}"
     profile = (manifest["input_schema"], output)
-    if profile[0] not in INPUT_CONTEXTS or (app is None and profile[1] not in RESULT_TYPES):
+    if profile[0] not in INPUT_CONTEXTS or (app is None and profile[1] not in RESULT_TYPES
+                                                and profile[1] != PAGE_OUTPUT):
         raise ValueError("Workflow input or output schema is not registered")
     required_context = list(INPUT_CONTEXTS[profile[0]])
     if manifest["required_initial_context"] != required_context or manifest["defaults"] != {"execution_profile": "fast"}:

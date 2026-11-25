@@ -70,6 +70,12 @@ BUILD_WORKFLOW = "build_app@1"
 CORE_WORKFLOW = "change_core@1"
 
 
+def _from_document(path) -> str:
+    """On the request's own line: a revised brief keeps that line."""
+    return (f' (Specification: "{path}". Read the whole document before designing and build everything '
+            "it asks for; where it and this request differ, this request wins.)")
+
+
 @dataclass(frozen=True, slots=True)
 class BrainResult:
     output: dict[str, Any]
@@ -253,15 +259,24 @@ class RestrictedBrainGateway:
         if len(request) > 4000:
             raise ValueError("App request is too long")
         document = str(arguments.get("specification") or "").strip()
-        if tool_name == "build_app" and document and request:
+        if tool_name == "build_app" and arguments.get("plan"):
+            from app.services import app_plans
+            from app.services.pages.generator import PageError
+            try:
+                path, planned = await app_plans.snapshot(str(arguments["plan"]))
+            except (PageError, ValueError) as exc:
+                return {"started": False, "state": "not_started", "error": str(exc)}
+            document, request = str(path), request or "Build what the plan says"
+            request += _from_document(path)
+            if planned:
+                arguments = {**arguments, "app": planned}
+        elif tool_name == "build_app" and document and request:
             from app.services.jarvis.file_reader import FileReadError, specification
             try:
                 path = await asyncio.to_thread(specification, document)
             except FileReadError as exc:
                 return {"started": False, "state": "not_started", "error": str(exc)}
-            # On the request's own line: a revised brief keeps that line.
-            request += (f' (Specification: "{path}". Read the whole document before designing and build everything '
-                        "it asks for; where it and this request differ, this request wins.)")
+            request += _from_document(path)
         # A build opens a brief unless the owner said to start right away or named the document to build from.
         brief = None if arguments.get("start_now") is True or (
             document and arguments.get("ask_first") is not True) else (

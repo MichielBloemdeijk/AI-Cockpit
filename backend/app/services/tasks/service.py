@@ -65,7 +65,7 @@ from app.timestamps import utc_now
 
 GENERIC_REMINDER_TEXT = "This is your reminder."
 # Workflows whose questions only the owner answers: building is the owner's call.
-OWNER_WORKFLOWS = frozenset({"build_app", "change_core"})
+OWNER_WORKFLOWS = frozenset({"build_app", "change_core", "plan_app"})
 
 
 def execution_attempt_outcome(detail, run_id: str, attempt_id: str) -> str | None:
