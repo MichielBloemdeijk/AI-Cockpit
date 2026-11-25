@@ -444,6 +444,12 @@ from the request instead of the attempt. What a run really used is now recorded
 with the attempt. On gpt-5.6-sol the review took 249 s and 1.86 million tokens (95 % cached),
 found five must-fix defects (backup, NEVO, seeding, provenance, image credit), and still missed the ml basis.
 
+Live after the deploy (supervised, subscription): one lookup per tier ran on Haiku 5.5,
+Sonnet 5.5 and Opus 5.5; the test tasks were deleted. A run that ends through a tool
+call often has no token count (about half of all runs, before this stage too), so the
+task page then shows model and effort only. Not checked live: a review or build on
+Opus, the quota wait and question, and choosing a tier by voice.
+
 ## Testing
 
 - **Pilots** run in the supervised live system or with API keys blocked: an
