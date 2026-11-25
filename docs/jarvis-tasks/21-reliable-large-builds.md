@@ -474,6 +474,16 @@ Opus, the quota wait and question, and choosing a tier by voice.
 Checked: `test_app_plans.py`, the suite, and five typed requests through the voice
 router (complicated app, small app, plan first, build the plan, change an app): all routed as meant.
 
+Live (subscription, Opus 5.5): a throwaway app with ten requirements and a web
+service was planned (49 s, 126,000 tokens), built, reviewed and installed from the
+plan page (7 min 45 s; builder 1.5 million tokens in its last part, reviewer 465,000,
+no findings; the builder's part before the review has no count), and the
+page showed all ten as done; everything was deleted afterwards. Started through the
+task API, not by voice. It found a bug in Pages: a bare web address in a text page
+made the renderer loop and the page stay blank; fixed in Pages 5 with a test.
+Not checked live: a review with findings that the builder fixes, a planner's
+question, a plan changed by voice, and a later change updating its plan.
+
 ## Testing
 
 - **Pilots** run in the supervised live system or with API keys blocked: an

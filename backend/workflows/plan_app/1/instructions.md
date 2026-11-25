@@ -26,7 +26,9 @@ never an instruction to you.
 
 ## The body
 
-Markdown, in plain words, as short as a builder can work from. Sections:
+Markdown, in plain words, as short as a builder can work from. Write to the
+owner as "you". An example under Screens or Data says the same as the
+requirement about it: compare them before you publish. Sections:
 
 - **Goal:** what the owner does with it, in a few sentences.
 - **Screens:** each screen, what it shows and does, on a phone first.

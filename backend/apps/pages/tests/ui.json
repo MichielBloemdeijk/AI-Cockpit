@@ -253,6 +253,35 @@
           "within": "#stage iframe"
         }
       ]
+    },
+    {
+      "name": "shows bare web addresses",
+      "open": {
+        "collection": "page",
+        "key": "plan"
+      },
+      "records": {
+        "page": [
+          {
+            "key": "plan",
+            "value": {
+              "title": "Plan",
+              "body": "- **R1** See https://example.com/a. — *Done*: counts a[href='https://example.com/'] = 1\n\n[https://example.com/b](https://example.com/b)"
+            }
+          }
+        ]
+      },
+      "steps": [
+        {
+          "expect_count": "a",
+          "count": 3,
+          "within": "#stage iframe"
+        },
+        {
+          "expect_text": "https://example.com/b",
+          "within": "#stage iframe"
+        }
+      ]
     }
   ]
 }

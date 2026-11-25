@@ -134,7 +134,8 @@
       node.href = url;
       node.target = "_blank";
       node.rel = "noopener noreferrer";
-      node.append(inline(text));
+      // An address shown as itself would be a link inside its own link, without end.
+      node.append(/https?:\/\//.test(text) ? text : inline(text));
       return node;
     }
 
