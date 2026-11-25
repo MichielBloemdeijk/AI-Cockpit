@@ -15,7 +15,7 @@ from app.services.agent_execution import (
     AgentExecutionSink,
     CancellationProbe,
 )
-from app.services.harness import execution_model, harness as harness_by_id
+from app.services.harness import harness as harness_by_id
 from app.services.harness.types import (
     ActionStarted,
     AssistantText,
@@ -215,6 +215,10 @@ class AgentTaskRuntime:
             enabled_tools = [name for name in enabled_tools if name != "result_publish"]
         if await cancellation_requested():
             return AgentExecutionResult(status="control_requested", summary="Task control requested.")
+        from app.services.tasks import model_tiers
+        tier = await model_tiers.admit(context)
+        if tier is None:
+            return AgentExecutionResult(status="control_requested", summary="Waiting for the model's quota.")
 
         from app.services.tasks.context import current_run_delta, portable_context
         from app.services.tasks.semantic_compaction import ensure_semantic_compaction
@@ -247,6 +251,11 @@ class AgentTaskRuntime:
                 detail = await task_service.get_task(context.task_id)
                 workflow_terminal = workflow_attempt_outcome(detail, context.execution_run_id, context.attempt_id) is not None
 
+        async def record_usage(usage: dict[str, Any]) -> None:
+            await task_service.record_attempt_usage(context.task_id, attempt_id=context.attempt_id,
+                execution_run_id=context.execution_run_id, claim_token=context.claim_token,
+                usage=usage | {"tier": choice.tier, "model": choice.model, "reasoning_effort": choice.effort})
+
         async def action_started(item: dict[str, Any], thread: str, turn: str) -> None:
             await record(event_type="agent.native.action.started",
                 payload={"thread_id": thread, "turn_id": turn, "item": item,
@@ -272,11 +281,9 @@ class AgentTaskRuntime:
         audit: dict = {}
         try:
             await session.verify_boundary()
-            configured_model = execution_model(context.execution_config, harness)
-            effort = str(
-                context.execution_config.get("reasoning_effort")
-                or settings.task_reasoning_effort
-            )
+            choice = await model_tiers.choose(tier, context.execution_config, harness.id)
+            configured_model, effort = choice.model, choice.effort
+            await record_usage({})
 
             async def summarize_older_turns(prompt: str) -> str:
                 return await session.summarize(prompt, model=configured_model)
@@ -314,7 +321,7 @@ class AgentTaskRuntime:
                 storage_reference=str(auth.profile),
                 compatibility={
                     "harness": harness.id,
-                    "model": configured_model,
+                    "model": configured_model, "tier": tier,
                     "reasoning_effort": effort,
                     "sandbox": "fullAccess" if local_trusted else "workspaceWrite" if local_enabled else "readOnly",
                     "resolved_tools": resolved, "writable_roots": [str(root) for root in roots],
@@ -446,9 +453,7 @@ class AgentTaskRuntime:
                             raise
                 elif isinstance(event, UsageReport):
                     try:
-                        await task_service.record_attempt_usage(context.task_id,
-                            attempt_id=context.attempt_id, execution_run_id=context.execution_run_id,
-                            claim_token=context.claim_token, usage=event.usage | {"thread_id": thread_id, "turn_id": turn_id})
+                        await record_usage(event.usage | {"thread_id": thread_id, "turn_id": turn_id})
                     except ValueError:
                         if not interrupted:
                             raise

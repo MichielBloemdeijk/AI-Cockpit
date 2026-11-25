@@ -25,18 +25,3 @@ def harness_order() -> list[Harness]:
 
 def harness_for_model(model: str) -> Harness:
     return next(item for item in all_harnesses().values() if item.owns_model(model))
-
-
-def route_harnesses(config: dict) -> list[Harness]:
-    """An explicit model override stays on its harness; defaults follow the order."""
-    model = config.get("model")
-    if model and config.get("override_reason") and model not in {
-            item.default_model() for item in all_harnesses().values()}:
-        return [harness_for_model(model)]
-    return harness_order()
-
-
-def execution_model(config: dict, selected: Harness) -> str:
-    """A pinned model runs on its own harness; another route uses that route's default."""
-    model = config.get("model")
-    return model if model and selected.owns_model(model) else selected.default_model()

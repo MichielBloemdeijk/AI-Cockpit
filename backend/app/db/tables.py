@@ -1296,6 +1296,14 @@ class WorkerToolPolicy(Base):
     configuration_json: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 
+class ModelTier(Base):
+    """What the owner changed about a model tier; a tier without a row is at its default."""
+    __tablename__ = "model_tiers"
+    tier: Mapped[str] = mapped_column(String(16), primary_key=True)
+    effort: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    models_json: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
 class ConnectorToolPermission(Base):
     __tablename__ = "connector_tool_permissions"
     identity: Mapped[str] = mapped_column(String(255), primary_key=True)

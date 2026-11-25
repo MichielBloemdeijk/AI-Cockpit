@@ -46,7 +46,7 @@ from app.services.tasks.workflows import current_definition, resolve_workflow_co
 from app.services.results.types import PAGE_OUTPUT, collection_output, validate_result
 from app.services.tasks.capture import CaptureCollection
 from app.services.orchestration.authority import DecisionAuthority, begin_action
-from app.services.tasks.execution_preferences import normalize_agent_preferences
+from app.services.tasks.execution_preferences import normalize_preferences
 from app.services.results.records import current_record, write_result
 from app.services.results.contract import resolve_result_request, publication_profile
 from app.services.tasks import lifecycle
@@ -340,7 +340,7 @@ class TaskService:
         if capture_binding is not None and normalized_kind != "workflow":
             raise ValueError("Screen context requires a workflow execution")
         if normalized_kind == "agent":
-            execution_config = normalize_agent_preferences(execution_config)
+            execution_config = normalize_preferences(execution_config)
         from app.services.updates.notification_preferences import normalize, save
         normalized_policy, preference = normalize(presentation_policy, notification_intent, notification_reason)
         async with session_scope() as session:
@@ -534,8 +534,8 @@ class TaskService:
                 # Nothing runs yet: what the owner adds belongs in the brief (a replay adds nothing).
                 if decision_authority is not None:
                     raise ValueError("Only the owner changes a brief")
-                run, turn = await self._revise_brief(session, task, event_key=brief_key,
-                                                     brief=f"{task.goal}\n- {normalized}")
+                run, turn = await self._revise_brief(session, task, event_key=brief_key, brief=f"{task.goal}\n- {normalized}",
+                                                     tier=(execution_config or {}).get("tier"))
                 await session.flush()
                 return TaskTurnAdmission(task=task, turn=turn, run=run,
                                          queue_position=await self._queue_position(session, task))
@@ -554,9 +554,7 @@ class TaskService:
                 raise ValueError("Task execution kind must be agent or workflow")
             if kind == "agent":
                 inherited = dict(previous.configuration_json or {}) if previous and previous.execution_kind == "agent" else {}
-                inherited.pop("result", None)
-                inherited.pop("resolved_tools", None)
-                execution_config = normalize_agent_preferences(execution_config, inherited=inherited)
+                execution_config = normalize_preferences(execution_config, inherited=inherited)
             if kind == "workflow":
                 if previous is None:
                     raise ValueError("Task has no execution run to continue")
@@ -1366,22 +1364,22 @@ class TaskService:
         await lifecycle.assign_worker_eligibility(session, task, idempotency_key=f"task.answer-waiting-for-worker:{event_key}")
 
     async def update_brief(self, task_id: str, *, idempotency_key: str, brief: str | None = None,
-                           start: bool = False) -> TaskSnapshot:
+                           start: bool = False, tier: str | None = None) -> TaskSnapshot:
         """Revise a briefing task's brief, and with `start`, hand it to a worker as written."""
         normalized = normalize_brief(brief) if brief is not None else None
         if normalized == "":
             raise ValueError("The brief cannot be empty")
-        if normalized is None and not start:
+        if normalized is None and not start and tier is None:
             raise ValueError("Give a brief, or start the task")
         async with session_scope() as session:
             task = await lifecycle.lock_task(session, task_id)
             await self._revise_brief(session, task, event_key=f"task.brief:{task_id}:{idempotency_key}",
-                                     brief=normalized, start=start)
+                                     brief=normalized, start=start, tier=tier)
             await session.flush()
             return TaskSnapshot(task=task, queue_position=await self._queue_position(session, task))
 
     async def _revise_brief(self, session, task: Task, *, event_key: str, brief: str | None,
-                            start: bool = False) -> tuple[TaskExecutionRun, TaskTurn]:
+                            start: bool = False, tier: str | None = None) -> tuple[TaskExecutionRun, TaskTurn]:
         run = await lifecycle.current_run(session, task)
         turn = await session.get(TaskTurn, run.input_turn_id) if run else None
         if run is None or turn is None:
@@ -1391,6 +1389,9 @@ class TaskService:
         if task.status != TaskStatus.briefing:
             raise ValueError("This task is not being briefed")
         now = utc_now()
+        if tier is not None:
+            run.configuration_json = {**(run.configuration_json or {}), **normalize_preferences(
+                {"tier": tier}, workflow=run.execution_kind == "workflow")}
         if brief is not None and brief != task.goal:
             task.goal, turn.content = brief, brief
             turn.input_fingerprint = _fingerprint({"content": brief, "execution_kind": run.execution_kind,

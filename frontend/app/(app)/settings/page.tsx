@@ -8,6 +8,7 @@ import { ConversationSessionMetadata, getChatSettings, updateChatSettings } from
 import { getJarvisPreferences, updateJarvisPreferences, type JarvisPreferences } from "@/lib/api/jarvis";
 import { enablePushNotifications, inspectPushNotifications, type PushNotificationState } from "@/lib/push-notifications";
 import { LinkPhone } from "@/components/LinkPhone";
+import { ModelTierSettings } from "@/components/ModelTierSettings";
 import { WorkerToolSettings } from "@/components/WorkerToolSettings";
 import { AppAccessSettings } from "@/components/AppAccessSettings";
 
@@ -272,6 +273,7 @@ export default function SettingsPage() {
             Ordinary progress stays in the app. Only terminal task states and questions that block work create Push alerts.
           </p>
         </section>
+        <ModelTierSettings />
         <WorkerToolSettings />
         </>}
         {/* The phone too: Jarvis sends the owner here when an app's sign-in or secret needs them. */}

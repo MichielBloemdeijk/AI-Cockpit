@@ -1,64 +1,41 @@
-"""Shared, administrator-bounded model preferences; never permission overrides."""
-from typing import Any
+"""What a request may choose for its run: a model tier and tool groups, never a permission or a model by name."""
+from __future__ import annotations
 
-from app.config import settings
-from app.services.harness import harness_order
-from app.services.tasks.worker_tool_policy import NATIVE_GROUPS
+from typing import Any, Literal
+
 from pydantic import BaseModel, ConfigDict
 
+from app.services.tasks.model_tiers import SMALL_NO_WORKFLOWS, TIERS
+from app.services.tasks.worker_tool_policy import NATIVE_GROUPS
 
-REASONING_EFFORTS = ("low", "medium", "high")
+TIER_SCHEMA = {"type": "string", "enum": list(TIERS), "description": (
+    "How strong a model does the work; omit unless the user asks or the work calls for it. small (Haiku): a lookup "
+    "or simple edit, no workflows. normal (Sonnet): everyday work, the default. large (Opus): hard or long work; "
+    "builds from a document, reviews and core changes use it by themselves. 'Use Opus' means large.")}
 
 
 class ExecutionPreferences(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    model: str | None = None
-    reasoning_effort: str | None = None
-    override_reason: str | None = None
+    tier: Literal["small", "normal", "large"] | None = None
     tools: dict | None = None
 
 
 def preferences_schema() -> dict:
     return {"type": "object", "properties": {
-        "model": {"type": "string", "enum": list(permitted_models())},
-        "reasoning_effort": {"type": "string", "enum": list(REASONING_EFFORTS)},
-        "override_reason": {"type": "string", "minLength": 1},
+        "tier": TIER_SCHEMA,
         "tools": {"type": "object", "properties": {
             "add": {"type": "array", "items": {"type": "string", "enum": sorted(NATIVE_GROUPS)}},
             "remove": {"type": "array", "items": {"type": "string", "enum": sorted(NATIVE_GROUPS)}}},
             "additionalProperties": False}}, "additionalProperties": False}
 
 
-def permitted_models() -> tuple[str, ...]:
-    configured = settings.task_execution_model_allowlist.strip()
-    return tuple(sorted({value.strip() for value in configured.split(",") if value.strip()})) if configured else tuple(item.default_model() for item in harness_order())
-
-
-def normalize_agent_preferences(config: dict | None, *, inherited: dict | None = None) -> dict:
-    request = dict(config or {})
-    if set(request) - {"model", "reasoning_effort", "override_reason", "tools"}:
-        raise ValueError("Agent preferences cannot change execution capabilities or authentication")
-    if not request:
-        return dict(inherited or {})
-    ExecutionPreferences.model_validate(request)
+def normalize_preferences(config: dict | None, *, inherited: dict | None = None, workflow: bool = False) -> dict[str, Any]:
+    """The preferences of a new run: what is asked now, over what the previous run had."""
     from app.services.tasks.worker_tool_policy import normalize_overrides
-    tools = normalize_overrides(request.get("tools", (inherited or {}).get("tools")))
-    defaults = {"model": harness_order()[0].default_model(), "reasoning_effort": settings.task_reasoning_effort}
-    baseline = defaults | (inherited or {})
-    model = request.get("model", baseline["model"])
-    effort = request.get("reasoning_effort", baseline["reasoning_effort"])
-    if not isinstance(model, str) or model.strip() not in permitted_models():
-        raise ValueError("Execution model is not in the backend allowlist")
-    if not isinstance(effort, str) or effort not in REASONING_EFFORTS:
-        raise ValueError("Execution reasoning effort must be low, medium or high")
-    reason = request.get("override_reason")
-    if (model.strip() != baseline["model"] or effort != baseline["reasoning_effort"]) and (not reason or not reason.strip()):
-        raise ValueError("Changing execution settings requires a nonempty override_reason")
-    if reason is not None and not reason.strip():
-        raise ValueError("override_reason cannot be empty")
-    result: dict[str, Any] = {"model": model.strip(), "reasoning_effort": effort}
-    if reason:
-        result["override_reason"] = reason.strip()
-    if "tools" in request or "tools" in (inherited or {}):
-        result["tools"] = tools
+    request = ExecutionPreferences.model_validate(config or {}).model_dump(exclude_none=True)
+    result = {key: value for key, value in (inherited or {}).items() if key in {"tier", "tools"}} | request
+    if workflow and result.get("tier") == "small":
+        raise ValueError(SMALL_NO_WORKFLOWS)
+    if "tools" in result:
+        result["tools"] = normalize_overrides(result["tools"])
     return result

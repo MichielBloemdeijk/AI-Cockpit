@@ -2569,7 +2569,7 @@ class JarvisCoordinator:
             if controller_locked and tool_name in {
                 "dispatch_task", "start_workflow", "look_at_screen", "answer_task_question", "cancel_task",
                 "continue_task", "control_task",
-                "set_task_update_policy", "set_jarvis_voice",
+                "set_task_update_policy", "set_jarvis_voice", "model_tiers",
             }:
                 raise ValueError("That action is unavailable while the device is locked")
             freshness = None

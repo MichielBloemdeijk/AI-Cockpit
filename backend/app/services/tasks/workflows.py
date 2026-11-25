@@ -25,8 +25,6 @@ _IDENTIFIER = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 CORE_ONLY_CAPABILITIES = {"app.package@1", "app.review@1", "core.change@1"}
 # Started by Jarvis itself, never from a conversation.
 INTERNAL_WORKFLOWS = {"review_app"}
-# Changes to Jarvis itself think harder than other work; the rest uses task_reasoning_effort (plan 19).
-WORKFLOW_EFFORT = {"change_core": "high"}
 
 
 class _UniqueSafeLoader(yaml.SafeLoader):
@@ -197,7 +195,7 @@ def _load_folder(folder: Path, workflow_id: str, version: int | None, *, app: st
 
 def resolve_workflow_config(config: dict[str, Any] | None, *, inherited: dict | None = None) -> dict[str, Any]:
     request = dict(config or {})
-    if set(request) - {"definition", "model", "reasoning_effort", "override_reason", "tools"}:
+    if set(request) - {"definition", "tier", "tools"}:
         raise ValueError("Workflow execution config contains unsupported fields")
     definition = request.get("definition")
     if not isinstance(definition, str):
@@ -207,17 +205,10 @@ def resolve_workflow_config(config: dict[str, Any] | None, *, inherited: dict | 
         raise ValueError("Workflow version and digest are not enabled")
     if "research.native@1" in loaded.capabilities and not settings.task_research_enabled:
         raise ValueError("Workflow research capability is not enabled")
-    from app.services.tasks.execution_preferences import REASONING_EFFORTS, normalize_agent_preferences
-    from app.services.harness import harness_order
-    model = request.get("model") or harness_order()[0].default_model()
-    effort = request.get("reasoning_effort") or WORKFLOW_EFFORT.get(loaded.id) or settings.task_reasoning_effort
-    if not isinstance(model, str) or not model.strip() or effort not in REASONING_EFFORTS:
-        raise ValueError("Workflow model or reasoning effort is invalid")
-    preferences = normalize_agent_preferences({key: value for key, value in request.items() if key != "definition"}, inherited={key: value for key, value in (inherited or {}).items() if key in {"model", "reasoning_effort", "override_reason", "tools"}})
-    return {
-        "definition": definition, "model": model.strip(), "reasoning_effort": effort,
-        "workflow": loaded.pinned(), **preferences,
-    }
+    from app.services.tasks.execution_preferences import normalize_preferences
+    preferences = normalize_preferences({key: value for key, value in request.items() if key != "definition"},
+                                        inherited=inherited, workflow=True)
+    return {"definition": definition, "workflow": loaded.pinned(), **preferences}
 
 
 def validate_pinned_workflow(config: dict[str, Any]) -> dict[str, Any]:

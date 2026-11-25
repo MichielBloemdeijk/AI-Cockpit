@@ -172,6 +172,7 @@ class DecisionTools:
                 requester="orchestration", reason=reason, idempotency_key=key, decision_authority=authority,
             )
         elif name == "continue":
+            await self._check_tier(task_id, arguments.get("execution_preferences"))
             result = await task_service.continue_task(
                 task_id, content=str(arguments.get("content") or ""), origin="orchestration",
                 execution_config=arguments.get("execution_preferences"),
@@ -208,12 +209,30 @@ class DecisionTools:
         return {"task_id": result.task.id, "status": result.task.status}
 
     @staticmethod
+    async def _check_tier(task_id: str, preferences: dict | None) -> None:
+        """Background may raise a failed run one tier; more than that is the owner's word."""
+        from app.services.tasks.model_tiers import TIERS, one_up, run_tier
+        from app.services.tasks.service import task_service
+        asked = (preferences or {}).get("tier")
+        if asked not in TIERS:
+            return
+        detail = await task_service.get_task(task_id)
+        run = max(detail.runs, key=lambda item: item.ordinal) if detail and detail.runs else None
+        current = await run_tier(task_id, (run.configuration_json or {}) if run else {})
+        highest = one_up(current) if run is not None and run.status == "failed" else current
+        if TIERS.index(asked) > TIERS.index(highest):
+            raise ValueError(f"This run may use {highest} at most (one tier up, only after a failure)")
+
+    @staticmethod
     async def _delegated_execution(task_id: str, preferences: dict | None) -> tuple[str, dict | None]:
         """A workflow task's repair runs the same workflow: a plain agent task would skip its
         checkout, tests and deploy (a delegated `change_core` retry once edited the owner's checkout)."""
         from app.services.tasks.service import task_service
+        await DecisionTools._check_tier(task_id, preferences)
         detail = await task_service.get_task(task_id)
         run = max(detail.runs, key=lambda item: item.ordinal) if detail and detail.runs else None
+        if run is not None and (tier := (run.configuration_json or {}).get("tier")):
+            preferences = {"tier": tier, **(preferences or {})}
         if run is None or run.execution_kind != "workflow":
             return "agent", preferences
         from app.services.tasks.workflows import current_definition, workflow_enabled
@@ -385,7 +404,7 @@ class TaskOrchestrationService:
 
     async def _context(self, session, task, question, event, state, repair_event) -> dict:
         from app.services.orchestration.context import bound_context, instructions, prior_actions
-        from app.services.tasks.execution_preferences import REASONING_EFFORTS, permitted_models
+        from app.services.tasks.model_tiers import TIERS, run_tier
         from app.services.jarvis.situation import jarvis_situation_projector
         current_run = await session.get(TaskExecutionRun, task.current_run_id) if task.current_run_id else None
         turns = list((await session.execute(select(TaskTurn).where(TaskTurn.task_id == task.id)
@@ -400,11 +419,10 @@ class TaskOrchestrationService:
                      "failure": (task.terminal_summary or "")[:3000], "importance": task.importance},
             "observed": state, "trigger": {"id": event.id, "type": event.event_type},
             "execution_preferences": {
-                "current_run": {key: value for key, value in (current_run.configuration_json or {}).items()
-                                if key in {"model", "reasoning_effort"}} if current_run else {},
-                "preferences_supported": True,
-                "permitted_models": list(permitted_models()), "permitted_efforts": list(REASONING_EFFORTS),
-                "scope": "New agent runs only; does not change existing run, permissions or authentication",
+                "current_tier": (await run_tier(task.id, current_run.configuration_json or {}, session=session)
+                                 if current_run else "normal"),
+                "tiers": list(TIERS),
+                "scope": "New runs only, one tier up at most and only after a failure",
             },
             "question": question.question[:4000] if question else None,
             "turns": [{"sequence": row.sequence, "role": row.role, "origin": row.origin,

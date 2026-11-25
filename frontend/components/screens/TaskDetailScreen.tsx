@@ -12,6 +12,7 @@ import { TaskToolOverrides } from "@/components/TaskToolOverrides";
 import type { ToolOverrides, TaskResultIntent } from "@/lib/api/tasks";
 import { acknowledgePushDelivery } from "@/lib/api/push";
 import { answerTaskQuestion, continueTask, controlTask, getTask, updateTaskBrief, type QuestionChoice, type TaskArtifact, type TaskDetail } from "@/lib/api/tasks";
+import { modelUsed } from "@/lib/model-used";
 import { taskActivity } from "@/lib/task-activity";
 import { ACTIVE_TASK_STATUSES, RETRYABLE_TASK_STATUSES as RETRYABLE, relativeTime, taskStatusLabel, taskTitle } from "@/lib/task-status";
 
@@ -98,6 +99,7 @@ export function TaskDetailScreen({ taskId }: { taskId: string }) {
   // The agent's messages already say what a plain result says; only show it when it said nothing.
   const answered = activity.entries.some((entry) => entry.type === "message");
   const harness = task?.attempts.findLast((attempt) => attempt.agent_runtime_reference)?.agent_runtime_reference?.split(":")[0];
+  const used = modelUsed(task?.attempts ?? []);
   const supportsAnswer = task?.follow_up_answer_supported ?? true;
   const effectiveResultMode = resultMode === "answer" && !supportsAnswer ? "update" : resultMode;
 
@@ -272,6 +274,7 @@ export function TaskDetailScreen({ taskId }: { taskId: string }) {
                   {Boolean(task.queue_position) && <div className="flex justify-between gap-3"><dt className="text-zinc-500">Queue</dt><dd className="text-zinc-200">#{task.queue_position}</dd></div>}
                   {task.worker_health.status !== "online" && ACTIVE_TASK_STATUSES.has(task.status) && <div className="flex justify-between gap-3"><dt className="text-zinc-500">Worker</dt><dd className="text-amber-300">{task.worker_health.status}</dd></div>}
                   {harness && <div className="flex justify-between gap-3"><dt className="text-zinc-500">Agent</dt><dd className="text-zinc-200"><span className="capitalize">{harness}</span>{task.attempts.length > 1 ? ` · ${task.attempts.length} attempts` : ""}</dd></div>}
+                  {used && <div className="flex justify-between gap-3"><dt className="text-zinc-500">Model</dt><dd className="text-right text-zinc-200">{used.model}{used.tokens && <span className="block text-zinc-500">{used.tokens}</span>}</dd></div>}
                   <div className="flex justify-between gap-3"><dt className="text-zinc-500">Importance</dt><dd><select value={task.importance} disabled={busy} onChange={(event) => void act("set_importance", { importance: event.target.value })} className="rounded bg-transparent text-zinc-200"><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></dd></div>
                 </dl>
                 {task.status === "running" && <label className="mt-3 flex items-center gap-2 text-xs text-zinc-400"><input type="checkbox" checked={immediateStop} onChange={(event) => setImmediateStop(event.target.checked)} />Stop immediately for yield or suspend</label>}

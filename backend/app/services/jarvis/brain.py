@@ -43,6 +43,7 @@ ALLOWED_SHELL_TOOLS = frozenset(
         "read_file",
         "history_grep",
         "set_jarvis_voice",
+        "model_tiers",
         "start_new_jarvis_log",
         "show_on_phone",
         "create_page",
@@ -133,7 +134,7 @@ class RestrictedBrainGateway:
 
     async def _start_app_build(self, goal: str, *, call_id: str, conversation_id: str,
                                origin_turn_id: str | None, brief: str | None = None,
-                               definition: str = BUILD_WORKFLOW) -> dict[str, Any]:
+                               definition: str = BUILD_WORKFLOW, tier: str | None = None) -> dict[str, Any]:
         """Dispatch the build (an app, or with change_core@1 Jarvis itself); with a brief it waits in
         briefing until the owner says go."""
         try:
@@ -141,7 +142,8 @@ class RestrictedBrainGateway:
                 goal=f"{goal}\n{brief}" if brief else goal, briefing=brief is not None,
                 origin_surface="jarvis", origin_conversation_id=conversation_id,
                 origin_turn_id=origin_turn_id, execution_kind="workflow",
-                execution_config={"definition": definition}, idempotency_key=f"jarvis-shell:{call_id}:build-app")
+                execution_config={"definition": definition, **({"tier": tier} if tier else {})},
+                idempotency_key=f"jarvis-shell:{call_id}:build-app")
         except ValueError as exc:
             return {"started": False, "state": "not_started", "error": str(exc)}
         await natural_task_resolver.touch(snapshot.task.id)
@@ -268,12 +270,13 @@ class RestrictedBrainGateway:
             if not request:
                 raise ValueError("Say what should change in Jarvis")
             return await self._start_app_build(f"Change Jarvis itself: {request}", brief=brief, call_id=call_id,
-                conversation_id=conversation_id, origin_turn_id=origin_turn_id, definition=CORE_WORKFLOW)
+                conversation_id=conversation_id, origin_turn_id=origin_turn_id, definition=CORE_WORKFLOW,
+                tier=arguments.get("tier"))
         if tool_name == "build_app" and not arguments.get("app"):
             if not request:
                 raise ValueError("Say what the app should do")
             return await self._start_app_build(f"Build a new app: {request}", brief=brief, call_id=call_id,
-                conversation_id=conversation_id, origin_turn_id=origin_turn_id)
+                conversation_id=conversation_id, origin_turn_id=origin_turn_id, tier=arguments.get("tier"))
         try:
             app = await app_platform.find_app(str(arguments.get("app") or ""))
         except app_platform.AppNotFound:
@@ -311,7 +314,8 @@ class RestrictedBrainGateway:
                             "speak": f"{app.title} has reported no errors; ask what is wrong with it."}
                 goal = app_platform.repair_goal(app, errors, request)
             return {"found": True, "app": app.title, **await self._start_app_build(
-                goal, brief=brief, call_id=call_id, conversation_id=conversation_id, origin_turn_id=origin_turn_id)}
+                goal, brief=brief, call_id=call_id, conversation_id=conversation_id, origin_turn_id=origin_turn_id,
+                tier=arguments.get("tier"))}
         if tool_name == "app_status":
             status = await app_platform.status(app.slug)
             return {"found": True, **{key: status[key] for key in (
@@ -668,7 +672,8 @@ class RestrictedBrainGateway:
             request = task.goal.split("\n", 1)[0]  # the owner's request opens the brief
             brief = str(arguments.get("brief") or "").strip()
             snapshot = await task_service.update_brief(task.id, brief=f"{request}\n{brief}" if brief else None,
-                start=arguments.get("start") is True, idempotency_key=f"jarvis-shell:{call_id}:brief")
+                start=arguments.get("start") is True, tier=arguments.get("tier"),
+                idempotency_key=f"jarvis-shell:{call_id}:brief")
             await natural_task_resolver.touch(task.id)
             return BrainResult(output={"title": task_title(task), "status": snapshot.task.status,
                                        "started": snapshot.task.status != "briefing",
@@ -865,6 +870,18 @@ class RestrictedBrainGateway:
                 raise ValueError("Jarvis voice must be Marin or Cedar")
             preferences, _changed = await jarvis_preferences_service.patch({"voice": voice})
             return BrainResult(output={"voice": preferences.voice, "applies_to": "next_live_session"})
+
+        if tool_name == "model_tiers":
+            from app.services.tasks import model_tiers
+            if arguments.get("tier"):
+                try:
+                    tiers = await model_tiers.change_tier(str(arguments["tier"]), model=arguments.get("model"),
+                        effort=arguments.get("effort"), reset=arguments.get("reset") is True)
+                except ValueError as exc:
+                    return BrainResult(output={"changed": False, "error": str(exc)})
+                return BrainResult(output={"changed": True, "tiers": tiers, "applies_to": "work that starts from now on"})
+            return BrainResult(output={"tiers": await model_tiers.read_tiers(),
+                                       "allowed_models": list(model_tiers.permitted_models())})
 
         if tool_name == "start_new_jarvis_log":
             return BrainResult(

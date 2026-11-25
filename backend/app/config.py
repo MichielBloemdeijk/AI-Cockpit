@@ -128,7 +128,7 @@ class Settings(BaseSettings):
     task_orchestration_profile: str = "data/codex-orchestration-profile"
     task_orchestration_context_dir: str = "data/orchestration-context"
     codex_task_model: str = "gpt-5.6-luna"
-    task_reasoning_effort: Literal["low", "medium", "high"] = "medium"  # change_core runs at high (plan 19)
+    task_reasoning_effort: Literal["low", "medium", "high"] = "medium"  # The normal tier's; see tasks/model_tiers.py.
     task_harness_order: str = "codex"  # Comma-separated preference; subscriptions are tried before API keys.
     claude_task_model: str = "claude-sonnet-5-5"
     claude_orchestration_model: str = "claude-haiku-5-5"

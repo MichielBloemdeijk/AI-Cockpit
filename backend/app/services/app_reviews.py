@@ -91,6 +91,10 @@ def digest(package: Path) -> str:
     return found.hexdigest()
 
 
+def names_document(text: str) -> bool:
+    return _SPECIFICATION.search(text) is not None
+
+
 async def specification(run_id: str) -> str | None:
     """The document this run builds from, as Jarvis named it in the request."""
     async with session_scope() as session:

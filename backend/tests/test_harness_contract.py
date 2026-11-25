@@ -16,7 +16,7 @@ import pytest_asyncio
 
 from app.config import settings
 from app.services.agent_task_runtime import agent_task_runtime
-from app.services.harness import execution_model, harness, harness_order, route_harnesses
+from app.services.harness import harness, harness_for_model, harness_order
 from app.services.harness.claude import (ClaudeHarness, ClaudeSession, Translator, mcp_tool, native_item,
                                          runtime_environment, skill_plugin, usage_report)
 from app.services.harness.codex import CodexHarness, translate
@@ -456,11 +456,7 @@ async def test_a_reset_quota_window_no_longer_denies_the_subscription(tmp_path, 
 def test_models_belong_to_their_harness(monkeypatch):
     monkeypatch.setattr(settings, "task_harness_order", "claude,codex")
     assert [item.id for item in harness_order()] == ["claude", "codex"]
-    assert execution_model({"model": "gpt-5.6-luna"}, harness("claude")) == settings.claude_task_model
-    assert execution_model({"model": "claude-opus-5-5"}, harness("claude")) == "claude-opus-5-5"
-    explicit = {"model": "claude-opus-5-5", "override_reason": "Harder problem"}
-    assert [item.id for item in route_harnesses(explicit)] == ["claude"]
-    assert [item.id for item in route_harnesses({"model": settings.codex_task_model})] == ["claude", "codex"]
+    assert harness_for_model("gpt-5.6-luna").id == "codex" and harness_for_model("claude-opus-5-5").id == "claude"
 
 
 def test_unknown_harness_order_is_rejected(monkeypatch):
@@ -677,9 +673,3 @@ def test_a_claude_worker_keeps_claude_codes_prompt_and_background_work_does_not(
     assert open(prompt_file, encoding="utf-8").read() == "Jarvis rules"
     background = base_options(tmp_path, tmp_path, route=None, instructions="Decide", model="m", server=server, tools=[])
     assert background.system_prompt == "Decide"
-
-
-def test_core_changes_think_harder_than_other_work():
-    from app.services.tasks.workflows import WORKFLOW_EFFORT
-
-    assert WORKFLOW_EFFORT == {"change_core": "high"} and settings.task_reasoning_effort == "medium"

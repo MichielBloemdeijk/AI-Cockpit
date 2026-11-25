@@ -357,6 +357,28 @@ export function answerTaskQuestion(taskId: string, questionId: string, answer: s
   });
 }
 
+export interface ModelTiers {
+  tiers: { tier: string; effort: string; models: Record<string, string>; changed: boolean }[];
+  efforts: string[];
+  harnesses: string[];
+  models: Record<string, string[]>;
+}
+
+export interface ModelTierChange {
+  tier: string;
+  model?: string;
+  effort?: string;
+  reset?: boolean;
+}
+
+export function getModelTiers(): Promise<ModelTiers> {
+  return apiRequest("/api/model-tiers");
+}
+
+export function changeModelTier(change: ModelTierChange): Promise<ModelTiers> {
+  return apiRequest("/api/model-tiers", { method: "PUT", body: change });
+}
+
 export function getWorkerToolSettings(): Promise<WorkerToolSettings> {
   return apiRequest("/api/worker-tools");
 }

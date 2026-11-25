@@ -27,9 +27,9 @@ and then every authorized API key. A busy, unavailable or exhausted subscription
 moves on to the next route. Selection never happens during a turn, and a failed
 turn is never replayed to change route.
 
-A pinned model runs only on its own harness. Another route uses that harness's
-default (`CODEX_TASK_MODEL`, `CLAUDE_TASK_MODEL`). An explicit model override
-stays on the harness that owns the model.
+A task holds a tier (small, normal or large), not a model. The tier's model for
+the harness that runs the attempt is chosen when the attempt starts
+(`backend/app/services/tasks/model_tiers.py`, plan 21).
 
 Sessions do not cross harnesses. A follow-up on the same harness and profile
 resumes its native thread. Any other route starts a new thread from the portable

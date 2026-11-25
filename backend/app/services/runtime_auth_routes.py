@@ -11,7 +11,7 @@ from sqlalchemy.dialects.sqlite import insert
 
 from app.db.session import session_scope
 from app.db.tables import RuntimeCredentialLease, TaskAttempt, WorkerInstance, TaskEvent
-from app.services.harness import harness, harness_order, route_harnesses
+from app.services.harness import harness, harness_order
 from app.services.harness.types import Harness
 from app.services.windows_job import process_has_exited
 
@@ -135,5 +135,5 @@ async def worker_route(context, *, exclude: frozenset[str] = frozenset(),
         pid=int(metadata.get("pid") or 0), stamp=metadata.get("process_creation_stamp") or 0,
         contained=bool(metadata.get("supervised")),
         unavailable=await task_subscription_denials(context.task_id) | (unavailable or {}),
-        harnesses=[item for item in route_harnesses(context.execution_config) if item.id not in exclude],
+        harnesses=[item for item in harness_order() if item.id not in exclude],
         api_profile=lambda selected: selected.worker_api_profile(context.task_id))

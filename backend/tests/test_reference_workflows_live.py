@@ -63,8 +63,8 @@ async def test_actual_native_research_publication(monkeypatch, tmp_path, definit
     content = first["content"] if first else None
     report = {"definition": definition, "sample": sample, "subject": subject,
               "definition_digest": detail.runs[0].configuration_json["workflow"]["digest"],
-              "model": detail.runs[0].configuration_json["model"],
-              "reasoning_effort": detail.runs[0].configuration_json["reasoning_effort"],
+              "model": detail.attempts[-1].usage_summary_json["model"],
+              "reasoning_effort": detail.attempts[-1].usage_summary_json["reasoning_effort"],
               "codex_runtime": "0.155.1", "search_model": settings.codex_task_model,
               "status": "passed" if finished.status == "completed" and content else "failed", "outcome": finished.status,
               "initial_outcome": initial_outcome, "fixture_answered": initial_outcome == "waiting_for_input",

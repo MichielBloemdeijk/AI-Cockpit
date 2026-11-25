@@ -396,13 +396,12 @@ before installing rather than after, since publishing ends the build.
   that can't run is written in the report and stops nothing.
 - `app_try` returns its screenshot as an image, so it is looked at. This replaces
   "`app_check` requires that the screenshots were opened".
-- Builds from a document get the large model with stage 7 (5.3); until then
-  build and review run on the normal one.
+- Builds from a document and reviews use the large model since stage 7 (5.3).
 
 Checked: `test_app_reviews.py` (both rounds, the limit, a review that can't run),
 the suite, and two live reviews of the installed food tracker against its guide
 on disposable databases, with a requirement list that claimed "done" for known
-defects and left NEVO out (Sonnet 5.5, medium; about 720,000 tokens each, 90 % cached):
+defects and left NEVO out (corrected with stage 7: not Sonnet but gpt-5.6-luna, medium, on the paid OpenAI API; about 720,000 tokens each, 90 % cached):
 
 | Known defect | First | Second |
 |---|---|---|
@@ -417,8 +416,38 @@ then imported the real diary: 2,310 entries). The ml defect shows the limit: it 
 called met from the schema, without comparing units with the source. A stronger model (stage 7)
 may help; it's the check for stage 9. Not checked live: the whole loop in one build.
 
+## Built (2026-11-25, stage 7)
+
+- A task holds a tier, not a model. `backend/app/services/tasks/model_tiers.py` is
+  the one table; the worker looks up model and effort when an attempt starts, for
+  the harness it runs on. Defaults: large Opus 5.5 at medium (core changes at
+  high), normal Sonnet 5.5 at medium, small Haiku 5.5 at low; on Codex
+  gpt-5.6-sol, gpt-5.6-luna and gpt-5.6-luna.
+- Without a tier the work decides: core changes, reviews and builds whose request
+  names a document are large; the rest is normal. Small runs no workflows.
+- Jarvis gives a tier with a task, build, brief or follow-up; models can't be named.
+  Background handling may raise a failed run one tier, not more; the owner may
+  choose any.
+- `model_tiers` (voice) and Settings > Worker models change a tier; the change is
+  stored and applies to whatever starts next, within the allowlist.
+- The task page shows model, effort, tier and tokens.
+- A large task whose subscription window is 90 % used waits when it resets within
+  the hour, and otherwise asks: wait, or the normal model now. Only the owner's
+  answer counts. Only quota is guarded: a Claude account that can't be used at all
+  still moves on to the next harness, as before.
+
+Checked: `test_model_tiers.py`, `test_task_execution_preferences.py` and the suite.
+A review pilot and a small lookup meant for Opus and Haiku ran on gpt-5.6-sol and
+gpt-5.6-luna over the paid API: a worker started outside the supervisor doesn't
+get the subscription. The stage 6 pilots had done the same, with their label taken
+from the request instead of the attempt. What a run really used is now recorded
+with the attempt. On gpt-5.6-sol the review took 249 s and 1.86 million tokens (95 % cached),
+found five must-fix defects (backup, NEVO, seeding, provenance, image credit), and still missed the ml basis.
+
 ## Testing
 
+- **Pilots** run in the supervised live system or with API keys blocked: an
+  unsupervised worker silently takes the paid route.
 - **Offline:** 50 pending tasks with long results stay under the cap; the exact
   rejected-append error leaves the session ready while a transport error closes
   it; five errors with different ids make one `code` incident; a lease that

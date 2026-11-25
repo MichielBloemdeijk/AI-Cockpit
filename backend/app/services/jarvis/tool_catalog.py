@@ -17,7 +17,8 @@ def get_jarvis_tool_definitions(provider: str = "openai") -> list[dict[str, Any]
 
 
 def _canonical_tools() -> list[dict[str, Any]]:
-    from app.services.tasks.execution_preferences import preferences_schema
+    from app.services.tasks.execution_preferences import TIER_SCHEMA, preferences_schema
+    from app.services.tasks.model_tiers import EFFORTS, TIERS, permitted_models
     from app.services.results.contract import ResultRequest
     result_request_schema = ResultRequest.model_json_schema()
     # General agents publish pages; a workflow's result kind comes from its
@@ -229,6 +230,16 @@ def _canonical_tools() -> list[dict[str, Any]]:
             "description": "Select Jarvis voice; Marin is feminine and Cedar masculine.",
             "parameters": {"type": "object", "properties": {"voice": {"type": "string", "enum": ["marin", "cedar"]}}, "required": ["voice"]},
         },
+        {"type": "function", "name": "model_tiers", "description": (
+            "Which model and effort the small, normal and large tiers use. Without arguments it tells; with a tier it "
+            "changes that tier for everything from now on, only when the user asks for that. For one task, give "
+            "that task a tier instead."),
+            "parameters": {"type": "object", "properties": {
+                "tier": {"type": "string", "enum": list(TIERS)},
+                "model": {"type": "string", "enum": list(permitted_models())},
+                "effort": {"type": "string", "enum": list(EFFORTS)},
+                "reset": {"type": "boolean", "description": "Put the tier back to its default."},
+            }, "additionalProperties": False}},
         {"type": "function", "name": "start_new_jarvis_log", "description": "Close the current Jarvis daily log and start a fresh one.", "parameters": object_schema},
         {
             "type": "function",
@@ -366,6 +377,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
                 "ask_first": {"type": "boolean", "description": (
                     "With a specification: open a brief anyway, only because an answer would change what gets built "
                     "and the document can't settle it.")},
+                "tier": TIER_SCHEMA,
                 "start_now": {"type": "boolean", "description": "Skip the briefing because the user said to just start."},
                 "app": {"type": "string", "description": "The installed app to change; omit for a new app."},
                 "core": {"type": "boolean", "description": (
@@ -381,6 +393,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
                 "task_reference": task_reference,
                 "brief": {"type": "string", "description": "The whole revised brief, in the same short lines."},
                 "start": {"type": "boolean", "description": "Hand it to the builder now."},
+                "tier": TIER_SCHEMA,
             }, "required": ["task_reference"], "additionalProperties": False}},
         {"type": "function", "name": "fix_app", "description": (
             "Have an installed app repaired in the background when the user says it is broken, or when "
@@ -388,6 +401,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
             "parameters": {"type": "object", "properties": {
                 "app": {"type": "string", "description": "The app's name or slug."},
                 "problem": {"type": "string", "description": "What the user said is wrong, if anything."},
+                "tier": TIER_SCHEMA,
             }, "required": ["app"], "additionalProperties": False}},
         {"type": "function", "name": "app_status", "description": (
             "An installed app's versions, records, files, functions (with when scheduled ones run next), "
