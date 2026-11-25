@@ -259,6 +259,10 @@ class RestrictedBrainGateway:
         if len(request) > 4000:
             raise ValueError("App request is too long")
         document = str(arguments.get("specification") or "").strip()
+        if tool_name == "fix_app" and document:
+            # Making an app do what a document asks is a build from that document, not a repair of errors.
+            tool_name = "build_app"
+            request = request or "Make it do everything the document asks"
         if tool_name == "build_app" and arguments.get("plan"):
             from app.services import app_plans
             from app.services.pages.generator import PageError

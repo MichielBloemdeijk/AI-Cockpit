@@ -402,10 +402,13 @@ def _canonical_tools() -> list[dict[str, Any]]:
             }, "required": ["task_reference"], "additionalProperties": False}},
         {"type": "function", "name": "fix_app", "description": (
             "Have an installed app repaired in the background when the user says it is broken, or when "
-            "app_status shows errors the user wants fixed. Its reported errors are passed to the builder."),
+            "app_status shows errors the user wants fixed. Its reported errors are passed to the builder. When the "
+            "user names a document the app should follow, pass it as specification: it becomes a build from that "
+            "document, checked against all of it."),
             "parameters": {"type": "object", "properties": {
                 "app": {"type": "string", "description": "The app's name or slug."},
                 "problem": {"type": "string", "description": "What the user said is wrong, if anything."},
+                "specification": {"type": "string", "description": "The full path of a document the app should follow."},
                 "tier": TIER_SCHEMA,
             }, "required": ["app"], "additionalProperties": False}},
         {"type": "function", "name": "app_status", "description": (

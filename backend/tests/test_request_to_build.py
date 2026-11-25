@@ -97,6 +97,19 @@ async def test_a_build_that_names_its_document_starts_at_once(home, monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_a_repair_that_names_a_document_is_a_build_from_it(home, monkeypatch) -> None:
+    _build_workflow_enabled(monkeypatch)
+    await app_platform.install_package(build())
+    guide = home / "Build guide.md"
+    guide.write_text("# Guide")
+    started = await _app_tool("fix_app", {"app": "notes", "problem": "Backups stop at 200", "specification": str(guide)})
+    assert started["state"] == "started"
+    goal = (await task_service.get_task(started["task_id"])).task.goal
+    assert goal.startswith("Change the installed app Notes") and "Backups stop at 200" in goal
+    assert f'(Specification: "{guide}"' in goal
+
+
+@pytest.mark.asyncio
 async def test_a_follow_up_while_briefing_edits_the_brief(monkeypatch) -> None:
     _build_workflow_enabled(monkeypatch)
     opened = await _app_tool("build_app", {"request": "A plant tracker", "brief": "- Watering"})
