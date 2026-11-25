@@ -70,6 +70,15 @@ BUILD_WORKFLOW = "build_app@1"
 CORE_WORKFLOW = "change_core@1"
 
 
+async def _named_app(request: str) -> str | None:
+    """The installed app a build request calls the owner's own ("my food tracker", "the Notes app")."""
+    from app import app_platform
+    text = " ".join(request.casefold().split())
+    found = {app.slug for app in await app_platform.list_apps()
+             if re.search(rf"\b(?:the|my|our)\s+(?:{re.escape(app.title.casefold())}|{re.escape(app.slug)})\b", text)}
+    return found.pop() if len(found) == 1 else None
+
+
 def _from_document(path) -> str:
     """On the request's own line: a revised brief keeps that line."""
     return (f' (Specification: "{path}". Read the whole document before designing and build everything '
@@ -295,6 +304,9 @@ class RestrictedBrainGateway:
             return await self._start_app_build(f"Change Jarvis itself: {request}", brief=brief, call_id=call_id,
                 conversation_id=conversation_id, origin_turn_id=origin_turn_id, definition=CORE_WORKFLOW,
                 tier=arguments.get("tier"))
+        if tool_name == "build_app" and not arguments.get("app") and (owned := await _named_app(request)):
+            # "Build my food tracker from the guide" changes the installed one; a second copy helps no one.
+            arguments = {**arguments, "app": owned}
         if tool_name == "build_app" and not arguments.get("app"):
             if not request:
                 raise ValueError("Say what the app should do")
