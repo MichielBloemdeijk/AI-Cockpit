@@ -189,6 +189,41 @@ async def test_the_owner_may_choose_to_wait(scripted):  # noqa: F811
 
 
 @pytest.mark.asyncio
+async def test_a_run_that_hits_the_limit_waits_for_the_reset_and_picks_up_again(scripted, monkeypatch):  # noqa: F811
+    from claude_agent_sdk import RateLimitEvent, RateLimitInfo
+    from tests.test_harness_contract import claude_native
+    resets = int((datetime.now(timezone.utc) + timedelta(hours=2)).timestamp())
+    limit = RateLimitEvent(rate_limit_info=RateLimitInfo(status="rejected", resets_at=resets, rate_limit_type="five_hour",
+        raw={"unifiedWindows": {"five_hour": {"utilization": 1.0, "resetsAt": resets, "status": "rejected"}}}),
+        uuid="u", session_id="thread")
+    frames = claude_native([("message", "Halfway")], status="failed")
+    sessions = scripted("claude", frames[:-1] + [limit, frames[-1]])
+    task = (await task_service.dispatch(goal="Long work", origin_surface="test", idempotency_key="long")).task
+    worker = await _worker()
+    await worker.run_once()
+    detail = await task_service.get_task(task.id)
+    assert detail.task.status == "waiting_until" and "usage limit ran out" in detail.task.wait_reason
+    assert detail.task.resume_at.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc) + timedelta(hours=2)
+    # Once it has reset, the same run goes on in the same thread.
+    from app.db.session import session_scope
+    from app.services.tasks import lifecycle
+    from app.services.tasks.reminder_scheduler import reminder_scheduler
+    async with session_scope() as session:
+        row = await lifecycle.lock_task(session, task.id)
+        row.resume_at = datetime.now(timezone.utc)
+    monkeypatch.setattr("app.services.runtime_auth_routes.task_subscription_denials", _none)
+    await reminder_scheduler.run_due()
+    sessions = scripted("claude", RENDER["claude"](WORK))
+    assert (await worker.run_once()).status == "completed"
+    detail = await task_service.get_task(task.id)
+    assert len(detail.runs) == 1 and sessions[-1].opened["resume"] == "thread"
+
+
+async def _none(*_):
+    return {}
+
+
+@pytest.mark.asyncio
 async def test_a_brief_takes_a_tier_before_it_starts():
     made = await task_service.dispatch(goal="Build a new app: plants", origin_surface="test", idempotency_key="brief",
         execution_kind="workflow", execution_config={"definition": "build_app@1"}, briefing=True)

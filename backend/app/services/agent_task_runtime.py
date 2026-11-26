@@ -57,6 +57,8 @@ def _completion_text(messages: list[str], *, require_document: bool = False) -> 
 
 
 SUMMARY_CHARACTERS = 500
+# After a usage limit resets, a little later than its stated time.
+QUOTA_GRACE = __import__("datetime").timedelta(minutes=2)
 
 
 def result_summary(text: str) -> str:
@@ -487,6 +489,17 @@ class AgentTaskRuntime:
                 await sink.event("task.auth.unavailable", {"reason": ended.denial, "harness": harness.id,
                     "profile_revision": profile_revision(harness), "native_turn_id": turn_id,
                     "resets_at": ended.resets_at, "next_boundary_only": True, "automatic_replay": False})
+            if (ended.status == "failed" and ended.denial == "subscription_quota_exhausted" and ended.resets_at
+                    and not interrupted):
+                # The limit ran out mid-turn: the task picks up where it was once it resets, nobody has to ask.
+                from datetime import datetime, timedelta, timezone
+                resets = datetime.fromtimestamp(ended.resets_at, timezone.utc) + QUOTA_GRACE
+                if resets > datetime.now(timezone.utc):
+                    await task_service.wait_until(context.task_id, resume_at=resets,
+                        reason=f"The {harness.id.capitalize()} usage limit ran out; continues at {resets.astimezone():%a %H:%M}",
+                        idempotency_key=f"quota-ran-out:{context.attempt_id}", attempt_id=context.attempt_id,
+                        execution_run_id=context.execution_run_id, claim_token=context.claim_token)
+                    return AgentExecutionResult(status="control_requested", summary="Waiting for the usage limit to reset.")
             if workflow is not None:
                 detail = await task_service.get_task(context.task_id)
                 run = next((item for item in detail.runs
