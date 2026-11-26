@@ -484,6 +484,29 @@ made the renderer loop and the page stay blank; fixed in Pages 5 with a test.
 Not checked live: a review with findings that the builder fixes, a planner's
 question, a plan changed by voice, and a later change updating its plan.
 
+## Stage 9 (2026-11-26): the food tracker, through Jarvis
+
+Claude Code played the owner over typed turns (the same router as voice), answered
+as the owner and fixed only Jarvis. What it took, and what was fixed on the way:
+
+1. The router chose fix_app with the guide's path in its own words: no document, no
+   review. Now a repair that names a document is a build from it, and a document named
+   only in the request's words counts too.
+2. Asked to start again from the guide, it restarted the old task unchanged and said it
+   used the guide. A restart now says it reruns the same request.
+3. "Build the food tracker from my guide" became a new app. A build for "my/the <app>"
+   now changes the installed one.
+4. The Claude 5-hour limit (shared with the supervising session) ran out 18 minutes in
+   and the build failed. A run that hits the limit now waits for the reset and continues
+   in the same thread.
+
+Then the build ran on its own: version 2 in about 30 minutes after the reset (Opus,
+6.4 million tokens before the limit), checked by the reviewer against the whole guide:
+approved, four minor findings, 45 of 46 requirements done (the optional USDA fallback
+left out). On the owner's word one follow-up fixed the four (version 3, 8 minutes). Data
+checked read-only: 2,310 entries, 375 in ml including all 253 milk entries, 608 foods,
+NEVO 2025/9.0 with 2,328 foods. Acceptance 4 is met. Not checked: voice, the camera.
+
 ## Testing
 
 - **Pilots** run in the supervised live system or with API keys blocked: an
