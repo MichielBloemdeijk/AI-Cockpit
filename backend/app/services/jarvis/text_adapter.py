@@ -103,7 +103,8 @@ class TextJarvisAdapter:
                 key=f"{type(error).__name__}:{str(error)[:120]}", severity="high", evidence={
                     "session_id": key[0], "generation": key[1], "response_id": response_id, "turn_id": turn_id,
                     "request": text[:500], "error": f"{type(error).__name__}: {error}"[:2000]})
-            reply = "I couldn't verify whether that was handled."
+            from app.services.jarvis.model_service import describe_failure
+            reply = f"I couldn't finish that: {describe_failure(error)}."
             mentions = []
         conversation = self._conversation.setdefault(key, [])
         conversation += [{"role": "user", "content": text}, {"role": "assistant", "content": reply}]
@@ -204,8 +205,8 @@ class TextJarvisAdapter:
                                output: dict[str, Any], images: tuple = ()) -> None:
         future = self._results.get((session_id, generation, call_id))
         if future is not None and not future.done():
-            output = {name: value for name, value in output.items() if name != "admission_timing"}
-            future.set_result(output)
+            from app.services.jarvis.admission_timing import model_facing
+            future.set_result(model_facing(output))
 
     async def cancel_response(self, *, session_id: str, generation: int, response_id: str | None = None) -> None:
         return None

@@ -13,14 +13,13 @@ import logging
 from typing import cast
 from uuid import uuid4
 
-import httpx
 from jsonschema import ValidationError, validate
 from sqlalchemy import CursorResult, select, update
 
-from app.config import settings
 from app.db.session import session_scope
 from app.db.tables import AssistantPromise, ConversationObservation, LiveSession, LiveSessionEvent, TaskPresentation
 from app.db.repositories.jarvis import JarvisDomainRepository
+from app.services.jarvis.model_service import ModelServiceError, create_response
 
 log = logging.getLogger(__name__)
 MODEL = "gpt-5.6-luna"
@@ -266,11 +265,7 @@ async def infer(evidence):
         "instructions": POLICY,
         "input": [{"role": "user", "content": json.dumps(compact, ensure_ascii=False)}],
         "text": {"format": {"type": "json_schema", "name": "conversation_observation", "strict": True, "schema": SCHEMA}}}
-    async with httpx.AsyncClient(timeout=45, trust_env=False) as client:
-        response = await client.post(settings.openai_live_base_url.rstrip("/") + "/responses",
-            headers={"Authorization": "Bearer " + settings.openai_api_key}, json=body)
-        response.raise_for_status()
-        raw = response.json()
+    raw = await create_response(body, purpose="conversation_observer", timeout=45)
     text = "".join(c.get("text", "") for o in raw.get("output", []) if o.get("type") == "message"
                    for c in o.get("content", []) if c.get("type") == "output_text")
     result = resolve_handles(json.loads(text), handles)
@@ -295,11 +290,15 @@ def resolve_handles(result, handles):
     return result
 
 
+PROVIDER_BACKOFF_SECONDS = 60
+
+
 class ConversationObserver:
     def __init__(self):
         self.task = None
         self.stop_event = asyncio.Event()
         self.failure = None
+        self.backoff = False
         self._versions = {}
 
     async def start(self):
@@ -475,6 +474,15 @@ class ConversationObserver:
         try:
             result, usage = await infer(evidence)
             await self.apply(job_id, result, usage)
+            self.failure = None
+        except ModelServiceError as exc:
+            # OpenAI refused it (after waiting out a temporary limit) or could not be
+            # reached. Pause, then carry on: attention stays pending and newer
+            # dialogue gets a fresh assessment.
+            await self._fail(job_id, exc)
+            self.failure, self.backoff = exc.describe(), True
+            log.warning("Conversation observer paused: %s", exc.describe())
+            return True
         except (ValueError, ValidationError) as exc:
             # A malformed model answer fails only this assessment. Attention stays
             # pending and newer dialogue creates a fresh assessment; no paid retry.
@@ -605,8 +613,9 @@ class ConversationObserver:
                 self.failure = self.failure or type(exc).__name__
                 log.exception("Conversation observer unavailable; pending records retained")
                 return  # no automatic paid retries after provider/evidence failures
+            pause, self.backoff = (PROVIDER_BACKOFF_SECONDS if self.backoff else .5), False
             try:
-                await asyncio.wait_for(self.stop_event.wait(), timeout=.5)
+                await asyncio.wait_for(self.stop_event.wait(), timeout=pause)
             except TimeoutError:
                 pass
 

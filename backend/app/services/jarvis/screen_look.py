@@ -141,4 +141,35 @@ async def load_context_image(reference: dict[str, str], captured_at: str) -> Con
                         jpeg=normalise_for_context(path.read_bytes()))
 
 
-__all__ = ["ContextImage", "look", "load_context_image", "normalise_for_context", "split_screenshot"]
+async def conversation_screenshot(session_id: str | None) -> dict[str, str]:
+    """The newest screenshot looked at in this conversation, to hand to a worker."""
+    if session_id:
+        async with session_scope() as session:
+            row = (await session.execute(select(TaskContextRequest).where(
+                TaskContextRequest.session_id == session_id, TaskContextRequest.state == "ready",
+                TaskContextRequest.blob_id.is_not(None),
+            ).order_by(TaskContextRequest.fulfilled_at.desc()).limit(1))).scalar_one_or_none()
+        if row is not None and row.blob_id:
+            return {"blob_id": row.blob_id,
+                    "captured_at": row.fulfilled_at.isoformat() if row.fulfilled_at else ""}
+    raise ValueError("There is no screenshot in this conversation yet. Call look_at_screen first, "
+                     "then start the task with it.")
+
+
+async def save_screenshots(screenshots: list[dict[str, str]], workspace: Path) -> list[str]:
+    """Copy a task's screenshots into its workspace; returns their workspace-relative paths."""
+    saved = []
+    async with session_scope() as session:
+        for index, item in enumerate(screenshots, 1):
+            blob = await session.get(TaskContextBlob, item.get("blob_id"))
+            if blob is None:
+                continue
+            name = f"screenshots/screenshot-{index}.jpg"
+            (workspace / "screenshots").mkdir(parents=True, exist_ok=True)
+            (workspace / name).write_bytes(Path(blob.storage_path).read_bytes())
+            saved.append(name)
+    return saved
+
+
+__all__ = ["ContextImage", "conversation_screenshot", "look", "load_context_image", "normalise_for_context",
+           "save_screenshots", "split_screenshot"]

@@ -1,8 +1,10 @@
-"""Application-owned backend delegation; successful action receipts stay private.
+"""Application-owned backend delegation.
 
 Live owns spoken interaction. The existing coordinator owns action authority,
 identity and durable task state. This module owns the Responses continuation
-and forwards only substantive answers, necessary questions and failures.
+and forwards substantive answers, necessary questions, failures with their
+cause, and the brief receipt of what was done (Live does not announce work
+before it happens).
 """
 from __future__ import annotations
 
@@ -19,6 +21,8 @@ from uuid import uuid4
 from jsonschema import Draft202012Validator
 
 from app.config import settings
+from app.services.jarvis.admission_timing import model_facing
+from app.services.jarvis.model_service import ModelServiceError, create_response, describe_failure
 
 
 CLARIFICATION_POLICY = (
@@ -42,7 +46,8 @@ FINISH_TOOL = {"type": "function", "name": "finish_delegation", "strict": True,
         "First perform every requested application action using its tool. Preparing a document, summary, "
         "report or checklist is an action even without the word save. An acknowledgment or work plan is "
         "never an answer and never substitutes for dispatch_task. Use receipt after successful actions "
-        "when no substantive answer was requested; its text may be empty because Live already acknowledged. "
+        "when no substantive answer was requested; its text is the few words said to confirm what was done, "
+        "or empty when nothing needs saying (a page that opened speaks for itself). "
         "For an already handled request, cite verified task_ids from operation history. Use answer for "
         "requested information, clarification for a necessary question, and failure for an unresolved problem."),
     "parameters": {"type": "object", "additionalProperties": False, "properties": {
@@ -58,6 +63,33 @@ PAGE_TOOLS = frozenset({"create_page", "change_page"})
 
 READ_TOOLS = frozenset({"list_tasks", "get_task", "list_reminders", "get_attention_checklist",
     "history_grep", "look_at_screen", "list_apps", "query_app_data", "app_status", "check_health", "read_file"})
+
+
+def only_newest_screenshot(history):
+    """Keep the newest screenshot as an image, so follow-ups about that screen need no new capture.
+
+    Older screenshots become a line of text: resending every image with every
+    request is what made requests big enough to be rate-limited.
+    """
+    newest = next((index for index in range(len(history) - 1, -1, -1)
+                   if any(_has_image(message) for message in history[index]["messages"])), None)
+    compacted = []
+    for index, item in enumerate(history):
+        if index == newest or not any(_has_image(message) for message in item["messages"]):
+            compacted.append(item)
+            continue
+        messages = [{**message, "content": [part if part.get("type") != "input_image" else
+                    {"type": "input_text", "text": "(This earlier screenshot is no longer attached.)"}
+                    for part in message["content"]]} if _has_image(message) else message
+                    for message in item["messages"]]
+        compacted.append({**item, "messages": messages})
+    return compacted
+
+
+def _has_image(message):
+    content = message.get("content")
+    return isinstance(content, list) and any(isinstance(part, dict) and part.get("type") == "input_image"
+                                             for part in content)
 
 
 @dataclass(frozen=True)
@@ -88,12 +120,13 @@ class ClientDelegation:
         root = getattr(recorder, "root", None)
         self.history_path = Path(root) / "client-backend-history.json" if root else None
         self.history = json.loads(self.history_path.read_text(encoding="utf-8")) if self.history_path and self.history_path.exists() else []
+        self.history = only_newest_screenshot(self.history)
 
     def remember(self, identity, messages):
         record = {"identity": identity, "messages": deepcopy(messages)}
         self.history = [item for item in self.history if item["identity"] != identity] + [record]
         # Trim complete exchanges, never orphan a function output from its call.
-        self.history = self.history[-24:]
+        self.history = only_newest_screenshot(self.history[-24:])
         if self.history_path:
             self.history_path.parent.mkdir(parents=True, exist_ok=True)
             temporary = self.history_path.with_suffix(".tmp")
@@ -165,9 +198,8 @@ class ClientDelegation:
         router["instructions"] += CLARIFICATION_POLICY
         config["delegation"] = {"type": "client"}
         config["instructions"] += (
-            "\nFor assigned work, briefly acknowledge as you begin. Once acknowledged, do not repeat "
-            "a successful admission or reconfirm a saved notification request. Report failure or needed "
-            "input; answer new questions and honor requested updates. Generate <|SpawnThinking|> "
+            "\nDo not repeat a successful admission or reconfirm a saved notification request. Report failure "
+            "or needed input; answer new questions and honor requested updates. Generate <|SpawnThinking|> "
             "for assigned work and other requests needing backend tools. For questions about a task's "
             "current state, check the backend before answering. A queued task has not necessarily started; "
             "an acknowledgment or admission is not evidence that work has begun."
@@ -236,14 +268,7 @@ class ClientDelegation:
             return await self.original_result(session_id=session_id, generation=generation,
                                               call_id=call_id, output=output, images=images)
         if not future.done():
-            # Match the managed transport: admission timings remain in durable
-            # events, rather than inflating every subsequent model request.
-            output = dict(output)
-            output.pop("admission_timing", None)
-            if isinstance(output.get("result"), dict):
-                output["result"] = {key: value for key, value in output["result"].items()
-                                    if key != "admission_timing"}
-            future.set_result(BackendToolResult(output, tuple(images)))
+            future.set_result(BackendToolResult(model_facing(output), tuple(images)))
 
     async def wait_for_context(self, key):
         # Match the existing transcript grouping gap, with a bounded wait.
@@ -276,20 +301,12 @@ class ClientDelegation:
         if previous:
             payload["previous_response_id"] = previous
         client = await self.adapter._shared_http_client()
-        result = await client.post(f"{settings.openai_live_base_url.rstrip('/')}/responses",
-            headers={"Authorization": "Bearer " + settings.openai_api_key}, json=payload, timeout=60)
-        if result.is_error:
-            try:
-                error = result.json().get("error", {})
-            except (ValueError, AttributeError):
-                error = {}
-            if not isinstance(error, dict):
-                error = {}
-            self.recorder.record("client_experiment", {"type": "response.failed",
-                "http_status": result.status_code,
-                "response": {"error": {key: error.get(key) for key in ("type", "code")}}})
-        result.raise_for_status()
-        data = result.json()
+        try:
+            data = await create_response(payload, purpose="jarvis_router", client=client, timeout=60)
+        except ModelServiceError as error:
+            self.recorder.record("client_experiment", {"type": "response.failed", "http_status": error.status,
+                "response": {"error": {"type": error.error_type, "code": error.code}}, "attempts": error.attempts})
+            raise
         status = data.get("status")
         self.recorder.record("client_experiment", {"type": f"responses.{status}", "id": data.get("id"),
             "usage": data.get("usage"), "output": data.get("output"),
@@ -418,8 +435,14 @@ class ClientDelegation:
                             continue
                         exchange.append({"role": "assistant", "content": json.dumps(reply)})
                         self.remember(identity, exchange)
-                        self.recorder.record("client_experiment", {
-                            "type": "delegation.completed_without_speech", "delegation_id": delegation_id})
+                        if text:
+                            # Live does not announce work before it is done; the receipt is what it says.
+                            await self.adapter._send(session, {"type": "session.commentary.append",
+                                "event_id": f"client-result:{uuid4()}", "delegation_id": delegation_id,
+                                "content": text[:1800]})
+                        else:
+                            self.recorder.record("client_experiment", {
+                                "type": "delegation.completed_without_speech", "delegation_id": delegation_id})
                         return
                     if not text:
                         raise RuntimeError("Backend supplied an empty substantive reply")
@@ -466,12 +489,19 @@ class ClientDelegation:
             await self.routing_failed(session, delegation_id, error)
 
     async def routing_failed(self, session, delegation_id, error):
+        from app.services import incidents
+        cause = describe_failure(error)
         self.recorder.record("client_experiment", {"type": "routing.failed", "error": type(error).__name__,
             "detail": str(error)[:500]})
+        await incidents.record("voice_turn_failed", "jarvis_live", f"A voice request failed: {cause}",
+            key=f"{type(error).__name__}:{getattr(error, 'status', None)}:{getattr(error, 'code', None)}",
+            severity="high", evidence={"session_id": session.session_id, "generation": session.generation,
+                "delegation_id": delegation_id, "error": f"{type(error).__name__}: {cause}"[:2000]})
         if not session.closing:
+            # The cause is a fact for Live to tell the owner, in its own words.
             await self.adapter._send(session, {"type": "session.commentary.append",
                 "event_id": f"client-error:{uuid4()}", "delegation_id": delegation_id,
-                "content": "I couldn't verify whether the request was handled."})
+                "content": f"Jarvis could not finish handling this request: {cause}."})
 
 
 class ClientTrafficRecorder:

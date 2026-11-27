@@ -448,11 +448,16 @@ class RestrictedBrainGateway:
                 raise ValueError(
                     "This is a timed reminder. Call create_reminder with structured timing; no task was created."
                 )
+            screenshots = ()
+            if arguments.get("with_screenshot") is True:
+                from app.services.jarvis.screen_look import conversation_screenshot
+                screenshots = (await conversation_screenshot(session_id),)
             snapshot = await task_service.dispatch(
                 goal=goal,
                 title=arguments.get("title") if isinstance(arguments.get("title"), str) else None,
                 origin_surface="jarvis",
                 execution_config=arguments.get("execution_preferences"),
+                screenshots=screenshots,
                 result_request=arguments.get("result"),
                 origin_conversation_id=conversation_id,
                 origin_turn_id=origin_turn_id,

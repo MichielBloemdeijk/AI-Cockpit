@@ -12,6 +12,7 @@ import pytest
 
 from app.config import settings
 from app.services.jarvis.client_delegation import ClientDelegation, BackendToolResult
+from app.services.jarvis.model_service import ModelServiceError
 from app.services.jarvis.openai_live_adapter import OpenAILiveAdapter, ClientDelegatingLiveAdapter
 from app.services.jarvis.screen_look import ContextImage
 from test_client_delegation import Recorder, reply
@@ -106,7 +107,7 @@ async def test_request_scope_keeps_all_sentences_after_previous_delegation(monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("verified", [True, False])
-async def test_only_verified_saved_preferences_are_quiet(monkeypatch, verified):
+async def test_only_verified_saved_preferences_are_confirmed(monkeypatch, verified):
     async with opened(monkeypatch, True) as (adapter, experiment, _, sockets, _, _):
         experiment.fragments[("s", 1)] = [{"role": "user", "text": "Tell me when that task finishes."}]
         calls = 0
@@ -128,7 +129,9 @@ async def test_only_verified_saved_preferences_are_quiet(monkeypatch, verified):
         monkeypatch.setattr(experiment, "execute_tool", tool)
         await experiment.run(adapter._sessions[("s", 1)], "preference", "r")
         messages = [row for row in sockets[0].sent if row["type"] == "session.commentary.append"]
-        assert len(messages) == (0 if verified else 1)
+        # A verified save is confirmed in its receipt's few words; a failure is reported.
+        assert [m["content"] for m in messages] == (["Preference saved."] if verified
+                                                     else ["The preference could not be saved."])
 
 
 @pytest.mark.asyncio
@@ -320,7 +323,7 @@ async def test_router_preserves_provider_errors_for_spending_stop(monkeypatch, s
             async def shared():
                 return client
             monkeypatch.setattr(adapter, "_shared_http_client", shared)
-            with pytest.raises(httpx.HTTPStatusError if status != 200 else RuntimeError):
+            with pytest.raises(ModelServiceError if status != 200 else RuntimeError):
                 await experiment.call_backend(adapter._router_configuration({}), [{"role": "user", "content": "A request"}])
         rows = [{"stream": stream, "event": event} for stream, event in recorder.events]
         assert provider_state_failure({"provider_events": rows})

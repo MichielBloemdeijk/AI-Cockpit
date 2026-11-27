@@ -46,6 +46,7 @@ PRESENTABLE_EVENT_TYPES = {
     "task.cancelled": "terminal_result",
     "task.reminder.due": "reminder",
 }
+ENDED_EVENT_TYPES = frozenset({"task.completed", "task.failed", "task.cancelled"})
 ATTENTION_STATES = {"pending", "handled", "superseded"}
 # Smoke checks of the running system: the owner never hears about them.
 DIAGNOSTIC_SURFACE = "diagnostic"
@@ -276,6 +277,11 @@ class TaskPresentationService:
             if task is None or task.origin_surface == DIAGNOSTIC_SURFACE:
                 continue
             candidate_type = PRESENTABLE_EVENT_TYPES[event.event_type]
+            if event.event_type in ENDED_EVENT_TYPES:
+                # A task that has ended asks nothing any more, whatever its update policy.
+                for candidate in by_task.get(task.id, []):
+                    if candidate.candidate_type == "question" and candidate.state in UNFINISHED_PRESENTATION_STATES:
+                        await supersede(candidate)
             existing = by_event.get(event.id)
             policy = normalize_task_update_policy(task.presentation_policy)
             if task.presentation_policy != policy:

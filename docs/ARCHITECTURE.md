@@ -185,11 +185,17 @@ keeps its provider HTTP connection warm with a free model lookup
 first audible reply goes to the Live trace table (`POST /api/jarvis/live/telemetry`).
 `ClientDelegatingLiveAdapter` uses Live client delegation:
 `jarvis/client_delegation` runs the configured Responses backend and sends tool calls
-through the existing coordinator gateway. Verified successful action
-receipts stay private after the initial spoken acknowledgment; necessary questions,
-failures and substantive answers can still be spoken. Complete backend exchanges,
-including screen images, are retained in the database folder's
-`jarvis-live` history file for replacement sessions.
+through the existing coordinator gateway. Live does not announce work before it
+happens: a verified action is confirmed by its receipt's few words, and answers,
+necessary questions and failures are spoken. Every Responses call (router, typed
+turns, observer) goes through `jarvis/model_service`, which waits out a 429 or
+server error as OpenAI's `retry-after` asks, logs OpenAI's error details, and
+raises a `ModelServiceError` whose plain description is what Live is told when a
+request cannot be handled. Backend exchanges are retained in the database
+folder's `jarvis-live` history file for replacement sessions; only the newest
+screenshot stays attached as an image. `dispatch_task` with `with_screenshot`
+hands that screenshot to the worker as `screenshots/screenshot-1.jpg` in its
+workspace.
 Each provider event is one transaction in `coordinator.handle_provider_event`. A tool call reaches
 `jarvis/brain`, which checks the call and admits the task with
 `admission_intents` and `tasks/service.dispatch`, which is durable and

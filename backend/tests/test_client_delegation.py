@@ -141,9 +141,9 @@ async def test_client_router_uses_guarded_gateway_and_routes_actual_outcome(monk
         results = [m for m in socket.sent if m["type"] in {"session.thinking.append", "session.commentary.append"}
                    and m.get("delegation_id") == "delegation"]
         if mode in {"success", "correction", "consumed_context"}:
-            assert not results
-            assert ("client_experiment", {"type": "delegation.completed_without_speech",
-                                         "delegation_id": "delegation"}) in recorder.events
+            # Live announced nothing beforehand: the receipt is what it says once the task exists.
+            assert [m["content"] for m in results] == ["Task accepted."]
+            assert not any(e.get("type") == "delegation.completed_without_speech" for _, e in recorder.events)
         else:
             assert len(results) == 1
             assert results[0]["type"] == "session.commentary.append"

@@ -111,6 +111,7 @@ class NaturalTaskResolver:
                 pattern = f"%{term}%"
                 clauses.append(or_(
                     func.lower(Task.goal).like(pattern),
+                    func.lower(func.coalesce(Task.title, "")).like(pattern),
                     func.lower(func.coalesce(Task.terminal_summary, "")).like(pattern),
                     exists(select(TaskQuestion.id).where(
                         TaskQuestion.task_id == Task.id,
@@ -174,7 +175,7 @@ class NaturalTaskResolver:
 
     @staticmethod
     def _score(task: Task, terms: list[str], recent: list[str]) -> tuple[int, int, int]:
-        haystack = f"{task.goal}\n{task.terminal_summary or ''}".lower()
+        haystack = f"{task.title or ''}\n{task.goal}\n{task.terminal_summary or ''}".lower()
         matched = [term for term in terms if term in haystack]
         specificity = sum(3 if re.search(rf"\b{re.escape(term)}\b", haystack) else 1 for term in matched)
         recency = max(1, 6 - recent.index(task.id)) if task.id in recent else 0

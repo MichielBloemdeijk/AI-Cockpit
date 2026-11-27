@@ -408,12 +408,8 @@ class OpenAILiveAdapter:
         images: tuple[ContextImage, ...] = (),
     ) -> None:
         provider_session = self._require_session(session_id, generation)
-        # Timing metadata stays in durable events/SSE. It is not model context
-        # and would otherwise add tokens to every subsequent selector request.
-        output = dict(output)
-        output.pop("admission_timing", None)
-        if isinstance(output.get("result"), dict):
-            output["result"] = {key: value for key, value in output["result"].items() if key != "admission_timing"}
+        from app.services.jarvis.admission_timing import model_facing
+        output = model_facing(output)
         response_key = provider_session.call_index.get(call_id)
         if response_key is None:
             raise ValueError("Unknown GPT-Live function call")

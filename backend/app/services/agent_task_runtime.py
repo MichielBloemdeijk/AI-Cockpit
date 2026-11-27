@@ -366,6 +366,11 @@ class AgentTaskRuntime:
             from app.services.tasks.worker_context import task_context
             if known := task_context(context.goal):
                 prompt += "\n\n" + known
+            if context.execution_config.get("screenshots"):
+                from app.services.jarvis.screen_look import save_screenshots
+                if saved := await save_screenshots(context.execution_config["screenshots"], workspace):
+                    prompt += ("\n\nThe owner's phone screenshot for this request is in your workspace: "
+                               + ", ".join(saved) + ". Open it to see the screen.")
             # Native history cannot contain user turns committed by Jarvis while
             # the host was stopped. Supply the run input on resume as well.
             prompt += (

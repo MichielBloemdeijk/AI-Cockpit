@@ -85,6 +85,9 @@ def _canonical_tools() -> list[dict[str, Any]]:
                     "title": {"type": "string", "description": "A 2-6 word name for the task list, naming what it is about (for example: iPhone 18 vs Pixel 11)."},
                     "result": result_request_schema,
                     **execution_preferences,
+                    "with_screenshot": {"type": "boolean", "description": (
+                        "Give the worker the newest phone screenshot from this conversation, as an image it opens. "
+                        "If there is none yet, or the screen has changed, call look_at_screen first.")},
                     "importance": {"type": "string", "enum": ["low", "normal", "high"]},
                     "presentation_policy": {"type": "string", "enum": ["critical_only", "follow_progress", "silent"]},
                     "targets": {

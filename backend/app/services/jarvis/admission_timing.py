@@ -91,3 +91,11 @@ def observe_admission(function):
             trace["_closed"] = True
             _trace.reset(token)
     return wrapped
+
+
+def model_facing(output: dict) -> dict:
+    """A tool output without its timing trace: that stays in durable events, never in model context."""
+    clean = {key: value for key, value in output.items() if key != "admission_timing"}
+    if isinstance(clean.get("result"), dict):
+        clean["result"] = {key: value for key, value in clean["result"].items() if key != "admission_timing"}
+    return clean

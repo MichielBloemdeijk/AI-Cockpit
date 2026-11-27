@@ -322,6 +322,7 @@ class TaskService:
         notification_authority: dict | None = None,
         title: str | None = None,
         briefing: bool = False,
+        screenshots: tuple[dict[str, str], ...] = (),
     ) -> TaskSnapshot:
         """Admit a task. With `briefing`, it waits for `update_brief(start=True)` before any worker takes it."""
         normalized_goal = normalize_brief(goal) if briefing else " ".join(goal.split()).strip()
@@ -341,6 +342,11 @@ class TaskService:
             raise ValueError("Screen context requires a workflow execution")
         if normalized_kind == "agent":
             execution_config = normalize_preferences(execution_config)
+            if screenshots:
+                # Phone screenshots the worker gets as image files in its workspace.
+                execution_config["screenshots"] = [dict(item) for item in screenshots]
+        elif screenshots:
+            raise ValueError("Screenshots are handed to agent tasks; a workflow takes its own screen context")
         from app.services.updates.notification_preferences import normalize, save
         normalized_policy, preference = normalize(presentation_policy, notification_intent, notification_reason)
         async with session_scope() as session:
