@@ -241,9 +241,12 @@ async def replay_jarvis_live_events(
 )
 async def accept_jarvis_text_turn(request: JarvisTextTurnRequest) -> JarvisTurnAcceptedResponse:
     try:
+        if not request.content.strip() and not request.images:
+            raise ValueError("Type a message or paste an image")
         accepted = await jarvis_coordinator.accept_text_turn(
             request.content,
             idempotency_key=request.idempotency_key or str(uuid4()),
+            images=tuple(image.data for image in request.images),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

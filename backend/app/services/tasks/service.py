@@ -104,7 +104,8 @@ def normalize_brief(text: str) -> str:
     return "\n".join(line for index, line in enumerate(lines) if line or (index and lines[index - 1]))
 
 
-_RUN_SPECIFIC = {"result", "resolved_tools"}
+# Images ride along with a message: a running worker can take that message in (plan 22).
+_RUN_SPECIFIC = {"result", "resolved_tools", "images"}
 
 
 def _steerable(current: TaskExecutionRun, waiting: TaskExecutionRun) -> bool:
@@ -322,7 +323,7 @@ class TaskService:
         notification_authority: dict | None = None,
         title: str | None = None,
         briefing: bool = False,
-        screenshots: tuple[dict[str, str], ...] = (),
+        images: tuple[dict[str, Any], ...] = (),
     ) -> TaskSnapshot:
         """Admit a task. With `briefing`, it waits for `update_brief(start=True)` before any worker takes it."""
         normalized_goal = normalize_brief(goal) if briefing else " ".join(goal.split()).strip()
@@ -342,11 +343,11 @@ class TaskService:
             raise ValueError("Screen context requires a workflow execution")
         if normalized_kind == "agent":
             execution_config = normalize_preferences(execution_config)
-            if screenshots:
-                # Phone screenshots the worker gets as image files in its workspace.
-                execution_config["screenshots"] = [dict(item) for item in screenshots]
-        elif screenshots:
-            raise ValueError("Screenshots are handed to agent tasks; a workflow takes its own screen context")
+            if images:
+                # Session images the worker gets as files in its workspace.
+                execution_config["images"] = [dict(item) for item in images]
+        elif images:
+            raise ValueError("Session images are handed to agent tasks; a workflow takes its own screen context")
         from app.services.updates.notification_preferences import normalize, save
         normalized_policy, preference = normalize(presentation_policy, notification_intent, notification_reason)
         async with session_scope() as session:
@@ -529,6 +530,7 @@ class TaskService:
         result_request: dict | None = None,
         capture_binding: CaptureCollection | None = None,
         decision_authority: DecisionAuthority | None = None,
+        images: tuple[dict[str, Any], ...] = (),
     ) -> TaskTurnAdmission:
         normalized = " ".join(content.split()).strip()
         if not normalized:
@@ -542,6 +544,11 @@ class TaskService:
                     raise ValueError("Only the owner changes a brief")
                 run, turn = await self._revise_brief(session, task, event_key=brief_key, brief=f"{task.goal}\n- {normalized}",
                                                      tier=(execution_config or {}).get("tier"))
+                if images:
+                    # The brief's run is the one that builds: its images reach the builder.
+                    known = list((run.configuration_json or {}).get("images") or [])
+                    known += [dict(item) for item in images if dict(item) not in known]
+                    run.configuration_json = {**(run.configuration_json or {}), "images": known}
                 await session.flush()
                 return TaskTurnAdmission(task=task, turn=turn, run=run,
                                          queue_position=await self._queue_position(session, task))
@@ -561,6 +568,10 @@ class TaskService:
             if kind == "agent":
                 inherited = dict(previous.configuration_json or {}) if previous and previous.execution_kind == "agent" else {}
                 execution_config = normalize_preferences(execution_config, inherited=inherited)
+                if images:
+                    execution_config["images"] = [dict(item) for item in images]
+            elif images:
+                raise ValueError("Session images are handed to agent tasks; a workflow takes its own screen context")
             if kind == "workflow":
                 if previous is None:
                     raise ValueError("Task has no execution run to continue")
@@ -1446,6 +1457,12 @@ class TaskService:
                     break
                 turns.append(turn)
             return turns
+
+    async def turn_images(self, turn: TaskTurn) -> list[dict[str, Any]]:
+        """The session images that came with a message (plan 22)."""
+        async with session_scope() as session:
+            run = await session.get(TaskExecutionRun, turn.execution_run_id) if turn.execution_run_id else None
+            return list((run.configuration_json or {}).get("images") or []) if run else []
 
     async def record_steered(self, task_id: str, turn_id: str, *, attempt_id: str, execution_run_id: str,
                              claim_token: str, harness: str) -> None:

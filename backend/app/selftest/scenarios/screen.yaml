@@ -39,3 +39,30 @@ scenarios:
       - {type: speak, text: "I opened a message. Look at the screen again, what does the text below the panel say?"}
       - {type: wait, seconds: 14}
       - {type: observation_end}
+
+  # Plan 22: screens the owner talks about are kept with their words; the router
+  # looks when it is useful and hands the liked screens to a worker by number.
+  - id: session_images
+    expectation: optional
+    observation_tail_ms: 20000
+    expect: >-
+      The owner browses a shop app and comments on two jackets. Each comment is
+      kept as a session image with the owner's words (two images, in the shop
+      app). When asked what the screen says, Jarvis looks (it has not seen that
+      screen) and reads the marker and price text correctly without inventing
+      anything. Asked for a wishlist task of the jacket they liked, Jarvis
+      admits one task whose images include the screen of the blue jacket they
+      said they liked. It does not ask which jacket. Replies stay short.
+    steps:
+      - {type: screen, screen: a, subject: "Blue rain jacket\nEUR 89", app: "com.zalando.android"}
+      - {type: speak, text: "Ooh, I really like this blue jacket."}
+      - {type: wait, seconds: 12}
+      - {type: screen, screen: b, subject: "Red down jacket\nEUR 249", app: "com.zalando.android"}
+      - {type: speak, text: "This red one is way too expensive though."}
+      - {type: wait, seconds: 12}
+      - {type: speak, text: "What does it say below the panel on this screen?"}
+      - {type: wait, seconds: 14}
+      - {type: speak, text: "Create a task to make me a wishlist page with the jacket I liked, and give it the screenshot."}
+      - {type: admit, count: 1, answer: "Yes, go ahead."}
+      - {type: settle, quiet_ms: 3000}
+      - {type: observation_end}

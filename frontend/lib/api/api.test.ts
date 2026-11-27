@@ -144,9 +144,12 @@ describe("Jarvis daily-log api", () => {
 
     await acceptJarvisTextTurn("Status check", "turn-key");
     const fresh = await startFreshJarvisLog("fresh-key");
+    await acceptJarvisTextTurn("Is this any good?", "image-key", ["data:image/png;base64,AAAA"]);
 
     expectRequest(fetchMock, 1, "/api/jarvis/turns/text", { method: "POST", body: { content: "Status check", idempotency_key: "turn-key" } });
     expectRequest(fetchMock, 2, "/api/jarvis/logs/new", { method: "POST", body: { idempotency_key: "fresh-key" } });
+    expectRequest(fetchMock, 3, "/api/jarvis/turns/text", { method: "POST", body: {
+      content: "Is this any good?", idempotency_key: "image-key", images: [{ data: "data:image/png;base64,AAAA" }] } });
     expect(fresh).toEqual({ id: "jarvis-2" });
   });
 

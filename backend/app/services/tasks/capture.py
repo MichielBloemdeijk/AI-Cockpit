@@ -62,6 +62,17 @@ class CaptureCollection:
 
 
 class TaskCaptureService:
+    def __init__(self) -> None:
+        # A delegation reuses the capture its spoken turn already started (plan 22):
+        # (session, generation, delegation identity) -> the turn's identity.
+        self._aliases: dict[tuple[str, int, str], str] = {}
+
+    def alias(self, *, session_id: str, generation: int, identity: str, target: str) -> None:
+        """Let `identity` mean the capture requested under `target`, so a turn is captured once."""
+        self._aliases[(session_id, generation, identity)] = target
+        while len(self._aliases) > 512:
+            self._aliases.pop(next(iter(self._aliases)))
+
     async def request_browser_activation(self, *, session_id: str, generation: int) -> TaskCaptureReport:
         """Ask the authenticated phone to capture without creating another voice call."""
         now = _now()
@@ -91,6 +102,7 @@ class TaskCaptureService:
             return row
 
     async def request_fresh(self, *, session_id: str, generation: int, request_identity: str) -> TaskCaptureReport:
+        request_identity = self._aliases.get((session_id, generation, request_identity), request_identity)
         now = _now()
         capture_id = sha256(f"{session_id}:{generation}:{request_identity}".encode()).hexdigest()
         async with session_scope() as session:
@@ -160,6 +172,7 @@ class TaskCaptureService:
         captured_at: datetime | None = None, reason: str | None = None,
         callback_monotonic_ms: float | None = None,
         session_id: str | None = None, generation: int | None = None,
+        foreground_app: str | None = None,
     ) -> TaskCaptureReport:
         if (not capture_id or len(capture_id) > 64 or not activation_id or len(activation_id) > 64
                 or capture_mode not in {"activation", "fresh"} or status not in CAPTURE_STATUSES
@@ -190,6 +203,9 @@ class TaskCaptureService:
                     raise ValueError("Capture does not match the active Live session")
             await session.execute(update(JarvisDevice).where(JarvisDevice.id == device_id).values(last_seen_at=now))
             row = await session.get(TaskCaptureReport, capture_id)
+            if row is not None and foreground_app:
+                # Which app was in front is context, not part of the capture's identity.
+                row.foreground_app = foreground_app[:255]
             if row is None:
                 row = TaskCaptureReport(
                     capture_id=capture_id, device_id=device_id,
@@ -198,6 +214,7 @@ class TaskCaptureService:
                     status=status, revision=revision, reason=reason,
                     captured_at=captured, expires_at=expiry,
                     callback_monotonic_ms=callback_monotonic_ms,
+                    foreground_app=foreground_app[:255] if foreground_app else None,
                     created_at=now, updated_at=now,
                 )
                 session.add(row)

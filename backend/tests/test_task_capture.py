@@ -365,9 +365,10 @@ async def test_look_at_screen_attaches_a_fresh_upload_without_a_task() -> None:
         replay = (await device.get("/api/jarvis/live/replay")).json()["events"]
         assert any(e["event_type"] == "context.requested" and e["payload"]["capture_id"] == capture_id for e in replay)
         result = await asyncio.wait_for(looking, 5)
-    visible, screenshot = split_screenshot(result.output)
-    assert "answer" not in visible and visible["screenshot_attached"] is True and "screenshot" not in visible
-    assert screenshot["capture_id"] == capture_id and screenshot["blob_id"]
+    visible, [screenshot] = split_screenshot(result.output)
+    assert "answer" not in visible and visible["screenshot_attached"] is True and "screenshots" not in visible
+    # The look keeps the screen in the session album and says which number it got.
+    assert visible["session_image"] == 1 and screenshot["blob_id"] and "#1" in screenshot["note"]
     assert await task_service.list_tasks() == []
 
 
@@ -389,7 +390,7 @@ async def test_screen_look_tool_result_attaches_pixels_but_stores_only_a_referen
                              _jpeg((1440, 3200), (0, 40, 220)))
         await asyncio.wait_for(calling, 5)
     [(_, _, call_id, images)] = fake_voice_session_adapter.context_images
-    assert call_id == "call-look-3" and images[0].capture_id == capture_id
+    assert call_id == "call-look-3" and len(images) == 1
     with Image.open(BytesIO(images[0].jpeg)) as attached:
         assert attached.format == "JPEG" and attached.size[1] == 1536 and attached.size[0] < attached.size[1]
     async with session_scope() as session:
@@ -398,8 +399,8 @@ async def test_screen_look_tool_result_attaches_pixels_but_stores_only_a_referen
             LiveSessionEvent.event_type.in_(["brain.tool.result", "screen.context_attached"])))).scalars().all()
     stored = {row.event_type: row.payload_json for row in rows}
     assert stored["brain.tool.result"]["ok"] is True
-    assert stored["brain.tool.result"]["output"]["screenshot"]["capture_id"] == capture_id
-    assert stored["screen.context_attached"]["capture_id"] == capture_id
+    reference = stored["brain.tool.result"]["output"]["screenshots"][0]
+    assert stored["screen.context_attached"]["images"][0]["blob_id"] == reference["blob_id"]
     assert "image_url" not in str(stored) and base64.b64encode(images[0].jpeg).decode()[:64] not in str(stored)
 
 
@@ -448,8 +449,9 @@ def test_voice_catalog_offers_screen_looks_and_session_ending() -> None:
     from app.services.jarvis.openai_live_adapter import OpenAILiveAdapter
     router = OpenAILiveAdapter._router_instructions({})
     assert "look_at_screen" in router and "end_voice_session" in router
-    assert "attach it to this conversation" in tools["look_at_screen"]["description"]
-    assert "answer from it without a tool" in router and "look again" in router
+    assert "attached to this conversation" in tools["look_at_screen"]["description"]
+    assert "images" in tools["look_at_screen"]["parameters"]["properties"]
+    assert "you have not seen that screen" in router and "kept with their words" in router
     # GPT-Live once answered a screen follow-up itself and invented the text.
     conversation = OpenAILiveAdapter._session_config({})["instructions"]
     assert "including follow-ups" in conversation and "Never describe, recall or guess screen content" in conversation

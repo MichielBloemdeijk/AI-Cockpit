@@ -289,10 +289,21 @@ class JarvisVoiceInteractionSession(context: Context) : VoiceInteractionSession(
         super.onDestroy()
     }
 
+    /** A capture-only window lets every touch through, so a capture at each spoken turn never interrupts the app in use. */
+    override fun onComputeInsets(outInsets: VoiceInteractionSession.Insets) {
+        super.onComputeInsets(outInsets)
+        if (mode is ShowMode.PhoneCapture || activationCaptureOnly) {
+            outInsets.touchableInsets = VoiceInteractionSession.Insets.TOUCHABLE_INSETS_REGION
+            outInsets.touchableRegion.setEmpty()
+        }
+    }
+
     override fun onHandleAssist(state: VoiceInteractionSession.AssistState) {
         if (!state.isFocused) return
         foregroundApp = state.assistContent?.intent?.component?.packageName ?:
             if (store.assistStructureOptIn) state.assistStructure?.activityComponent?.packageName else null
+        // Which app the owner is in travels with the screenshot, so Jarvis knows where they are.
+        application.screenCapture.foregroundApp = foregroundApp
     }
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {

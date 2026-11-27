@@ -68,4 +68,10 @@ public final class MarkerActivity extends Activity {
         registerReceiver(changes, new IntentFilter("nl.sander.aicockpit.screenfixture.CHANGE"), Context.RECEIVER_EXPORTED);
     }
     @Override protected void onDestroy() { unregisterReceiver(changes); super.onDestroy(); }
+
+    /** Every touch this app receives, so a test can prove an assistant capture did not take it. */
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        Log.i("JarvisScreenFixture", "touch=" + android.view.MotionEvent.actionToString(event.getActionMasked()));
+        return super.dispatchTouchEvent(event);
+    }
 }

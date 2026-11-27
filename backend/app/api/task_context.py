@@ -48,6 +48,7 @@ async def report_capture_status(
             expires_at=report.expires_at, captured_at=report.captured_at,
             reason=report.reason, callback_monotonic_ms=report.callback_monotonic_ms,
             session_id=report.session_id, generation=report.generation,
+            foreground_app=report.foreground_app,
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

@@ -244,8 +244,14 @@ export function createJarvisPairingCode(): Promise<JarvisPairingCode> {
   return apiRequest("/api/jarvis/devices/pairing-code", { method: "POST" });
 }
 
-export function acceptJarvisTextTurn(content: string, idempotencyKey: string): Promise<JarvisTurnAcceptedResponse> {
-  return apiRequest("/api/jarvis/turns/text", { method: "POST", body: { content, idempotency_key: idempotencyKey } });
+export function acceptJarvisTextTurn(
+  content: string,
+  idempotencyKey: string,
+  images: string[] = [],
+): Promise<JarvisTurnAcceptedResponse> {
+  const body: Record<string, unknown> = { content, idempotency_key: idempotencyKey };
+  if (images.length) body.images = images.map((data) => ({ data }));
+  return apiRequest("/api/jarvis/turns/text", { method: "POST", body });
 }
 
 export async function startFreshJarvisLog(idempotencyKey: string): Promise<ConversationSummary> {

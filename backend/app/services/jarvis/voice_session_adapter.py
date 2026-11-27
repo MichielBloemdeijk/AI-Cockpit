@@ -74,6 +74,7 @@ class VoiceSessionAdapter(Protocol):
         generation: int,
         turn_id: str,
         text: str,
+        images: tuple[int, ...] = (),
     ) -> None: ...
 
     async def send_tool_result(
@@ -181,11 +182,13 @@ class FakeVoiceSessionAdapter:
         generation: int,
         turn_id: str,
         text: str,
+        images: tuple[int, ...] = (),
     ) -> None:
         key = (session_id, generation)
         if key not in self._handlers:
             raise ValueError("Fake provider session is not connected")
         self._pending_text[key] = (turn_id, text)
+        self.sent_images = tuple(images)
 
     async def create_response(
         self,

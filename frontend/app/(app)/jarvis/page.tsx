@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronUp,
   History,
+  ImagePlus,
   Loader2,
   Mic,
   MicOff,
@@ -53,8 +54,22 @@ function activitySummary(eventType: string, payload: Record<string, unknown> | n
   return typeof summary === "string" ? summary : eventType.replaceAll(".", " · ");
 }
 
+const MAX_PASTED_IMAGES = 4;
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("Could not read the image"));
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function JarvisPage() {
   const [draft, setDraft] = useState("");
+  // Images pasted or attached to the next message (data URLs); Jarvis keeps them in the session album.
+  const [images, setImages] = useState<string[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [submitting, setSubmitting] = useState(false);
   const [wakeGateMode, setWakeGateMode] = useState<JarvisWakeGateMode>("transcript_rules");
   const [statusOpen, setStatusOpen] = useState(false);
@@ -132,13 +147,21 @@ export default function JarvisPage() {
     }
   };
 
+  const addImages = async (files: File[]) => {
+    const accepted = files.filter((file) => ["image/jpeg", "image/png", "image/webp"].includes(file.type));
+    if (!accepted.length) return;
+    const read = await Promise.all(accepted.map(readAsDataUrl));
+    setImages((current) => [...current, ...read].slice(0, MAX_PASTED_IMAGES));
+  };
+
   const handleSend = async () => {
     const content = draft.trim();
-    if (!content) return;
+    if (!content && !images.length) return;
     await run(async () => {
-      await acceptJarvisTextTurn(content, createUuid());
+      await acceptJarvisTextTurn(content, createUuid(), images);
       voice?.noteActivity();
       setDraft("");
+      setImages([]);
     });
   };
 
@@ -374,6 +397,24 @@ export default function JarvisPage() {
             </div>
           </div>
           <div className="mobile-safe-jarvis-input shrink-0 border-t border-zinc-800 bg-zinc-900 p-3">
+            {images.length > 0 && (
+              <div className="mx-auto mb-2 flex max-w-3xl gap-2" aria-label="Images to send">
+                {images.map((image, index) => (
+                  <div key={index} className="relative h-16 w-16 overflow-hidden rounded-xl border border-zinc-700">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- a local data URL preview */}
+                    <img src={image} alt={`Image ${index + 1} to send`} className="h-full w-full object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => setImages((current) => current.filter((_, other) => other !== index))}
+                      aria-label={`Remove image ${index + 1}`}
+                      className="absolute right-0.5 top-0.5 rounded-full bg-zinc-950/80 p-0.5 text-zinc-200"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="mx-auto flex max-w-3xl items-end gap-2">
               <button
                 type="button"
@@ -390,9 +431,37 @@ export default function JarvisPage() {
               >
                 {voiceActive ? <MicOff size={17} /> : <Mic size={17} />}
               </button>
+              <input
+                ref={fileInput}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                multiple
+                hidden
+                onChange={(event) => {
+                  void addImages(Array.from(event.target.files ?? []));
+                  event.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInput.current?.click()}
+                disabled={submitting || images.length >= MAX_PASTED_IMAGES}
+                aria-label="Attach an image"
+                title="Attach an image"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-zinc-700 text-zinc-300 disabled:opacity-40"
+              >
+                <ImagePlus size={17} />
+              </button>
               <textarea
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
+                onPaste={(event) => {
+                  const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith("image/"));
+                  if (files.length) {
+                    event.preventDefault();
+                    void addImages(files);
+                  }
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey) {
                     event.preventDefault();
@@ -407,7 +476,7 @@ export default function JarvisPage() {
               <button
                 type="button"
                 onClick={() => void handleSend()}
-                disabled={!draft.trim() || submitting}
+                disabled={(!draft.trim() && !images.length) || submitting}
                 aria-label="Send to Jarvis"
                 className="flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-600 text-white disabled:opacity-40"
               >

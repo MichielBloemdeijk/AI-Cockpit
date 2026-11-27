@@ -55,6 +55,14 @@ class CaptureProbeReceiver : BroadcastReceiver() {
                         }
                     }
                     "hide" -> withContext(Dispatchers.Main) { JarvisVoiceInteractionSession.stopActive() }
+                    // The hidden capture a running call makes at each spoken turn (plan 22).
+                    "phone_capture" -> withContext(Dispatchers.Main) {
+                        val request = PhoneCaptureRequest(id, activationId, sessionId, generation, "fresh",
+                            java.time.Instant.now().plusSeconds(80))
+                        (context.applicationContext as nl.sander.aicockpit.jarvis.JarvisApplication)
+                            .screenCapture.startPhoneCapture(request)
+                        check(JarvisVoiceInteractionService.invokePhoneCapture(request))
+                    }
                     else -> error("Unknown probe command")
                 }
                 Log.i("JarvisCaptureFixture", "probe_command=${intent.getStringExtra("command")} capture_id=$id complete")

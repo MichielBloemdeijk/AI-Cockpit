@@ -58,14 +58,18 @@ def fixture_screen_jpeg(screen: str, subject: str | None) -> bytes:
 
 
 class FixtureScreen:
-    """Stands in for the phone's capture and upload; the router-side flow is unmodified."""
+    """Stands in for the phone's capture and upload; the router-side flow is unmodified.
+
+    It keeps each spoken turn's screen (plan 22) and answers looks with the
+    current fixture screen, as the phone's turn capture would.
+    """
 
     def __init__(self, recorder):
-        self.recorder, self.screen, self.subject, self.count = recorder, "a", None, 0
+        self.recorder, self.screen, self.subject, self.app, self.count = recorder, "a", None, None, 0
+        self.original_look = screen_look.look
 
-    async def look(self, *, session_id, generation, request_identity, question, capture_wait_seconds=None):
+    async def _blob(self) -> str:
         from hashlib import sha256
-        from uuid import uuid4
         from app.db.tables import TaskContextBlob
         jpeg = fixture_screen_jpeg(self.screen, self.subject)
         digest = sha256(jpeg).hexdigest()
@@ -80,14 +84,35 @@ class FixtureScreen:
                                        mime_type="image/jpeg", width=1080, height=2400)
                 db.add(blob)
                 await db.flush()
-            blob_id = blob.id
+            return blob.id
+
+    async def keep_turn(self, session_id, generation, turn):
+        from uuid import uuid4
+        from app.services.jarvis.session_images import session_images
+        image = await session_images.add_screen(session_id=session_id, capture_id=f"turn-{uuid4()}",
+            blob_id=await self._blob(), captured_at=datetime.now(timezone.utc), turn=turn, foreground_app=self.app)
+        if image is not None and turn.said:
+            await session_images._write_said(image.id, turn)
+        self.recorder.record("fixture", {"type": "screen.kept", "screen": self.screen, "subject": self.subject,
+            "app": self.app, "number": image.number if image else None})
+
+    async def look(self, *, session_id, generation, request_identity, question, images=None,
+                   capture_wait_seconds=None):
+        from uuid import uuid4
+        from app.services.jarvis.session_images import session_images
         self.count += 1
+        if images:
+            self.recorder.record("fixture", {"type": "screen.looked_back", "images": images, "question": question,
+                "count": self.count})
+            return await self.original_look(session_id=session_id, generation=generation,
+                request_identity=request_identity, question=question, images=images)
         capture_id = str(uuid4())
         self.recorder.record("fixture", {"type": "screen.captured", "screen": self.screen, "subject": self.subject,
             "question": question, "capture_id": capture_id, "count": self.count})
-        return {"screenshot_attached": True, "captured_at": datetime.now(timezone.utc).isoformat(),
-                "speak": "The screenshot follows as the next message. Answer the user's question from it.",
-                "screenshot": {"capture_id": capture_id, "blob_id": blob_id}}
+        return await screen_look.attach_current(
+            session_id=session_id, conversation_id=await session_images.conversation_of(session_id),
+            capture_id=capture_id, blob_id=await self._blob(), captured_at=datetime.now(timezone.utc),
+            foreground_app=self.app)
 
 
 def isolated_root(path: Path, database: Path) -> Path:
@@ -209,7 +234,10 @@ async def selftest_lifespan(application):
     jarvis_coordinator.traffic_observer = observer
     try:
         # The fixture screen replaces the real capture; recording needs no patching.
-        with patch.object(screen_look, "look", recorder.screen.look), patch.object(model_diagnostics, "ROOT", ROOT):
+        from app.services.jarvis.session_images import session_images
+        with patch.object(screen_look, "look", recorder.screen.look), \
+                patch.object(session_images, "_keep_turn", recorder.screen.keep_turn), \
+                patch.object(model_diagnostics, "ROOT", ROOT):
             async with production_lifespan(application):
                 registration = None if settings.task_pool_enabled else await worker_coordinator.activate(process_identity="selftest")
                 if not settings.task_pool_enabled and registration is None:
@@ -287,6 +315,7 @@ async def action(request: Request):
             await conversation_observer.start()
     elif name == "screen":
         recorder.screen.screen, recorder.screen.subject = value.get("screen") or "a", value.get("subject")
+        recorder.screen.app = value.get("app")
     elif name != "marker":
         raise HTTPException(400, "Unknown fixture action")
     recorder.record("fixture", {"type": f"action.{name}", **value})

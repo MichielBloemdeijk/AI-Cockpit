@@ -366,11 +366,10 @@ class AgentTaskRuntime:
             from app.services.tasks.worker_context import task_context
             if known := task_context(context.goal):
                 prompt += "\n\n" + known
-            if context.execution_config.get("screenshots"):
-                from app.services.jarvis.screen_look import save_screenshots
-                if saved := await save_screenshots(context.execution_config["screenshots"], workspace):
-                    prompt += ("\n\nThe owner's phone screenshot for this request is in your workspace: "
-                               + ", ".join(saved) + ". Open it to see the screen.")
+            if context.execution_config.get("images"):
+                from app.services.jarvis.worker_images import images_prompt, save_images
+                if saved := await save_images(context.execution_config["images"], workspace):
+                    prompt += "\n\n" + images_prompt(saved)
             # Native history cannot contain user turns committed by Jarvis while
             # the host was stopped. Supply the run input on resume as well.
             prompt += (
@@ -433,7 +432,10 @@ class AgentTaskRuntime:
                         for turn in waiting:
                             if turn.id not in steered:
                                 steered.add(turn.id)
-                                await session.steer(turn.id, steering_text(turn))
+                                from app.services.jarvis.worker_images import images_prompt, save_images
+                                saved = await save_images(await task_service.turn_images(turn), workspace)
+                                await session.steer(turn.id, steering_text(turn)
+                                                    + ("\n\n" + images_prompt(saved) if saved else ""))
                     from app.services.tasks.worker_tool_policy import read_policy
                     revision, current_policy = await read_policy()
                     revoked = selected_tools & set(current_policy["disabled"])

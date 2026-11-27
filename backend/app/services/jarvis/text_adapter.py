@@ -44,7 +44,7 @@ class TextJarvisAdapter:
 
     def __init__(self) -> None:
         self._handlers: dict[tuple[str, int], ProviderEventHandler] = {}
-        self._pending_text: dict[tuple[str, int], tuple[str, str]] = {}
+        self._pending_text: dict[tuple[str, int], tuple[str, str, tuple[int, ...]]] = {}
         self._results: dict[tuple[str, int, str], asyncio.Future] = {}
         # This session's typed exchange, as the router reads a conversation.
         self._conversation: dict[tuple[str, int], list[dict[str, str]]] = {}
@@ -58,9 +58,10 @@ class TextJarvisAdapter:
                          {"context_cursors": context.get("cursors", {})})
         return VoiceSessionConnection()
 
-    async def send_user_text(self, *, session_id: str, generation: int, turn_id: str, text: str) -> None:
+    async def send_user_text(self, *, session_id: str, generation: int, turn_id: str, text: str,
+                             images: tuple[int, ...] = ()) -> None:
         self._require(session_id, generation)
-        self._pending_text[(session_id, generation)] = (turn_id, text)
+        self._pending_text[(session_id, generation)] = (turn_id, text, tuple(images))
 
     async def create_response(self, *, session_id: str, generation: int, request_id: str,
                               activation_id: str | None = None, input_item_id: str | None = None,
@@ -85,16 +86,16 @@ class TextJarvisAdapter:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    async def _answer(self, key: tuple[str, int], response_id: str, pending: tuple[str, str],
+    async def _answer(self, key: tuple[str, int], response_id: str, pending: tuple[str, str, tuple[int, ...]],
                       context: dict[str, Any], *, request_id: str, response_kind: str,
                       presentation_ids: tuple[str, ...]) -> None:
         from app.services import incidents
-        turn_id, text = pending
+        turn_id, text, images = pending
         started = time.monotonic()
         mentions: list[dict[str, Any]] = []
         try:
             mentions = await incidents.due_mentions()
-            reply = await self._route(key, response_id, text, context, mentions=mentions)
+            reply = await self._route(key, response_id, text, context, mentions=mentions, images=images)
         except Exception as error:  # noqa: BLE001 - the owner sees that it failed, the log says why
             logging.getLogger(__name__).warning("Typed Jarvis turn failed: %s: %s", type(error).__name__, error,
                                                 exc_info=True)
@@ -140,14 +141,17 @@ class TextJarvisAdapter:
             return None
 
     async def _route(self, key: tuple[str, int], response_id: str, text: str, context: dict[str, Any],
-                     *, mentions: list[dict[str, Any]] = ()) -> str:
-        from app.services.jarvis.client_delegation import CLARIFICATION_POLICY, FINISH_TOOL
+                     *, mentions: list[dict[str, Any]] = (), images: tuple[int, ...] = ()) -> str:
+        from app.services.jarvis.client_delegation import CLARIFICATION_POLICY, FINISH_TOOL, user_message
         from app.services.jarvis.openai_live_adapter import OpenAILiveAdapter, openai_live_adapter
+        from app.services.jarvis.session_images import session_images
         delegation = openai_live_adapter.client_delegation
         config = OpenAILiveAdapter._router_configuration(context)
         config["instructions"] += CLARIFICATION_POLICY + TEXT_POLICY
         identity = f"text:{response_id}"
-        exchange: list[dict[str, Any]] = [{"role": "user", "content": text}]
+        conversation_id = await session_images.conversation_of(key[0])
+        exchange: list[dict[str, Any]] = [await user_message(text, conversation_id, list(images))]
+        album = await session_images.router_context(conversation_id)
         history = [message for item in delegation.history for message in item["messages"]]
         marker = {"role": "developer", "content": (
             "Previous backend exchanges are private operation history. Already accepted outcomes are handled; "
@@ -156,7 +160,7 @@ class TextJarvisAdapter:
             "Once, briefly and naturally, at the start or end of your reply, tell the user: "
             + " ".join(item["mention"] for item in mentions))}] if mentions else []
         inputs = (deepcopy(history) + deepcopy(self._conversation.get(key, [])) + notes
-                  + [marker, *deepcopy(exchange)])
+                  + ([{"role": "developer", "content": album}] if album else []) + [marker, *deepcopy(exchange)])
         previous = None
         async with delegation.backend_lock:
             for _ in range(ROUNDS):
@@ -174,17 +178,23 @@ class TextJarvisAdapter:
                     raise RuntimeError("The router returned no single action or reply decision")
                 inputs = []
                 for call in calls:
-                    output = await self._call_tool(key, response_id, call, config)
+                    output, attached = await self._call_tool(key, response_id, call, config)
                     result = {"type": "function_call_output", "call_id": call["call_id"],
                               "output": json.dumps(output, ensure_ascii=False, separators=(",", ":"))}
                     inputs.append(result)
                     exchange += [{field: call[field] for field in ("type", "call_id", "name", "arguments")},
                                  deepcopy(result)]
+                    for image in attached:
+                        message = {"role": "user", "content": [
+                            {"type": "input_text", "text": image.label()},
+                            {"type": "input_image", "image_url": image.data_url(), "detail": "high"}]}
+                        inputs.append(message)
+                        exchange.append(deepcopy(message))
                     delegation.remember(identity, exchange)
         raise RuntimeError("The router exceeded its tool-round limit")
 
     async def _call_tool(self, key: tuple[str, int], response_id: str, call: dict[str, Any],
-                         config: dict[str, Any]) -> dict[str, Any]:
+                         config: dict[str, Any]) -> tuple[dict[str, Any], tuple]:
         call_id, name = str(call.get("call_id") or ""), str(call.get("name") or "")
         definition = next((tool for tool in config["tools"] if tool.get("name") == name), None)
         if not call_id or definition is None:
@@ -206,7 +216,7 @@ class TextJarvisAdapter:
         future = self._results.get((session_id, generation, call_id))
         if future is not None and not future.done():
             from app.services.jarvis.admission_timing import model_facing
-            future.set_result(model_facing(output))
+            future.set_result((model_facing(output), tuple(images)))
 
     async def cancel_response(self, *, session_id: str, generation: int, response_id: str | None = None) -> None:
         return None

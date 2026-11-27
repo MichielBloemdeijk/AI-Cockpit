@@ -193,9 +193,19 @@ server error as OpenAI's `retry-after` asks, logs OpenAI's error details, and
 raises a `ModelServiceError` whose plain description is what Live is told when a
 request cannot be handled. Backend exchanges are retained in the database
 folder's `jarvis-live` history file for replacement sessions; only the newest
-screenshot stays attached as an image. `dispatch_task` with `with_screenshot`
-hands that screenshot to the worker as `screenshots/screenshot-1.jpg` in its
-workspace.
+screenshot stays attached as an image.
+Session images (`jarvis/session_images`, plan 22): on the phone, the first
+transcript fragment of each spoken turn starts one screen capture, which is
+uploaded and kept in the conversation's album (`conversation_images`) with the
+app in front and the owner's words, unless it repeats the newest screen or shows
+Jarvis itself. Images pasted in the chat (`/api/jarvis/turns/text` `images`)
+join the same album. The turn's delegation reuses that capture
+(`TaskCaptureService.alias`). Every router call gets the album as a text list;
+the router decides to look (`look_at_screen`, optionally with album numbers) and
+names the images a worker needs (`images` on `dispatch_task` and
+`continue_task`). `jarvis/worker_images` copies those into the worker's
+workspace under `images/` with an index; a follow-up to a running worker gets
+its images saved before it is steered in.
 Each provider event is one transaction in `coordinator.handle_provider_event`. A tool call reaches
 `jarvis/brain`, which checks the call and admits the task with
 `admission_intents` and `tasks/service.dispatch`, which is durable and

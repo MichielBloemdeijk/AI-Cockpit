@@ -131,10 +131,8 @@ async def test_an_ended_task_asks_nothing_any_more():
 
 
 @pytest.mark.asyncio
-async def test_a_screenshot_goes_to_the_worker_as_a_file(tmp_path: Path):
-    from app.services.jarvis.screen_look import conversation_screenshot, save_screenshots
-    with pytest.raises(ValueError, match="look_at_screen"):
-        await conversation_screenshot(None)
+async def test_session_images_go_to_the_worker_as_files(tmp_path: Path):
+    from app.services.jarvis.worker_images import images_prompt, save_images
     image = tmp_path / "blob.jpg"
     image.write_bytes(b"\xff\xd8 screen \xff\xd9")
     async with session_scope() as session:
@@ -143,13 +141,21 @@ async def test_a_screenshot_goes_to_the_worker_as_a_file(tmp_path: Path):
         session.add(blob)
         await session.flush()
         blob_id = blob.id
-    task = await task_service.dispatch(goal="Explain the phrase on my screen", origin_surface="test",
-        idempotency_key="screenshot-task", screenshots=({"blob_id": blob_id, "captured_at": "now"},))
+    reference = {"number": 3, "blob_id": blob_id, "source": "screen", "captured_at": "2026-11-27T21:04:00+00:00",
+                 "app": "Zalando", "said": "I like this blue"}
+    task = await task_service.dispatch(goal="Make a wishlist of what I liked", origin_surface="test",
+        idempotency_key="images-task", images=(reference,))
     detail = await task_service.get_task(task.task.id)
-    screenshots = detail.runs[-1].configuration_json["screenshots"]
+    images = detail.runs[-1].configuration_json["images"]
     workspace = tmp_path / "workspace"
-    assert await save_screenshots(screenshots, workspace) == ["screenshots/screenshot-1.jpg"]
-    assert (workspace / "screenshots/screenshot-1.jpg").read_bytes() == image.read_bytes()
+    saved = await save_images(images, workspace)
+    assert saved[0][0] == "images/image-3.jpg"
+    assert (workspace / "images/image-3.jpg").read_bytes() == image.read_bytes()
+    assert "Zalando" in images_prompt(saved) and "I like this blue" in images_prompt(saved)
+    assert "I like this blue" in (workspace / "images/index.md").read_text(encoding="utf-8")
+    # Saving again (a resumed run) neither duplicates the file nor the index line.
+    await save_images(images, workspace)
+    assert (workspace / "images/index.md").read_text(encoding="utf-8").count("image-3.jpg") == 1
 
 
 @pytest.mark.asyncio

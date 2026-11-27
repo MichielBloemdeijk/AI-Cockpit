@@ -448,16 +448,14 @@ class RestrictedBrainGateway:
                 raise ValueError(
                     "This is a timed reminder. Call create_reminder with structured timing; no task was created."
                 )
-            screenshots = ()
-            if arguments.get("with_screenshot") is True:
-                from app.services.jarvis.screen_look import conversation_screenshot
-                screenshots = (await conversation_screenshot(session_id),)
+            from app.services.jarvis.session_images import session_images
+            images = await session_images.resolve(conversation_id, arguments.get("images") or [])
             snapshot = await task_service.dispatch(
                 goal=goal,
                 title=arguments.get("title") if isinstance(arguments.get("title"), str) else None,
                 origin_surface="jarvis",
                 execution_config=arguments.get("execution_preferences"),
-                screenshots=screenshots,
+                images=tuple(images),
                 result_request=arguments.get("result"),
                 origin_conversation_id=conversation_id,
                 origin_turn_id=origin_turn_id,
@@ -591,6 +589,7 @@ class RestrictedBrainGateway:
                 session_id=session_id, generation=generation,
                 request_identity=capture_request_identity or call_id,
                 question=str(arguments.get("question") or ""),
+                images=[int(number) for number in arguments.get("images") or []],
                 capture_wait_seconds=capture_wait_seconds))
 
         if tool_name in APP_TOOLS:
@@ -761,6 +760,8 @@ class RestrictedBrainGateway:
                     generation=generation, activation_id=activation_id, capture_mode=mode, capture_id=capture_id,
                     **({"wait_seconds": capture_wait_seconds} if capture_wait_seconds is not None else {}))
             capture_ready_ns = __import__("time").perf_counter_ns() if binding else None
+            from app.services.jarvis.session_images import session_images
+            images = await session_images.resolve(conversation_id, arguments.get("images") or [])
             admission = await task_service.continue_task(
                 task.id,
                 content=str(arguments.get("content") or ""),
@@ -768,6 +769,7 @@ class RestrictedBrainGateway:
                 result_request=arguments.get("result"),
                 execution_config=arguments.get("execution_preferences"),
                 capture_binding=binding,
+                images=tuple(images),
                 idempotency_key=f"jarvis-shell:{call_id}:continue",
             )
             committed_ns = __import__("time").perf_counter_ns()

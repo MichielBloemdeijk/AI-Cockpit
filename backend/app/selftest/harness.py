@@ -61,6 +61,8 @@ def run_root(name: str) -> Path:
 
 def load_android_helper():
     path = ROOT / "android" / "scripts" / "verify-screen-workflow.py"
+    if str(path.parent) not in sys.path:
+        sys.path.insert(0, str(path.parent))  # its harness_support sits next to it
     spec = importlib.util.spec_from_file_location("verify_screen_workflow", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -143,6 +145,9 @@ def service_environment(folder: Path, backend_port: int, *, real_worker: bool = 
         "AI_COCKPIT_API_PROXY_URL": f"http://127.0.0.1:{backend_port}",
         "AI_COCKPIT_NEXT_DIST_DIR": ".next-selftest", "AI_COCKPIT_TSCONFIG_PATH": ".next-selftest-tsconfig.json",
         "NEXT_PUBLIC_JARVIS_WAKE_MODEL_URL": "/jarvis-wake/models/jarvis.onnx"}
+    if settings.openai_api_key:
+        # Child backends read the fixture env file (harness_support); a paid run names its one credential.
+        env["OPENAI_API_KEY"] = settings.openai_api_key
     env.update(overrides or {})
     return env
 

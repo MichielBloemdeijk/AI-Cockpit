@@ -99,9 +99,15 @@ class JarvisStateResponse(BaseModel):
     recent_task_refs: list[str] = Field(default_factory=list)
 
 
+class JarvisPastedImage(BaseModel):
+    """An image pasted into the chat, as a data URL or bare base64 (JPEG, PNG or WebP)."""
+    data: str = Field(min_length=16, max_length=7_200_000)
+
+
 class JarvisTextTurnRequest(BaseModel):
-    content: str = Field(min_length=1)
+    content: str = Field(default="", max_length=20_000)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=255)
+    images: list[JarvisPastedImage] = Field(default_factory=list, max_length=4)
 
 
 class JarvisTurnAcceptedResponse(BaseModel):
@@ -239,6 +245,7 @@ class JarvisCaptureStatusRequest(BaseModel):
     callback_monotonic_ms: float | None = Field(default=None, ge=0)
     session_id: str | None = Field(default=None, max_length=36)
     generation: int | None = Field(default=None, gt=0)
+    foreground_app: str | None = Field(default=None, max_length=255)
 
 
 class JarvisDisplayStatusRequest(BaseModel):

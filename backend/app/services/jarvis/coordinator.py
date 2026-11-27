@@ -738,13 +738,23 @@ class JarvisCoordinator:
         content: str,
         *,
         idempotency_key: str,
+        images: tuple[str, ...] = (),
     ) -> JarvisAcceptedTurn:
+        from app.services.jarvis.session_images import normalise_pasted, session_images
+        for data in images:
+            normalise_pasted(data)  # refuse an unreadable image before anything is accepted
+        content = content.strip()
+        if images:
+            marker = f"[{len(images)} pasted image{'s' if len(images) > 1 else ''}]"
+            content = f"{content} {marker}".strip()
         accepted = await jarvis_daily_service.accept_text_turn(
             content,
             idempotency_key=idempotency_key,
         )
         if not accepted.created:
             return accepted
+        numbers = tuple([(await session_images.add_pasted(conversation_id=accepted.conversation.id, data=data,
+                                                          said=content)).number for data in images])
         active = await self.get_active_session()
         # A session from before a restart is still recorded, but nothing holds it any more.
         if (active is None or active.conversation_id != accepted.conversation.id
@@ -761,6 +771,7 @@ class JarvisCoordinator:
             generation=active.generation,
             turn_id=accepted.message.id,
             text=accepted.message.content,
+            images=numbers,
         )
         await self._queue_controlled_response(active.id, active.generation, "user_turn")
         return accepted
@@ -1705,6 +1716,14 @@ class JarvisCoordinator:
             await self._observe_controlled_response(session_id, generation, event)
         if event.kind in {"disconnected", "provider_error"}:
             await self._record_lost_response(session_id, generation, event)
+        if event.kind == "user_transcript_delta" and event.payload.get("delta"):
+            from app.services.jarvis.session_images import session_images
+            session_images.on_user_speech(session_id, generation)
+        elif event.kind == "user_transcript" and event.payload.get("transcript"):
+            activation = self._wake_activations.get((session_id, generation))
+            if activation is None or activation.verification_state == "accepted":
+                from app.services.jarvis.session_images import session_images
+                session_images.on_user_said(session_id, generation, str(event.payload["transcript"]))
         if event.kind == "user_speaking":
             self._schedule_barge_in_cancel(
                 session_id,
@@ -1718,13 +1737,20 @@ class JarvisCoordinator:
             return
 
         if event.kind == "delegation_received":
+            from app.services.jarvis.session_images import session_images
             from app.services.tasks.capture import task_capture_service
-            try:
-                await task_capture_service.request_fresh(session_id=session_id, generation=generation,
-                    request_identity=event.payload["origin_correlation_id"])
-            except ValueError:
-                # Browser/audio-only or locked sessions have no usable screen channel.
-                pass
+            correlation = event.payload["origin_correlation_id"]
+            if turn := session_images.turn_identity(session_id, generation):
+                # The turn's capture started when the owner began speaking: one capture per turn.
+                task_capture_service.alias(session_id=session_id, generation=generation,
+                                           identity=correlation, target=turn)
+            else:
+                try:
+                    await task_capture_service.request_fresh(session_id=session_id, generation=generation,
+                        request_identity=correlation)
+                except ValueError:
+                    # Browser/audio-only or locked sessions have no usable screen channel.
+                    pass
 
         if effects.replay_tool_result is not None:
             active = await self.get_session(session_id)
@@ -2485,12 +2511,11 @@ class JarvisCoordinator:
 
     async def _send_tool_result(self, adapter, *, session_id: str, generation: int,
                                 call_id: str, ok: bool, output: dict[str, Any]) -> None:
-        """Return a tool result to the provider, attaching any screenshot it references."""
+        """Return a tool result to the provider, attaching the images it references."""
         from app.services.jarvis.screen_look import load_context_image, split_screenshot
-        output, screenshot = split_screenshot(output) if ok else (output, None)
-        images: tuple[Any, ...] = ()
-        if screenshot is not None:
-            images = (await load_context_image(screenshot, str(output.get("captured_at") or "")),)
+        output, references = split_screenshot(output) if ok else (output, [])
+        images: tuple[Any, ...] = tuple([await load_context_image(item, str(output.get("captured_at") or ""))
+                                         for item in references])
         await adapter.send_tool_result(session_id=session_id, generation=generation, call_id=call_id,
                                        output={"ok": ok, "result": output}, images=images)
         gate = self._response_gates.get((session_id, generation))
@@ -2500,14 +2525,15 @@ class JarvisCoordinator:
                     # The model continues from the result: the watchdog counts again from now.
                     gate.attempt.state = "generating"
                     gate.attempt.last_activity_monotonic = time.monotonic()
-        if screenshot is not None:
+        if references:
             async with session_scope() as session:
                 await self._require_current_generation(session, session_id, generation)
                 await JarvisDomainRepository(session).append_session_event(
                     session_id=session_id, event_type="screen.context_attached",
-                    payload_json={"call_id": call_id, "capture_id": screenshot["capture_id"],
-                                  "blob_id": screenshot["blob_id"], "captured_at": output.get("captured_at"),
-                                  "jpeg_bytes": len(images[0].jpeg), "generation": generation},
+                    payload_json={"call_id": call_id, "generation": generation,
+                                  "images": [{"capture_id": item.get("capture_id"), "blob_id": item["blob_id"],
+                                              "captured_at": item.get("captured_at"), "jpeg_bytes": len(image.jpeg)}
+                                             for item, image in zip(references, images)]},
                     idempotency_key=f"screen-context:{session_id}:{generation}:{call_id}")
 
     async def _execute_shell_call(

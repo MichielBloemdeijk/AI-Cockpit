@@ -33,6 +33,8 @@ class ScreenCaptureManager(private val context: Context) {
     private val retained = mutableMapOf<String, Capture>()
     private val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
     @Volatile private var contextDeliveredNs: Long? = null
+    /** The app in front, from the assistant's assist data; reported with each capture (plan 22). */
+    @Volatile var foregroundApp: String? = null
 
     data class Capture(
         val activationId: String,
@@ -47,6 +49,7 @@ class ScreenCaptureManager(private val context: Context) {
         val sessionId: String? = null,
         val generation: Int? = null,
         val captureMode: String = "activation",
+        val foregroundApp: String? = null,
     ) {
         fun usableFor(request: JSONObject, now: Instant): Boolean =
             status == "captured" && jpeg != null && now.isBefore(expiresAt) &&
@@ -227,6 +230,7 @@ class ScreenCaptureManager(private val context: Context) {
                 capturedAt = if (status == "captured") callbackAt else null,
                 callbackMonotonicMs = callbackMs, jpeg = jpeg, reason = reason,
                 expiresAt = current.expiresAt,
+                foregroundApp = if (status == "captured") foregroundApp else null,
             ).also {
                 retained[it.captureId] = it
                 if (active?.captureId == it.captureId) active = it
@@ -248,6 +252,7 @@ class ScreenCaptureManager(private val context: Context) {
         capture.reason?.let { payload.put("reason", it) }
         capture.sessionId?.let { payload.put("session_id", it) }
         capture.generation?.let { payload.put("generation", it) }
+        capture.foregroundApp?.let { payload.put("foreground_app", it) }
         val started = SystemClock.elapsedRealtimeNanos()
         Acceptance.hooks.capture("status_report_started", capture.captureId,
             JSONObject().put("status", capture.status).put("revision", capture.revision))

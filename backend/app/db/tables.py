@@ -1050,6 +1050,8 @@ class TaskCaptureReport(Base):
     captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     callback_monotonic_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # The app in front when the phone captured, as an Android package name.
+    foreground_app: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
@@ -1118,6 +1120,31 @@ class TaskContextRequest(Base):
     requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     fulfilled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class ConversationImage(Base):
+    """An image kept in a conversation's album: a phone screen from a spoken turn, or one the owner pasted (plan 22)."""
+
+    __tablename__ = "conversation_images"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "number", name="uq_conversation_images_number"),
+        UniqueConstraint("capture_id", name="uq_conversation_images_capture"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid_str)
+    conversation_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True)
+    number: Mapped[int] = mapped_column(Integer, nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)  # screen | pasted
+    blob_id: Mapped[str] = mapped_column(String(36), ForeignKey("task_context_blobs.id"), nullable=False)
+    session_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    capture_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    turn_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    foreground_app: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    said: Mapped[str | None] = mapped_column(Text, nullable=True)
+    seen: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class TaskResult(Base):

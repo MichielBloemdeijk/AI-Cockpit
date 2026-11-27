@@ -73,6 +73,12 @@ def _canonical_tools() -> list[dict[str, Any]]:
             },
         ]
     }
+    session_images_schema = {
+        "type": "array", "items": {"type": "integer", "minimum": 1}, "maxItems": 20,
+        "description": ("Numbers of session images the worker needs (screens the owner looked at or images they "
+                        "pasted, from the session image list), for example every screen they said they liked. "
+                        "The worker gets them as files. Omit when none are needed."),
+    }
     tools = [
         {
             "type": "function",
@@ -85,9 +91,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
                     "title": {"type": "string", "description": "A 2-6 word name for the task list, naming what it is about (for example: iPhone 18 vs Pixel 11)."},
                     "result": result_request_schema,
                     **execution_preferences,
-                    "with_screenshot": {"type": "boolean", "description": (
-                        "Give the worker the newest phone screenshot from this conversation, as an image it opens. "
-                        "If there is none yet, or the screen has changed, call look_at_screen first.")},
+                    "images": session_images_schema,
                     "importance": {"type": "string", "enum": ["low", "normal", "high"]},
                     "presentation_policy": {"type": "string", "enum": ["critical_only", "follow_progress", "silent"]},
                     "targets": {
@@ -164,6 +168,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
                     "task_reference": task_reference,
                     "content": {"type": "string"},
                     "result": result_request_schema,
+                    "images": session_images_schema,
                     **execution_preferences,
                     "screen_context_mode": {"anyOf": [{"type": "string", "enum": ["activation", "fresh"]}, {"type": "null"}],
                         "default": None, "description": "Omit/null to reuse retained context for ordinary follow-ups. Select activation/fresh only when the user explicitly requests newly captured screen context."},
@@ -248,16 +253,19 @@ def _canonical_tools() -> list[dict[str, Any]]:
             "type": "function",
             "name": "look_at_screen",
             "description": (
-                "Take a fresh screenshot of the phone screen and attach it to this conversation, so you can "
-                "answer a question about it, for example who or what is shown, what an app says, or what to tap. "
-                "Call it when no screenshot is attached yet or the screen may have changed; follow-ups about the "
-                "same screen are answered from the attached screenshot. Use start_workflow instead only when "
-                "the user wants a saved result such as a recipe, document or research."
+                "See the phone screen the user is looking at now (captured when they started speaking), or earlier "
+                "session images by number, attached to this conversation so you can answer from them: who or what "
+                "is shown, what an app says, what to tap, or what they mean by 'this one'. Call it whenever seeing "
+                "the screen would help with what they said and you have not seen it yet; follow-ups about a screen "
+                "you have seen are answered from it. Use start_workflow instead only when the user wants a saved "
+                "result such as a recipe, document or research."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {"question": {"type": "string", "minLength": 1, "maxLength": 1000,
-                    "description": "The user's question about the screen, faithful and self-contained."}},
+                    "description": "What the user said or asked about the screen, faithful and self-contained."},
+                    "images": {"type": "array", "items": {"type": "integer", "minimum": 1}, "maxItems": 6,
+                        "description": "Earlier session images to look at again, by number. Omit for the current screen."}},
                 "required": ["question"],
             },
         },
