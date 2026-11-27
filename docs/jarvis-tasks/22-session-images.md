@@ -131,9 +131,12 @@ second product.
     its caption; no clarifying question.
   - Found and fixed: a partial and a full transcript of the same sentence were
     both added to a caption.
-  - Not plan 22: the reviewer flagged a spoken promise ("I'll let you know when
-    it's ready") missing from the bookkeeping, and a backchannel over the first
-    remark.
+  - The reviewers first called a missing promise material: "I'll let you know
+    when it's ready" was not in `promises`. It was recorded, as the task's
+    notification intent `requested`; `promises` holds other commitments by
+    design. The review instructions now say so, and a re-review of the same
+    recording rates it awkward with correct bookkeeping. The remaining issue
+    is Live's "Go ahead, I'm listening" over the first remark.
 
 ## Risks
 

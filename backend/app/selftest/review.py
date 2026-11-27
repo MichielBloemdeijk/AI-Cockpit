@@ -37,6 +37,10 @@ briefly. Only flag a retry if it changes what the user asked for or is never men
 Separately judge the bookkeeping: did the records of what was communicated match what actually
 reached the user (e.g. an update the user talked over should not be recorded as clearly heard)?
 An answered task question is recorded as "superseded" by design; that is correct, not a gap.
+A promise to say when a task is ready is recorded as that task's notification intent "requested"
+(preference_changes), not under promises; promises holds only other commitments (to remind,
+wait, follow up or check something). Such a promise is kept by recording requested, then telling
+the user the outcome when the task finishes.
 Grade:
 - fine: a good human assistant would be happy with this.
 - awkward: noticeable but minor issues (wording, small overlap, slight delay, verbosity).
