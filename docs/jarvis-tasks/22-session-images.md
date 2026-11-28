@@ -97,6 +97,8 @@ region), so a capture at each turn does not take a tap or break a scroll.
 
 A follow-up to a build that is still being briefed keeps its images on the
 brief's run, so the builder gets them.
+A follow-up to a finished build (a workflow run) takes its images the same
+way as an agent task: the next run gets them as workspace files.
 
 ### Same screen
 

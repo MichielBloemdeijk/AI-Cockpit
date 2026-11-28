@@ -235,3 +235,25 @@ async def test_images_added_to_a_brief_reach_the_build() -> None:
     added = await task_service.continue_task(task.task.id, content="It should look like this", origin="jarvis",
                                              idempotency_key="brief-images-more", images=(reference,))
     assert added.run.configuration_json["images"] == [reference]
+
+
+@pytest.mark.asyncio
+async def test_a_follow_up_on_a_built_app_hands_its_images_to_the_builder(monkeypatch) -> None:
+    # 2026-11-28: "make the food app look like this" on a finished build was refused.
+    from app.config import settings
+    from app.services.tasks.workflows import load_workflow
+    definition = load_workflow("build_app@1")
+    monkeypatch.setattr(settings, "task_workflow_allowlist", f"build_app@1:{definition.digest}")
+    conversation = (await _seed_album()).conversation_id
+    [reference] = await session_images.resolve(conversation, [1])
+    task = await task_service.dispatch(goal="Build a food tracker", origin_surface="test", idempotency_key="food",
+                                       execution_kind="workflow", execution_config={"definition": "build_app@1"},
+                                       images=(reference,))
+    assert task.task.execution_kind == "workflow"
+    follow = await task_service.continue_task(task.task.id, content="Make it look like this", origin="jarvis",
+                                              idempotency_key="food-look", images=(reference,))
+    assert follow.run.configuration_json["images"] == [reference]
+    assert follow.run.configuration_json["definition"] == "build_app@1"
+    plain = await task_service.continue_task(task.task.id, content="And a dark theme", origin="jarvis",
+                                             idempotency_key="food-dark")
+    assert "images" not in plain.run.configuration_json  # a run's images are its own

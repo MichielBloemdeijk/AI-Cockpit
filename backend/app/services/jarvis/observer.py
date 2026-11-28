@@ -260,8 +260,11 @@ def semantic_input(evidence):
 
 async def infer(evidence):
     compact, handles = semantic_input(evidence)
+    # Every result and promise needs its own outcome, so the answer grows with them;
+    # a fixed cap cut long assessments off mid-JSON.
+    items = len(compact["results"]) + len(compact["open_promises"])
     body = {"model": MODEL, "reasoning": {"effort": "low"}, "service_tier": "priority",
-        "parallel_tool_calls": False, "store": False, "max_output_tokens": 2000,
+        "parallel_tool_calls": False, "store": False, "max_output_tokens": 2000 + 120 * items,
         "instructions": POLICY,
         "input": [{"role": "user", "content": json.dumps(compact, ensure_ascii=False)}],
         "text": {"format": {"type": "json_schema", "name": "conversation_observation", "strict": True, "schema": SCHEMA}}}

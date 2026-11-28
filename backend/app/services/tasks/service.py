@@ -343,11 +343,9 @@ class TaskService:
             raise ValueError("Screen context requires a workflow execution")
         if normalized_kind == "agent":
             execution_config = normalize_preferences(execution_config)
-            if images:
-                # Session images the worker gets as files in its workspace.
-                execution_config["images"] = [dict(item) for item in images]
-        elif images:
-            raise ValueError("Session images are handed to agent tasks; a workflow takes its own screen context")
+        if images:
+            # Session images the worker (agent or workflow) gets as files in its workspace.
+            execution_config = {**(execution_config or {}), "images": [dict(item) for item in images]}
         from app.services.updates.notification_preferences import normalize, save
         normalized_policy, preference = normalize(presentation_policy, notification_intent, notification_reason)
         async with session_scope() as session:
@@ -568,10 +566,6 @@ class TaskService:
             if kind == "agent":
                 inherited = dict(previous.configuration_json or {}) if previous and previous.execution_kind == "agent" else {}
                 execution_config = normalize_preferences(execution_config, inherited=inherited)
-                if images:
-                    execution_config["images"] = [dict(item) for item in images]
-            elif images:
-                raise ValueError("Session images are handed to agent tasks; a workflow takes its own screen context")
             if kind == "workflow":
                 if previous is None:
                     raise ValueError("Task has no execution run to continue")
@@ -592,8 +586,11 @@ class TaskService:
                                 raise ValueError("Workflow version and digest are not enabled")
                             execution_config = resolve_workflow_config({"definition": definition},
                                                                        inherited=previous_config)
-            execution_config = dict(execution_config or {})
-            execution_config.pop("result", None)  # a new run needs fresh explicit intent
+            execution_config = {key: value for key, value in (execution_config or {}).items()
+                                if key not in ("result", "images")}  # a new run needs fresh explicit intent
+            if images:
+                # Session images the worker (agent or workflow) gets as files in its workspace.
+                execution_config["images"] = [dict(item) for item in images]
             if result_request is None and existing is None:
                 # A follow-up on a task with a published result revises that
                 # record in place; answer-only and additional results are explicit.

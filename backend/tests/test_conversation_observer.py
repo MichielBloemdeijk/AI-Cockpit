@@ -566,3 +566,22 @@ def test_long_android_report_intervals_still_cover_playback():
     # One 1 s report (UI jank) spanning the cited outcome.
     e["playback"]=merged[:3]+[{**merged[3],"client_end_ms":merged[4]["client_end_ms"],"playback_end_ms":merged[4]["playback_end_ms"]}]+merged[5:]
     assert validate_finding(e,finding())["supported"]
+
+
+@pytest.mark.asyncio
+async def test_the_answer_budget_grows_with_the_results_to_assess(monkeypatch):
+    # 2026-11-28: 48 pending results did not fit a fixed 2000-token answer and were cut off mid-JSON.
+    import app.services.jarvis.observer as module
+    monkeypatch.undo()  # conftest stubs infer() in every test; this one checks the real request
+    sent = []
+
+    async def fake_create(body, **_kwargs):
+        sent.append(body["max_output_tokens"])
+        raise RuntimeError("stop")
+    monkeypatch.setattr(module, "create_response", fake_create)
+    many = evidence()
+    many["presentations"] = [{"presentation_id": f"p{i}", "facts": {}} for i in range(48)]
+    for case in (evidence(), many):
+        with pytest.raises(RuntimeError, match="stop"):
+            await module.infer(case)
+    assert sent[0] == 2000 and sent[1] >= 2000 + 48 * 100
