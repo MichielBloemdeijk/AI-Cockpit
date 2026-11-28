@@ -425,7 +425,9 @@ class ClientDelegation:
             inputs = selection_inputs()
             selected_input, context_offset = self.input_snapshot(key)
             previous = None
-            verified_actions, failures = [], []
+            # Unresolved failures by tool: a later success of the same tool is a
+            # retry that resolved it, and must not block the receipt for good.
+            verified_actions, failures = [], {}
             made_calls = False
             for _ in range(6):
                 response = await self.call_backend(config, inputs, previous)
@@ -463,11 +465,17 @@ class ClientDelegation:
                                     known.update(str(body[name]) for name in ("task_id", "internal_task_id") if body.get(name))
                         prior = bool(reply["task_ids"]) and set(reply["task_ids"]) <= known
                         if failures or not (verified_actions or prior):
-                            rejected = {"type": "function_call_output", "call_id": finish[0]["call_id"],
-                                "output": json.dumps({"ok": False,
-                                    "error": "No verified successful action supports this receipt, or an operation failed.",
+                            if failures:
+                                error = {"error": "An operation failed and was not retried successfully: "
+                                         + "; ".join(f"{name}: {body.get('error') or 'failed'}"
+                                                     for name, body in failures.items()),
+                                    "instruction": "Retry that operation, or report it with kind failure."}
+                            else:
+                                error = {"error": "No verified successful action supports this receipt.",
                                     "instruction": "Perform the requested action, ask a necessary clarification, "
-                                                   "or report the verified failure. An acknowledgment is not execution."})}
+                                                   "or report the verified failure. An acknowledgment is not execution."}
+                            rejected = {"type": "function_call_output", "call_id": finish[0]["call_id"],
+                                "output": json.dumps({"ok": False, **error}, ensure_ascii=False)}
                             exchange.append({key: finish[0][key] for key in ("type", "call_id", "name", "arguments")})
                             exchange.append(rejected)
                             self.remember(identity, exchange)
@@ -505,10 +513,12 @@ class ClientDelegation:
                     result = delivery.output
                     body = result.get("result") if isinstance(result.get("result"), dict) else {}
                     if not result.get("ok") or body.get("error"):
-                        failures.append(body)
-                    elif (call.get("name") not in READ_TOOLS and body.get("accepted") is not False
-                            and body.get("applied") is not False and body.get("status") != "request_context_advanced"):
-                        verified_actions.append(body)
+                        failures[call.get("name")] = body
+                    else:
+                        failures.pop(call.get("name"), None)
+                        if (call.get("name") not in READ_TOOLS and body.get("accepted") is not False
+                                and body.get("applied") is not False and body.get("status") != "request_context_advanced"):
+                            verified_actions.append(body)
                     inputs.append({"type": "function_call_output", "call_id": call["call_id"],
                                    "output": json.dumps(result, ensure_ascii=False, separators=(",", ":"))})
                     exchange.append({key: call[key] for key in ("type", "call_id", "name", "arguments")})

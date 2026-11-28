@@ -187,7 +187,9 @@ first audible reply goes to the Live trace table (`POST /api/jarvis/live/telemet
 `jarvis/client_delegation` runs the configured Responses backend and sends tool calls
 through the existing coordinator gateway. Live does not announce work before it
 happens: a verified action is confirmed by its receipt's few words, and answers,
-necessary questions and failures are spoken. Every Responses call (router, typed
+necessary questions and failures are spoken. A receipt is refused while a tool
+call failed and no later call of the same tool succeeded; the refusal names that
+failure, so the router retries it or reports it. Every Responses call (router, typed
 turns, observer) goes through `jarvis/model_service`, which waits out a 429 or
 server error as OpenAI's `retry-after` asks, logs OpenAI's error details, and
 raises a `ModelServiceError` whose plain description is what Live is told when a

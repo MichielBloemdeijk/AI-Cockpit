@@ -407,6 +407,47 @@ async def test_unexecuted_receipt_is_rejected_and_recovered_without_false_speech
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("retried", [True, False], ids=["retry-resolves", "other-tool-fails"])
+async def test_a_failure_resolved_by_retry_does_not_block_the_receipt(monkeypatch, retried):
+    # 2026-11-28: continue_task refused a session image, the retry without it was
+    # accepted, and every receipt after it was rejected until the round limit.
+    async with opened(monkeypatch, True) as (adapter, experiment, _, sockets, _, _):
+        experiment.fragments[("s", 1)] = [{"role": "user", "text": "Make the food app look like this."}]
+        calls, actions = [], []
+        def call(call_id, name):
+            return {"id": call_id, "output": [{"type": "function_call", "name": name, "call_id": call_id,
+                "arguments": '{"task_reference":"food app","content":"Match the screen"}'}]}
+        async def ready(_key):
+            pass
+        async def backend(config, inputs, previous=None):
+            calls.append(inputs)
+            if len(calls) == 1:
+                return call("first", "continue_task" if retried else "look_at_screen")
+            if len(calls) == 2:
+                return call("second", "continue_task")
+            if len(calls) == 3:
+                return reply("r3", "Started on the new look.", "receipt")
+            rejection = json.loads(inputs[0]["output"])
+            assert rejection["ok"] is False and "look_at_screen: no screen" in rejection["error"]
+            return reply("r4", "I started it, but I couldn't see your screen.", "failure")
+        async def tool(_session, _delegation, _response, call, *_args):
+            actions.append(call["call_id"])
+            if call["call_id"] == "first":
+                return BackendToolResult({"ok": False, "result": {"error": "no screen" if not retried
+                    else "Session images are handed to agent tasks; a workflow takes its own screen context"}})
+            return BackendToolResult({"ok": True, "result": {"accepted": True, "task_id": "food"}})
+        monkeypatch.setattr(experiment, "wait_for_context", ready)
+        monkeypatch.setattr(experiment, "call_backend", backend)
+        monkeypatch.setattr(experiment, "execute_tool", tool)
+        await experiment.run(adapter._sessions[("s", 1)], "food", "r")
+        spoken = [row["content"] for row in sockets[0].sent if row["type"] == "session.commentary.append"]
+        assert actions == ["first", "second"]
+        assert spoken == (["Started on the new look."] if retried
+                          else ["I started it, but I couldn't see your screen."])
+        assert len(calls) == (3 if retried else 4)
+
+
+@pytest.mark.asyncio
 async def test_backend_http_requires_an_action_or_explicit_reply(monkeypatch):
     async with opened(monkeypatch, True) as (adapter, experiment, _, _, _, _):
         def respond(request):
