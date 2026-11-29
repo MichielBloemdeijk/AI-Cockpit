@@ -51,7 +51,8 @@ class CopyServices(MemoryServices):
         super().__init__(
             grants=manifest.grants.network, schemas=schemas, read_only=_read_only(manifest),
             has_files=manifest.files is not None, workflows=_workflows(root, manifest), records={}, files={}, mocks=[],
-            secrets=manifest.grants.secrets, oauth=manifest.oauth.provider if manifest.oauth else None)
+            secrets=manifest.grants.secrets, oauth=manifest.oauth.provider if manifest.oauth else None,
+            images=manifest.grants.images)
         self.manifest, self.root, self.app = manifest, root, app
         self.removed: set[str] = set()
 

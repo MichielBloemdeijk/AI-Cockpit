@@ -291,6 +291,8 @@ the internet, processing uploaded files, periodic jobs.
   cockpit.workflows.start("plan_week", "Plan dinners for next week")  # {"task_id", "status", "url"}
   response = cockpit.fetch(url, method="GET", headers=None, body=None, json=None, timeout=20)
   response.status, response.ok, response.headers, response.text, response.content, response.json()
+  cockpit.images.generate("images/kroket.jpg", "two Dutch beef kroketten", style="product", size=512)
+                                                # needs grants.images; {"name", "size", "content_type", "model"}
   print(...)                                    # kept in the run's log
   ```
 
@@ -317,6 +319,23 @@ the internet, processing uploaded files, periodic jobs.
   (`*.example.org` covers example.org and its subdomains), and data and files
   go through `cockpit`. Run summaries and errors are kept; failures show up as
   app errors Jarvis can repair.
+
+## Generated pictures
+
+When an app needs a picture nothing else provides (a food, a dish, an item
+without a product photo), a function may have one generated:
+`"grants": {"images": true}` and `"files"` in the manifest, then
+`cockpit.images.generate(name, prompt, style="product", size=512)`. It stores
+a JPEG (`name` ends in `.jpg`; size 256, 512 or 1024) in the app's files and
+returns `{"name", "size", "content_type", "model"}`; the UI shows it like any
+stored file. `style="product"` adds the owner's chosen look (a supermarket
+webshop photo on white, no text or logos), so the prompt only names the
+subject; `"plain"` adds nothing. A picture takes 5-10 s and costs money
+(about $0.006), and each app may make 300 a day: generate one when it is
+needed (a food is added, the owner asks) or in small batches from a function
+the owner starts, never per row on every load. The UI calls such a function
+with `cockpit.functions.call`. Function tests, app_check and app_try get a grey
+placeholder, so they cost nothing; `expect.files` counts it.
 
 ## Function tests (tests/functions.json)
 

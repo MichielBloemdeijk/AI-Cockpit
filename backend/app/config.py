@@ -53,6 +53,10 @@ class Settings(BaseSettings):
 
     # OpenAI Live (standard keys remain backend-only)
     openai_api_key: str = ""
+    # Pictures apps generate (`cockpit.images.generate`, plan 23): the cheapest model that still looks right.
+    app_image_model: str = "gpt-image-2.5-flare"
+    app_image_quality: Literal["low", "medium", "high"] = "low"
+    app_image_daily_limit: int = 300
     anthropic_api_key: str = ""
     openai_live_base_url: str = "https://api.openai.com/v1"
     openai_live_model: str = "gpt-live-1"

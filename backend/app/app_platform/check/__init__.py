@@ -402,6 +402,7 @@ async def _run_function_test(root: Path, manifest: AppManifest, collections: dic
         grants=manifest.grants.network, schemas=collections, read_only=_read_only(manifest),
         has_files=manifest.files is not None, workflows=_workflows(root, manifest),
         secrets=manifest.grants.secrets, oauth=manifest.oauth.provider if manifest.oauth else None,
+            images=manifest.grants.images,
         records={collection: {record.key: record.value for record in records}
                  for collection, records in test.records.items()},
         files={name: (seed.data(), seed.content_type) for name, seed in test.files.items()},

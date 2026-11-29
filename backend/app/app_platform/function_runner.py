@@ -166,6 +166,13 @@ class _OAuth:
         return _call("oauth.token", {"provider": provider})
 
 
+class _Images:
+    def generate(self, name, prompt, style="product", size=512):
+        """Have a picture made from a prompt and stored as the JPEG `name` (grants.images). Tests get a grey
+        placeholder. style "product" is a supermarket-webshop photo on white; "plain" adds nothing."""
+        return _call("images.generate", {"name": name, "prompt": prompt, "style": style, "size": size})
+
+
 class Cockpit:
     """The platform as a function sees it: `handle(input, cockpit)`."""
 
@@ -177,6 +184,7 @@ class Cockpit:
         self.workflows = _Workflows()
         self.secrets = _Secrets()
         self.oauth = _OAuth()
+        self.images = _Images()
 
     def fetch(self, url, method="GET", headers=None, body=None, json=None, timeout=20):
         if json is not None:

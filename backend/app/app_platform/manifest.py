@@ -67,6 +67,8 @@ class GrantSpec(_Strict):
     # What the app's UI may ask the Cockpit page for (plan 20): "camera" (scan a barcode, take a photo)
     # and "files" (pick photos or files).
     device: list[str] = Field(default_factory=list, max_length=2)
+    # The app's functions may have pictures generated (`cockpit.images.generate`, plan 23).
+    images: bool = False
 
     @field_validator("read", "write")
     @classmethod

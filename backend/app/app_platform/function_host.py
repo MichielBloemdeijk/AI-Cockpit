@@ -82,10 +82,12 @@ def _b64(value: str | None) -> bytes | None:
 class Services:
     """Platform calls a running function may make; subclasses serve them."""
 
-    def __init__(self, grants: list[str], *, secrets: list[str] = (), oauth: str | None = None) -> None:
+    def __init__(self, grants: list[str], *, secrets: list[str] = (), oauth: str | None = None,
+                 images: bool = False) -> None:
         self.grants = grants
         # The secrets the manifest grants and its OAuth provider, if any.
         self.secret_names, self.oauth_provider = set(secrets), oauth
+        self.images = images
 
     async def call(self, method: str, params: dict[str, Any]) -> Any:
         if method == "fetch":
@@ -95,7 +97,7 @@ class Services:
             "data.page": self.data_page, "data.put_many": self.data_put_many, "files.list": self.files_list, "files.read": self.files_read,
             "files.write": self.files_write, "files.delete": self.files_delete,
             "workflows.start": self.workflows_start, "secrets.get": self.secrets_get,
-            "oauth.token": self.oauth_token,
+            "oauth.token": self.oauth_token, "images.generate": self._images_generate,
         }.get(method)
         if handler is None:
             raise FunctionError(f"Unknown platform call {method}")
@@ -105,6 +107,14 @@ class Services:
         if name not in self.secret_names:
             raise FunctionError(f"The app has no grant for the secret {name!r}; add it to grants.secrets")
         return str(name)
+
+    async def _images_generate(self, name=None, prompt=None, style="product", size=512):
+        if not self.images:
+            raise FunctionError('The app has no grant to generate pictures; add "images": true to grants')
+        return await self.images_generate(name=name, prompt=prompt, style=style, size=size)
+
+    async def images_generate(self, *, name, prompt, style, size):
+        raise NotImplementedError
 
     def _granted_provider(self, provider) -> str:
         if provider != self.oauth_provider:
@@ -123,7 +133,7 @@ class AppServices(Services):
     def __init__(self, app: ActiveApp, run_id: str = "") -> None:
         grants = app.manifest.get("grants") or {}
         super().__init__(list(grants.get("network") or []), secrets=grants.get("secrets") or [],
-                         oauth=(app.manifest.get("oauth") or {}).get("provider"))
+                         oauth=(app.manifest.get("oauth") or {}).get("provider"), images=bool(grants.get("images")))
         self.slug = app.slug
         self.run_id = run_id or str(uuid4())
         self.started = 0
@@ -164,6 +174,10 @@ class AppServices(Services):
         from app.app_platform.oauth import token
         return await token(self.slug, self._granted_provider(provider))
 
+    async def images_generate(self, *, name, prompt, style, size):
+        from app.app_platform.images import generate
+        return await generate(self.slug, name=name, prompt=prompt, style=style, size=size)
+
     async def workflows_start(self, workflow, goal):
         from app.services.app_workflows import start_app_workflow
         self.started += 1
@@ -188,8 +202,10 @@ class MemoryServices(Services):
                  records: dict[str, dict[str, Any]], files: dict[str, tuple[bytes, str]],
                  mocks: list[FetchMock], read_only: set[str] = frozenset(),
                  workflows: dict[str, bool] | None = None, secrets: list[str] = (),
-                 oauth: str | None = None) -> None:
-        super().__init__(grants, secrets=secrets, oauth=oauth)
+                 oauth: str | None = None, images: bool = False) -> None:
+        super().__init__(grants, secrets=secrets, oauth=oauth, images=images)
+        # Pictures asked for ({name, prompt, style}); each gets a grey placeholder, never a real (paid) one.
+        self.generated: list[dict[str, str]] = []
         self.schemas, self.has_files, self.mocks, self.read_only = schemas, has_files, mocks, set(read_only)
         # {workflow id: needs the phone's screen}; starts are recorded, never run.
         self.workflows = workflows or {}
@@ -255,6 +271,15 @@ class MemoryServices(Services):
 
     async def oauth_token(self, provider):
         return f"test-{self._granted_provider(provider)}-access-token"
+
+    async def images_generate(self, *, name, prompt, style, size):
+        from app.app_platform.images import check_request, placeholder
+        name, prompt, style, size = check_request(name, prompt, style, size)
+        self._store()
+        data = placeholder(size)
+        self.files[name] = (data, "image/jpeg")
+        self.generated.append({"name": name, "prompt": prompt, "style": style})
+        return {"name": name, "size": len(data), "content_type": "image/jpeg", "model": "placeholder"}
 
     async def files_list(self, prefix=None):
         self._store()
