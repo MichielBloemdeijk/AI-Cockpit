@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { Ban, CheckCircle2, ChevronRight, CircleHelp, Loader2, XCircle } from "lucide-react";
 
 import { MarkdownContent } from "@/components/chat-message/MarkdownContent";
@@ -89,7 +89,7 @@ function Message({ text }: { text: string }) {
 function Said({ text, pending = false }: { text: string; pending?: boolean }) {
   return (
     <div className="ml-auto w-fit max-w-[85%]">
-      <div className={`whitespace-pre-wrap rounded-2xl bg-zinc-800 px-3 py-2 text-sm text-zinc-100 ${pending ? "opacity-60" : ""}`}>{text}</div>
+      <div className={`whitespace-pre-wrap rounded-2xl bg-zinc-800 px-3 py-2 text-sm text-zinc-100 [overflow-wrap:anywhere] ${pending ? "opacity-60" : ""}`}>{text}</div>
       {pending && <p className="mt-1 text-right text-xs text-zinc-500">Not read yet</p>}
     </div>
   );
@@ -100,11 +100,11 @@ const OUTCOME_TONES = { success: "text-emerald-400", warning: "text-amber-300", 
 
 function Outcome({ note }: { note: ActivityNote }) {
   const Icon = OUTCOME_ICONS[note.tone];
-  return <p className={`flex items-start gap-1.5 text-xs ${OUTCOME_TONES[note.tone]}`}><Icon size={13} className="mt-px shrink-0" />{note.text}</p>;
+  return <p className={`flex min-w-0 items-start gap-1.5 text-xs [overflow-wrap:anywhere] ${OUTCOME_TONES[note.tone]}`}><Icon size={13} className="mt-px shrink-0" />{note.text}</p>;
 }
 
-/** A task's work as messages and collapsible groups of steps, with change totals. */
-export function TaskActivity({ activity, running }: { activity: Activity; running: boolean }) {
+/** A task's work as messages and collapsible groups of steps, with change totals; `result` draws a published result where its turn ends. */
+export function TaskActivity({ activity, running, result }: { activity: Activity; running: boolean; result?: (id: string) => ReactNode }) {
   const { entries, totals, lastTest } = activity;
   const lastGroup = entries.findLastIndex((entry) => entry.type === "group");
   return (
@@ -121,9 +121,10 @@ export function TaskActivity({ activity, running }: { activity: Activity; runnin
           case "message": return <Message key={entry.id} text={entry.text} />;
           case "user":
           case "answer": return <Said key={entry.id} text={entry.text} pending={entry.pending} />;
-          case "question": return <p key={entry.id} className="flex items-start gap-1.5 text-sm text-amber-200"><CircleHelp size={15} className="mt-0.5 shrink-0" />{entry.text}</p>;
-          case "system": return <p key={entry.id} className={`text-xs ${entry.tone === "warning" ? "text-amber-300/80" : "text-zinc-500"}`}>{entry.text}</p>;
+          case "question": return <p key={entry.id} className="flex min-w-0 items-start gap-1.5 text-sm text-amber-200 [overflow-wrap:anywhere]"><CircleHelp size={15} className="mt-0.5 shrink-0" />{entry.text}</p>;
+          case "system": return <p key={entry.id} className={`text-xs [overflow-wrap:anywhere] ${entry.tone === "warning" ? "text-amber-300/80" : "text-zinc-500"}`}>{entry.text}</p>;
           case "outcome": return <Outcome key={entry.id} note={entry} />;
+          case "result": return <Fragment key={entry.id}>{result?.(entry.id)}</Fragment>;
         }
       })}
       {running && entries.at(-1)?.type !== "group" && (

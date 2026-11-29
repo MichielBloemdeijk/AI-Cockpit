@@ -20,9 +20,9 @@ export function QuestionCard({ question, busy, highlighted, onAnswer }: {
 
   if (question.permission) return (
     <section id={`question-${question.id}`} className={frame}>
-      <p className="flex items-center gap-1.5 text-sm text-zinc-100"><ShieldQuestion size={16} className="text-amber-300" />{question.question}</p>
+      <p className="flex min-w-0 items-center gap-1.5 text-sm text-zinc-100 [overflow-wrap:anywhere]"><ShieldQuestion size={16} className="shrink-0 text-amber-300" /><span className="min-w-0">{question.question}</span></p>
       <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-950 p-3 text-xs text-zinc-300">{JSON.stringify(question.permission.arguments, null, 2)}</pre>
-      <div className="mt-3 flex gap-2">
+      <div className="mt-3 flex flex-wrap gap-2">
         <button onClick={() => onAnswer("approve")} disabled={busy} className="rounded-lg bg-amber-500 px-4 py-2 text-sm text-zinc-950 disabled:opacity-40">Approve this action</button>
         {question.permission.kind === "browser_submit" && <button onClick={() => onAnswer("Always for this site")} disabled={busy} className="rounded-lg border border-amber-500/60 px-4 py-2 text-sm text-amber-200 disabled:opacity-40">Always for this site</button>}
         <button onClick={() => onAnswer("deny")} disabled={busy} className="rounded-lg border border-zinc-600 px-4 py-2 text-sm disabled:opacity-40">Deny</button>
@@ -52,9 +52,9 @@ export function QuestionCard({ question, busy, highlighted, onAnswer }: {
       <div className="space-y-4">
         {items.map((item, index) => (
           <div key={index}>
-            <p className="flex items-start gap-1.5 text-sm text-zinc-100">
+            <p className="flex min-w-0 items-start gap-1.5 text-sm text-zinc-100 [overflow-wrap:anywhere]">
               <CircleHelp size={16} className="mt-0.5 shrink-0 text-amber-300" />
-              <span>{item.header && items.length > 1 && <span className="mr-1.5 text-xs font-medium uppercase tracking-wide text-amber-300/80">{item.header}</span>}{item.question}</span>
+              <span className="min-w-0">{item.header && items.length > 1 && <span className="mr-1.5 text-xs font-medium uppercase tracking-wide text-amber-300/80">{item.header}</span>}{item.question}</span>
             </p>
             {item.options?.length ? (
               <div className="mt-2 grid gap-1.5 sm:grid-cols-2">

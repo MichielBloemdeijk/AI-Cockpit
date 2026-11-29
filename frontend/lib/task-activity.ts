@@ -34,7 +34,13 @@ export interface ActivityNote {
   pending?: boolean;
 }
 
-export type ActivityEntry = ActivityGroup | ActivityNote;
+/** A published result, placed at the end of the turn that produced it. */
+export interface ActivityResult {
+  type: "result";
+  id: string;
+}
+
+export type ActivityEntry = ActivityGroup | ActivityNote | ActivityResult;
 
 export interface ChangeTotals {
   files: number;
@@ -227,8 +233,11 @@ function clock(epochSeconds: unknown): string {
 /**
  * The task's events as activity: agent messages split tool calls into collapsible
  * groups. The first request opens it; follow-ups appear where their run starts.
+ * Results (by the sequence of the event that recorded them) close their turn:
+ * they show before the next follow-up, or at the end.
  */
-export function taskActivity(events: TaskEvent[], turns: TaskTurn[] = []): TaskActivity {
+export function taskActivity(events: TaskEvent[], turns: TaskTurn[] = [],
+  results: { id: string; sequence: number | null }[] = []): TaskActivity {
   const entries: ActivityEntry[] = [];
   const located = new Map<string, ActivityGroup>();
   let current: ActivityGroup | null = null;
@@ -273,6 +282,14 @@ export function taskActivity(events: TaskEvent[], turns: TaskTurn[] = []): TaskA
     .map((event) => string(event.payload?.turn_id)));
   const followups = turns.filter((turn) => turn.role === "user" && turn.content && turn.origin !== "question_answer")
     .sort((a, b) => a.sequence - b.sequence);
+  const unplaced = [...results].sort((a, b) => (a.sequence ?? Infinity) - (b.sequence ?? Infinity));
+  // Without a bound, every result still unplaced (one without a known event closes the last turn).
+  const close = (before?: number) => {
+    while (unplaced.length && (before === undefined || (unplaced[0].sequence ?? Infinity) < before)) {
+      entries.push({ type: "result", id: unplaced.shift()!.id });
+      current = null;
+    }
+  };
   const said = (turn: TaskTurn, pending = false) =>
     note({ type: "user", id: turn.id, text: string(turn.content), tone: "info", ...(pending ? { pending } : {}) });
   // The request that started the task opens the conversation.
@@ -288,7 +305,10 @@ export function taskActivity(events: TaskEvent[], turns: TaskTurn[] = []): TaskA
     if (!event.event_type.startsWith("agent.native.")) settle();
     const starts = followups.findIndex((turn) => !steered.has(turn.id)
       && turn.execution_run_id && turn.execution_run_id === event.execution_run_id);
-    if (starts >= 0) said(followups.splice(starts, 1)[0]);
+    if (starts >= 0) {
+      close(event.sequence);
+      said(followups.splice(starts, 1)[0]);
+    }
     const item = payload.item && typeof payload.item === "object" ? payload.item as Item : null;
     switch (event.event_type) {
       case "agent.native.item":
@@ -321,7 +341,10 @@ export function taskActivity(events: TaskEvent[], turns: TaskTurn[] = []): TaskA
       }
       case "task.turn.steered": {
         const at = followups.findIndex((turn) => turn.id === string(payload.turn_id));
-        if (at >= 0) said(followups.splice(at, 1)[0]);
+        if (at >= 0) {
+          close(event.sequence);
+          said(followups.splice(at, 1)[0]);
+        }
         break;
       }
       case "task.question.answered":
@@ -375,6 +398,7 @@ export function taskActivity(events: TaskEvent[], turns: TaskTurn[] = []): TaskA
     }
   }
   settle();
+  close();
   followups.forEach((turn) => said(turn, true));  // admitted, not taken in yet
   const items = entries.flatMap((entry) => entry.type === "group" ? entry.items : []);
   return { entries, totals: changeTotals(items), lastTest };

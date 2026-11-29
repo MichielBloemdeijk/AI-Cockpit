@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { TaskEvent } from "./api/tasks";
-import { activityItem, groupSummary, taskActivity, type ActivityGroup } from "./task-activity";
+import { activityItem, groupSummary, taskActivity, type ActivityEntry, type ActivityGroup } from "./task-activity";
 
 let sequence = 0;
 function event(event_type: string, payload: Record<string, unknown>): TaskEvent {
@@ -11,6 +11,10 @@ function event(event_type: string, payload: Record<string, unknown>): TaskEvent 
     native_item_id: null, event_type, payload, causality: null, created_at: "2026-11-08T10:00:00Z",
   };
 }
+
+/** An entry as one short line: its type and text, or the result's id. */
+const line = (entry: ActivityEntry) => entry.type === "group" ? "group" : entry.type === "result" ? `result:${entry.id}`
+  : `${entry.type}:${entry.text}${entry.pending ? " (pending)" : ""}`;
 
 const native = (item: Record<string, unknown>) => event("agent.native.item", { item });
 const started = (item: Record<string, unknown>) => event("agent.native.item.started", { item });
@@ -129,7 +133,7 @@ describe("task activity", () => {
       event("task.control.requested", { action: "resume", requester: "orchestration" }),
       event("task.control.requested", { action: "set_importance", requester: "tasks_ui" }),
     ]);
-    expect(activity.entries.map((entry) => entry.type === "group" ? "group" : entry.text)).toEqual([
+    expect(activity.entries.map((entry) => line(entry).replace(/^system:/, ""))).toEqual([
       "Claude limit reached", "The worker stopped; picking up again", "Switched to Codex", "Paused", "Resumed by Jarvis",
     ]);
   });
@@ -144,8 +148,26 @@ describe("task activity", () => {
       second("task.claimed", {}),
       { ...native({ id: "m2", type: "agentMessage", text: "Second answer." }), execution_run_id: "run-2" },
     ], [turn("t1", 1, "run-1", "Original"), turn("t2", 2, "run-2", "Use grams"), turn("t3", 3, "run-3", "And metric")]);
-    expect(activity.entries.map((entry) => entry.type === "group" ? "group" : `${entry.type}:${entry.text}`)).toEqual([
-      "user:Original", "message:First answer.", "outcome:Completed", "user:Use grams", "message:Second answer.", "user:And metric",
+    expect(activity.entries.map(line)).toEqual([
+      "user:Original", "message:First answer.", "outcome:Completed", "user:Use grams", "message:Second answer.", "user:And metric (pending)",
+    ]);
+  });
+
+  it("closes each turn with the results it published, before the next follow-up", () => {
+    const turn = (id: string, sequence: number, run: string, content: string) =>
+      ({ id, sequence, role: "user", content, origin: "tasks_ui", execution_run_id: run, created_at: "" });
+    const second = (type: string, payload: Record<string, unknown>) => ({ ...event(type, payload), execution_run_id: "run-2" });
+    const published = event("task.artifact.created", {});
+    const message = native({ id: "m1", type: "agentMessage", text: "Published it." });
+    const done = event("task.completed", {});
+    const claimed = second("task.claimed", {});
+    const republished = second("task.artifact.created", {});
+    const activity = taskActivity([published, message, done, claimed, republished],
+      [turn("t1", 1, "run-1", "Write it"), turn("t2", 2, "run-2", "Shorter"), turn("t3", 3, "run-3", "Even shorter")],
+      [{ id: "unknown", sequence: null }, { id: "second", sequence: republished.sequence }, { id: "first", sequence: published.sequence }]);
+    expect(activity.entries.map(line)).toEqual([
+      "user:Write it", "message:Published it.", "outcome:Completed", "result:first", "user:Shorter",
+      "result:second", "result:unknown", "user:Even shorter (pending)",
     ]);
   });
 
@@ -171,8 +193,7 @@ describe("task activity", () => {
       event("task.turn.steered", { turn_id: "t3" }),
     ], [turn("t1", 1, "Measure it"), turn("t2", 2, "Use grams too"), turn("t3", 3, "Answer to your question: Metric", "question_answer"),
       turn("t4", 4, "And round it", "tasks_ui", "run-2")]);
-    expect(activity.entries.map((entry) => entry.type === "group" ? "group"
-      : `${entry.type}:${entry.text}${entry.pending ? " (pending)" : ""}`)).toEqual([
+    expect(activity.entries.map(line)).toEqual([
       "user:Measure it", "group", "question:Metric or imperial?", "user:Use grams too",
       "message:Switching to metric.", "answer:Metric", "user:And round it (pending)",
     ]);
