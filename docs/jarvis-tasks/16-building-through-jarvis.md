@@ -223,6 +223,18 @@ task API still returns every event for debugging). A chat-style reply box ends
 the page. The side card shows only status, agent, importance and what needs
 attention.
 
+**Results and details (2026-11-29).** A published result (a report, an app
+build or a file) closes the turn that made it, before the next follow-up. Only
+the latest one is open as a card; earlier ones (often older versions of it)
+fold to one "Result: title" line that opens to the card, so the bottom of the
+page is the latest result or the running work. The side card is gone: the
+header shows the title and status, with the primary control (Cancel, Resume or
+Retry); a "Details" toggle under the title opens agent, model and tokens,
+importance, yield and suspend, restart, the related conversation and the
+targets. Only what needs attention (a requested cancellation, an absent worker,
+a status reason) stays in view above the activity. Long words such as paths
+wrap, so the page never scrolls sideways on a phone.
+
 **Task names and the task list (2026-11-08).** Every task has a short stable
 `title`; `goal` keeps following the latest request. Jarvis's `dispatch_task`
 gives one (it knows the conversation); otherwise a small model names the task

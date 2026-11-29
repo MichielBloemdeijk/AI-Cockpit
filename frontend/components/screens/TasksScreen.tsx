@@ -132,8 +132,8 @@ export function TasksScreen() {
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-zinc-950">
-      <main className="min-h-0 flex-1 overflow-y-auto px-4 py-5 md:px-6">
+    <div className="flex h-full min-h-0 min-w-0 flex-col bg-zinc-950">
+      <main className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-5 md:px-6">
         <div className="mx-auto max-w-3xl space-y-5">
           <header className="flex items-center gap-3">
             <h1 className="text-lg font-semibold text-zinc-100">Tasks</h1>
@@ -144,7 +144,7 @@ export function TasksScreen() {
                 <span className={`h-2 w-2 rounded-full ${online ? "bg-emerald-400" : "bg-amber-400"}`} />
                 {online ? "Workers ready" : `Workers ${workerStatus}`}
               </summary>
-              <div className="absolute right-0 z-10 mt-2 w-72 space-y-2 rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-zinc-400 shadow-xl">
+              <div className="absolute right-0 z-10 mt-2 w-72 max-w-[calc(100vw-2rem)] space-y-2 rounded-xl border border-zinc-800 bg-zinc-900 p-3 text-zinc-400 shadow-xl">
                 {pool && <p>{pool.enabled ? `${pool.busy}/${pool.max_busy} busy · ${pool.standby} standby · ${pool.starting} starting · ${pool.stale} stale · ${pool.queue_depth} queued${pool.saturated ? " · saturated" : ""}` : "Pool disabled"}</p>}
                 {pool?.enabled && <div className="flex flex-wrap gap-2">
                   <button type="button" disabled={poolActionPending} onClick={() => void controlPool("repair_capacity")} className="rounded-lg border border-zinc-700 px-2 py-1 text-zinc-300 disabled:opacity-40">Repair capacity</button>

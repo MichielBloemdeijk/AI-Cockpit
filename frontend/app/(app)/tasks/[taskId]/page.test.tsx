@@ -280,3 +280,61 @@ it("shows a brief instead of activity until the owner starts it", async () => {
   await act(async () => root.unmount());
   container.remove();
 });
+
+it("opens only the latest result and folds earlier ones at the end of their turn", async () => {
+  const report = (id: string, sequence: number, run: string, title: string, body: string) => ({
+    id, execution_run_id: run, source_task_event_id: `event-${sequence}`, artifact_type: "workflow_result",
+    mime_type: "application/json", title, uri: null, content_text: null, created_at: "2026-11-28T10:00:00Z",
+    content_json: { schema: "text-report.v1", content: { title, body, source_event_sequences: [] } },
+  });
+  const event = (sequence: number, run: string, event_type: string) => ({
+    id: `event-${sequence}`, sequence, execution_run_id: run, event_type, payload: {},
+  });
+  api.getTask.mockResolvedValue({
+    ...retainedTask,
+    turns: [{ id: "turn-1", sequence: 1, role: "user", content: "Original request", origin: "tasks_ui", execution_run_id: "run-1" },
+      { id: "turn-2", sequence: 2, role: "user", content: "Make it shorter", origin: "tasks_ui", execution_run_id: "run-2" }],
+    events: [event(1, "run-1", "task.artifact.created"), event(2, "run-1", "task.completed"),
+      event(3, "run-2", "task.claimed"), event(4, "run-2", "task.artifact.created"), event(5, "run-2", "task.completed")],
+    artifacts: [report("artifact-1", 1, "run-1", "First draft", "The long first version."),
+      report("artifact-2", 4, "run-2", "Short draft", "The short version.")],
+  });
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(<Suspense fallback={null}><TaskDetailPage params={Promise.resolve({ taskId: "task-1" })} /></Suspense>); });
+  const text = container.querySelector("[aria-label='Activity']")!.textContent!;
+  expect(text).toContain("The short version.");
+  expect(text).not.toContain("The long first version.");
+  // The earlier result closes its own turn, before the follow-up that replaced it.
+  expect(text.indexOf("Result: First draft")).toBeLessThan(text.indexOf("Make it shorter"));
+  expect(text.indexOf("Make it shorter")).toBeLessThan(text.indexOf("The short version."));
+  const earlier = Array.from(container.querySelectorAll("button")).find((button) => button.textContent?.includes("Result: First draft"))!;
+  await act(async () => { earlier.click(); });
+  expect(container.textContent).toContain("The long first version.");
+  await act(async () => { root.unmount(); });
+  container.remove();
+});
+
+it("keeps secondary details and controls behind Details", async () => {
+  api.getTask.mockResolvedValue({ ...retainedTask, status: "running", worker_health: { status: "online", worker_id: "w", heartbeat_at: null },
+    targets: [{ id: "target-1", resource_type: "directory", resource_key: "C:/project", mutable: true }] });
+  api.controlTask.mockResolvedValue({});
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  await act(async () => { root.render(<Suspense fallback={null}><TaskDetailPage params={Promise.resolve({ taskId: "task-1" })} /></Suspense>); });
+  const button = (label: string) => Array.from(container.querySelectorAll("button")).find((item) => item.textContent?.trim() === label);
+  expect(button("Cancel")).toBeDefined();
+  expect(button("Yield")).toBeUndefined();
+  expect(container.textContent).not.toContain("C:/project");
+  const details = container.querySelector<HTMLButtonElement>("button[aria-controls='task-details']")!;
+  expect(details.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => { details.click(); });
+  expect(container.textContent).toContain("C:/project");
+  expect(container.querySelector("[aria-label='Task details'] select")).not.toBeNull();
+  await act(async () => { button("Yield")!.click(); });
+  expect(api.controlTask).toHaveBeenCalledWith("task-1", "yield", { immediate: false }, "run-1", 0, undefined);
+  await act(async () => { root.unmount(); });
+  container.remove();
+});
