@@ -62,6 +62,8 @@ HARNESS = Path(__file__).parent / "harness.mjs"
 TESTS_FILE = Path("tests") / "ui.json"
 FUNCTION_TESTS_FILE = Path("tests") / "functions.json"
 CHECK_TIMEOUT_SECONDS = 180
+MAX_UI_TESTS = 50
+SECONDS_PER_UI_TEST = 9  # a large suite gets more time; 20 tests keep the old 180 s
 FUNCTION_TEST_TIMEOUT_SECONDS = 60
 Selector = Annotated[str, Field(min_length=1, max_length=300)]
 
@@ -207,7 +209,7 @@ class UiTest(_Step):
 
 
 class UiTests(_Step):
-    tests: list[UiTest] = Field(min_length=1, max_length=20)
+    tests: list[UiTest] = Field(min_length=1, max_length=MAX_UI_TESTS)
 
 
 class FetchMockSpec(_Step):
@@ -474,8 +476,11 @@ async def _function_tests(root: Path, manifest: AppManifest, collections: dict[s
     return reports, problems
 
 
-async def _run_harness(job: dict[str, Any], *, serve=None, timeout: float = CHECK_TIMEOUT_SECONDS) -> dict[str, Any]:
-    """Run the harness on a job. With `serve`, a live job's platform calls are answered by it."""
+async def _run_harness(job: dict[str, Any], *, serve=None, timeout: float | None = None) -> dict[str, Any]:
+    """Run the harness on a job. With `serve`, a live job's platform calls are answered by it. Without a
+    timeout, a large UI suite gets more time than the base CHECK_TIMEOUT_SECONDS."""
+    if timeout is None:
+        timeout = max(CHECK_TIMEOUT_SECONDS, SECONDS_PER_UI_TEST * len(job.get("tests") or []))
     node = shutil.which("node")
     if node is None:
         raise RuntimeError("Node.js is not available to run the UI check")

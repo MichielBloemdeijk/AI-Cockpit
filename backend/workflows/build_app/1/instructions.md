@@ -164,7 +164,7 @@ Manifest, the required fields (`description`, `collections`, `files`,
 ## UI tests (tests/ui.json)
 
 Cover the main actions: creating, changing and deleting data, and how stored
-data is shown. Each test starts with an empty store plus its own `records`.
+data is shown. At most 50 tests. Each test starts with an empty store plus its own `records`.
 The clock is fixed at Monday 5 January 2026, 09:00 in Europe/Amsterdam (timers
 still run), so anything that depends on today, such as the current week,
 renders the same on every run: write seeds and expectations for that date.

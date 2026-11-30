@@ -1,6 +1,7 @@
 """App platform step 2: lifecycle management, the package check and the build_app workflow."""
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 import shutil
@@ -322,3 +323,30 @@ async def test_a_brief_can_be_edited_and_started_from_the_task_page(monkeypatch)
         assert started.status_code == 200 and started.json()["status"] in {"queued", "waiting_for_worker"}
     cancelled = await _app_tool("build_app", {"request": "Something else"})
     assert (await task_service.cancel(cancelled["task_id"], idempotency_key="drop")).task.status == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_ui_suites_hold_up_to_50_tests_and_large_ones_get_more_check_time(monkeypatch) -> None:
+    from pydantic import ValidationError
+
+    from app.app_platform import check
+
+    def suite(count):
+        return {"tests": [{"name": f"t{n}", "steps": [{"expect_text": "x"}]} for n in range(count)]}
+
+    assert len(check.UiTests.model_validate(suite(50)).tests) == 50
+    with pytest.raises(ValidationError):
+        check.UiTests.model_validate(suite(51))
+
+    seen = []
+
+    async def wait_for(awaitable, timeout):
+        seen.append(timeout)
+        awaitable.close()
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(check.asyncio, "wait_for", wait_for)
+    for count in (3, 50):
+        with pytest.raises(Exception):
+            await check._run_harness({"tests": [{}] * count})
+    assert [t for t in seen if t >= check.CHECK_TIMEOUT_SECONDS] == [check.CHECK_TIMEOUT_SECONDS, 50 * check.SECONDS_PER_UI_TEST]
