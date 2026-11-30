@@ -90,6 +90,13 @@ follow with steering (stage 3).
 
 ### B. Working it out together, and steering
 
+**Changed 2026-12-01 (owner):** a build request specific enough to build
+starts at once, with no confirmation or summary back. Only a request too
+vague to build opens the brief below (`build_app` `ask_first`), with the one
+or two questions that matter; Jarvis starts it as soon as the answers settle
+it, without a separate "go". `fix_app` is only for something broken: Jarvis
+had been routing specific changes through it to skip the brief.
+
 **Briefing (before dispatch).** Build requests (new app, app change, core
 change) get a short briefing instead of an immediate start:
 

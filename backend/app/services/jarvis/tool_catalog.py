@@ -370,12 +370,11 @@ def _canonical_tools() -> list[dict[str, Any]]:
             "tests and installs it. Apps can show a UI, store data and files, and run code on request, on a "
             "schedule or when their data changes, with internet access to the sites they declare. Only for "
             "something that must save data or run on its own: a small game, calculator or other one-off that "
-            "needs neither is a create_page. This first opens a brief the user sees on the task page: write a short "
-            "draft, then ask only the one to three details that would change what gets built (none if nothing "
-            "would), revise the brief with update_brief as they answer, and start it with update_brief when they "
-            "say go. When the user says to start right away, set start_now and say in a sentence what you assume. "
-            "When the user asks to build from a document (a path they gave), pass it as specification: the build "
-            "starts at once, without a brief or a 'go'. When they say to build a plan page ('build it'), pass plan. A "
+            "needs neither is a create_page. A request specific enough to build what the user means starts at once: no "
+            "confirmation, no summary back; fill gaps with sensible assumptions. Only when it is too vague, so that "
+            "an answer would change what gets built, set ask_first with a short draft brief and ask the one or two "
+            "questions that matter in one short sentence; start it with update_brief as soon as their answers settle "
+            "it. When the user asks to build from a document (a path they gave), pass it as specification. When they say to build a plan page ('build it'), pass plan. A "
             "complicated app (several sources or imports, much data, many screens) without a document is planned first: "
             "start_workflow plan_app@1 with everything they said, and say so in one line; a small one needs only its "
             "brief. The user may ask for either. The result's state is all there is: briefed means only a "
@@ -391,10 +390,9 @@ def _canonical_tools() -> list[dict[str, Any]]:
                 "plan": {"type": "string", "description": (
                     "The plan page to build from as it is now, by title or key. The build starts at once.")},
                 "ask_first": {"type": "boolean", "description": (
-                    "With a specification: open a brief anyway, only because an answer would change what gets built "
-                    "and the document can't settle it.")},
+                    "Open a brief and ask first, only because the request (or its document) is too vague: an answer "
+                    "would change what gets built.")},
                 "tier": TIER_SCHEMA,
-                "start_now": {"type": "boolean", "description": "Skip the briefing because the user said to just start."},
                 "app": {"type": "string", "description": "The installed app to change; omit for a new app."},
                 "core": {"type": "boolean", "description": (
                     "The change is to Jarvis or Cockpit itself (voice, tasks, pages, settings, this assistant's own "
@@ -403,7 +401,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
             }, "required": ["request"], "additionalProperties": False}},
         {"type": "function", "name": "update_brief", "description": (
             "Revise the brief of a build that is still being briefed with what the user just told you, or start "
-            "it when they say go (start, with the final brief if it changed). Give the whole brief each time. "
+            "it (start, with the final brief) as soon as their answers settle what to build; no separate go. Give the whole brief each time. "
             "The brief describes only what to build; whether and when to start is the start flag, never a line in it."),
             "parameters": {"type": "object", "properties": {
                 "task_reference": task_reference,
@@ -412,8 +410,9 @@ def _canonical_tools() -> list[dict[str, Any]]:
                 "tier": TIER_SCHEMA,
             }, "required": ["task_reference"], "additionalProperties": False}},
         {"type": "function", "name": "fix_app", "description": (
-            "Have an installed app repaired in the background when the user says it is broken, or when "
-            "app_status shows errors the user wants fixed. Its reported errors are passed to the builder. When the "
+            "Have an installed app repaired in the background, only when something in it is broken (an error, a "
+            "crash, wrong results) or app_status shows errors the user wants fixed. Its reported errors are passed "
+            "to the builder. A wanted change or new feature, however specific, is build_app with app. When the "
             "user names a document the app should follow, pass it as specification: it becomes a build from that "
             "document, checked against all of it."),
             "parameters": {"type": "object", "properties": {

@@ -151,7 +151,7 @@ class RestrictedBrainGateway:
                                origin_turn_id: str | None, brief: str | None = None,
                                definition: str = BUILD_WORKFLOW, tier: str | None = None) -> dict[str, Any]:
         """Dispatch the build (an app, or with change_core@1 Jarvis itself); with a brief it waits in
-        briefing until the owner says go."""
+        briefing until the owner's answers settle it."""
         try:
             snapshot = await task_service.dispatch(
                 goal=f"{goal}\n{brief}" if brief else goal, briefing=brief is not None,
@@ -164,11 +164,13 @@ class RestrictedBrainGateway:
         await natural_task_resolver.touch(snapshot.task.id)
         if brief is not None:
             return {"started": False, "briefing": True, "state": "briefed", "task_id": snapshot.task.id,
-                    "next": ("The brief is on the task page. Ask only what would change the build, update the brief "
-                             "with the answers, and start it when the user says go."),
+                    "next": ("Ask only what would change the build, in one short sentence. When their answers settle "
+                             "it, start it with update_brief and the final brief; no separate go is needed."),
                     "internal_fields_are_not_user_facing": True}
         return {"started": True, "state": "started", "task_id": snapshot.task.id, "status": snapshot.task.status,
-                "queue_position": snapshot.queue_position, "internal_fields_are_not_user_facing": True}
+                "queue_position": snapshot.queue_position,
+                "next": "Confirm in a few words that it is being built; don't repeat the request back.",
+                "internal_fields_are_not_user_facing": True}
 
     async def _build_state(self, detail) -> str | None:
         """How far a build really is, for Jarvis to say; None for other tasks."""
@@ -294,10 +296,8 @@ class RestrictedBrainGateway:
             except FileReadError as exc:
                 return {"started": False, "state": "not_started", "error": str(exc)}
             request += _from_document(path)
-        # A build opens a brief unless the owner said to start right away or named the document to build from.
-        brief = None if arguments.get("start_now") is True or (
-            document and arguments.get("ask_first") is not True) else (
-            str(arguments.get("brief") or "").strip() or f"- {request}")
+        # A build starts at once; only a request too vague to build opens a brief with the questions that matter.
+        brief = (str(arguments.get("brief") or "").strip() or f"- {request}") if arguments.get("ask_first") is True else None
         if tool_name == "build_app" and arguments.get("core") is True:
             if not request:
                 raise ValueError("Say what should change in Jarvis")
@@ -788,7 +788,7 @@ class RestrictedBrainGateway:
                 "execution_run_id": admission.run.id,
                 "status": admission.task.status,
                 **({"state": "briefed", "started": False,
-                    "next": "Only the brief changed. Start it with update_brief when the user says go."}
+                    "next": "Only the brief changed. Start it with update_brief once their answers settle it."}
                    if admission.task.status == TaskStatus.briefing else {}),
                 "result_url": result_url,
                 "run_ordinal": admission.run.ordinal,

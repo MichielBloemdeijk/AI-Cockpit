@@ -36,7 +36,7 @@ async def test_a_typed_build_request_opens_a_brief_and_says_so(monkeypatch) -> N
     requests: list[dict] = []
     scripted = iter([
         {"id": "r1", "status": "completed", "output": [_call("build_app", {
-            "request": "Track my running shoes", "brief": "- Mileage per shoe"}, "c1")]},
+            "request": "Track my running shoes", "brief": "- Mileage per shoe", "ask_first": True}, "c1")]},
         {"id": "r2", "status": "completed", "output": [_call("finish_delegation", {
             "kind": "clarification", "text": "The brief is up. Kilometres or miles?", "task_ids": []}, "c2")]},
     ])

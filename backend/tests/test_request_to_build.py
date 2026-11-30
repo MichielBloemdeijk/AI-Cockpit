@@ -129,14 +129,14 @@ async def test_building_my_installed_app_changes_it(home, monkeypatch) -> None:
     for request in ("Build the notes app from my guide", "Finish my Notes so it follows the guide"):
         started = await _app_tool("build_app", {"request": request, "specification": str(guide)})
         assert (await task_service.get_task(started["task_id"])).task.goal.startswith("Change the installed app Notes")
-    other = await _app_tool("build_app", {"request": "Build a notes app for my mother", "start_now": True})
+    other = await _app_tool("build_app", {"request": "Build a notes app for my mother"})
     assert (await task_service.get_task(other["task_id"])).task.goal.startswith("Build a new app")
 
 
 @pytest.mark.asyncio
 async def test_a_follow_up_while_briefing_edits_the_brief(monkeypatch) -> None:
     _build_workflow_enabled(monkeypatch)
-    opened = await _app_tool("build_app", {"request": "A plant tracker", "brief": "- Watering"})
+    opened = await _app_tool("build_app", {"request": "A plant tracker", "brief": "- Watering", "ask_first": True})
     task_id = opened["task_id"]
     for _ in range(2):  # a repeated delivery adds nothing
         admission = await task_service.continue_task(task_id, content="Also photos", origin="test", idempotency_key="f")
@@ -157,7 +157,7 @@ async def test_a_follow_up_while_briefing_edits_the_brief(monkeypatch) -> None:
 async def test_a_build_says_how_far_it_really_is(monkeypatch) -> None:
     from types import SimpleNamespace
     _build_workflow_enabled(monkeypatch)
-    opened = await _app_tool("build_app", {"request": "Notes"})
+    opened = await _app_tool("build_app", {"request": "Notes", "ask_first": True})
     assert (await _app_tool("get_task", {"task_reference": "this task"}))["state"] == "briefed"
     await _app_tool("update_brief", {"task_reference": "this task", "start": True})
     assert (await _app_tool("get_task", {"task_reference": "this task"}))["state"] == "started"

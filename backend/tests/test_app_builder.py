@@ -245,7 +245,7 @@ async def test_build_workflow_checks_out_installs_on_publish_and_replays(monkeyp
 @pytest.mark.asyncio
 async def test_jarvis_builds_fixes_reports_and_manages_apps(monkeypatch) -> None:
     _build_workflow_enabled(monkeypatch)
-    started = await _app_tool("build_app", {"request": "A tic-tac-toe game that keeps score", "start_now": True})
+    started = await _app_tool("build_app", {"request": "A tic-tac-toe game that keeps score"})
     assert started["started"] is True
     task = (await task_service.get_task(started["task_id"])).task
     assert task.goal == "Build a new app: A tic-tac-toe game that keeps score"
@@ -253,9 +253,11 @@ async def test_jarvis_builds_fixes_reports_and_manages_apps(monkeypatch) -> None
 
     await app_platform.install_package(build())
     assert (await _app_tool("build_app", {"request": "x", "app": "calendar"}))["found"] is False
-    change = await _app_tool("build_app", {"request": "Add due dates", "app": "notes", "start_now": True})
+    change = await _app_tool("build_app", {"request": "Add due dates", "app": "notes"})
     assert (await task_service.get_task(change["task_id"])).task.goal == (
         "Change the installed app Notes (slug notes, version 1): Add due dates")
+    # A specific request starts at once, with no brief, and Jarvis only confirms it in a few words.
+    assert change["state"] == "started" and "don't repeat the request" in change["next"]
 
     quiet = await _app_tool("fix_app", {"app": "notes"})
     assert quiet["started"] is False and "no errors" in quiet["speak"]
@@ -281,7 +283,7 @@ async def test_jarvis_builds_fixes_reports_and_manages_apps(monkeypatch) -> None
 @pytest.mark.asyncio
 async def test_a_build_is_briefed_before_any_worker_takes_it(monkeypatch) -> None:
     _build_workflow_enabled(monkeypatch)
-    opened = await _app_tool("build_app", {"request": "A plant tracker",
+    opened = await _app_tool("build_app", {"request": "A plant tracker", "ask_first": True,
         "brief": "- Tracks watering per plant\n- Assumes: one user, no photos"})
     assert opened["briefing"] is True and opened["started"] is False
     task_id = opened["task_id"]
@@ -311,7 +313,7 @@ async def test_a_brief_can_be_edited_and_started_from_the_task_page(monkeypatch)
     from httpx import ASGITransport, AsyncClient
     from app.main import app
     _build_workflow_enabled(monkeypatch)
-    opened = await _app_tool("build_app", {"request": "A reading list"})
+    opened = await _app_tool("build_app", {"request": "A reading list", "ask_first": True})
     task_id = opened["task_id"]
     assert (await task_service.get_task(task_id)).task.goal == "Build a new app: A reading list\n- A reading list"
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:

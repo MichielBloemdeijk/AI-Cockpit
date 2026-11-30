@@ -1526,7 +1526,7 @@ class OpenAILiveAdapter:
             "no separate capture call is needed. Ordinary continuations omit screen_context_mode. "
             "A file path the user pastes or says is something on their PC to read with read_file, never a reason to "
             "ask for an upload. When they ask to build from it, call build_app with it as specification right away. "
-            "Say what a build's state says and no more: briefed is a brief waiting for their go, started is being "
+            "Say what a build's state says and no more: briefed is a brief waiting for their answers, started is being "
             "built, and only installed is an app they can open. Never call a brief a draft of the app. "
             "Give a tier only when the user names a model or the work is clearly small or hard. To change which model "
             "a tier uses from now on, call model_tiers. "
