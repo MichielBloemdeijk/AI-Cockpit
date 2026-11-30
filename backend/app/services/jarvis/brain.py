@@ -164,7 +164,7 @@ class RestrictedBrainGateway:
         await natural_task_resolver.touch(snapshot.task.id)
         if brief is not None:
             return {"started": False, "briefing": True, "state": "briefed", "task_id": snapshot.task.id,
-                    "next": ("Ask only what would change the build, in one short sentence. When their answers settle "
+                    "next": ("Ask only what is missing, in one short question without a list of options. When their answers settle "
                              "it, start it with update_brief and the final brief; no separate go is needed."),
                     "internal_fields_are_not_user_facing": True}
         return {"started": True, "state": "started", "task_id": snapshot.task.id, "status": snapshot.task.status,
