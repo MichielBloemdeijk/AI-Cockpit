@@ -178,6 +178,14 @@ call of stage 1):
   webshop style; branded products came out without logos, except the Heinz
   ketchup bottle, which resembles its real label.
 
+## Done: second fill after the full re-import (2026-11-30)
+
+The full Virtuagym history (2022-09-23 onward) added 972 foods without
+pictures. Owner set $1 for the most-used ones recently: the 196 picture-less
+foods logged since 2025-11-30, ranked by recent then total use. **154
+generated, $0.99**; all applied. 1,004 foods (mostly eaten once, years ago)
+still have none. Sheet: `.cockpit/food-images-fill-recent.jpg`.
+
 ## Pilot (2026-11-29)
 
 10 images, `gpt-image-2.6-flare`, 1024 px, medium, JPEG: halfvolle melk,
