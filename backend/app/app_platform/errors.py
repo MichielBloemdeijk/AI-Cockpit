@@ -37,8 +37,11 @@ async def record_error(slug: str, message: str, detail: str = "") -> None:
 
 
 async def recent_errors(slug: str, limit: int = 10) -> list[dict[str, Any]]:
+    """The installed version's errors. Those of a replaced version describe code that is gone, so a repair or
+    status never carries them along; after a rollback the restored version's errors count again."""
+    app = await get_active(slug)
     async with apps_session() as session:
-        rows = (await session.execute(select(AppError).where(AppError.app_slug == slug)
+        rows = (await session.execute(select(AppError).where(AppError.app_slug == slug, AppError.version == app.version)
             .order_by(AppError.last_seen_at.desc()).limit(limit))).scalars()
         return [{"version": row.version, "message": row.message, "detail": row.detail, "count": row.count,
                  "last_seen_at": row.last_seen_at.isoformat()} for row in rows]

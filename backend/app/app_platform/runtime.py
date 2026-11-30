@@ -133,7 +133,7 @@ async def start_repairs(starter: RepairStarter, now: datetime | None = None) -> 
                 .order_by(AppError.last_seen_at.desc()).limit(1))).scalar_one_or_none()
         if newest is None or (since is not None and _aware(newest) <= since):
             continue
-        errors = [error for error in await recent_errors(app.slug) if error["version"] == app.version]
+        errors = await recent_errors(app.slug)
         try:
             task_id = await starter(app, errors)
         except Exception:

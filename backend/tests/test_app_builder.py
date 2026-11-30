@@ -350,3 +350,18 @@ async def test_ui_suites_hold_up_to_50_tests_and_large_ones_get_more_check_time(
         with pytest.raises(Exception):
             await check._run_harness({"tests": [{}] * count})
     assert [t for t in seen if t >= check.CHECK_TIMEOUT_SECONDS] == [check.CHECK_TIMEOUT_SECONDS, 50 * check.SECONDS_PER_UI_TEST]
+
+
+@pytest.mark.asyncio
+async def test_only_the_installed_versions_errors_are_reported() -> None:
+    await app_platform.install_package(build())
+    await app_platform.record_error("notes", "old bug")
+    await app_platform.install_package(build(edit=lambda manifest, _schema: manifest.update(version=2)))
+    assert (await app_platform.status("notes"))["recent_errors"] == []
+    await app_platform.record_error("notes", "new bug")
+    assert [error["message"] for error in await app_platform.recent_errors("notes")] == ["new bug"]
+    assert "old bug" not in app_platform.repair_goal(await app_platform.get_active("notes"),
+                                                     (await app_platform.status("notes"))["recent_errors"])
+    await app_platform.rollback("notes")
+    assert [error["message"] for error in await app_platform.recent_errors("notes")] == ["old bug"]
+    await app_platform.uninstall("notes")
