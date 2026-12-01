@@ -21,7 +21,7 @@ import httpx
 
 from app.selftest import harness as h
 
-REVIEW_MODEL = "gpt-5.6-luna"
+REVIEW_MODEL = "gpt-6-luna"
 RUBRIC = """You review a recorded conversation between a user and Jarvis, a voice personal assistant.
 The owner wants Jarvis to feel like a capable human assistant: it remembers what the user asked,
 does the work, tells the user what they asked to hear about at a natural moment, stays quiet when

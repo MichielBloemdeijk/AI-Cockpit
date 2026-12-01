@@ -22,7 +22,7 @@ from app.db.repositories.jarvis import JarvisDomainRepository
 from app.services.jarvis.model_service import ModelServiceError, create_response
 
 log = logging.getLogger(__name__)
-MODEL = "gpt-5.6-luna"
+MODEL = "gpt-6-luna"
 # The user's reaction tells us whether an update was taken in. Wait for it.
 REACTION_QUIET_SECONDS = 1.5   # after the user's next turn, once they are quiet
 REACTION_WINDOW_SECONDS = 6    # if the user says nothing after the update

@@ -36,7 +36,7 @@ async def main():
         await socket.send(json.dumps({"type": "session.start", "session": {
             "model": "gpt-live-1", "instructions": instructions,
             "audio": {"format": {"type": "audio/pcm", "rate": 24000}, "output": {"voice": "marin"}},
-            "delegation": {"type": "responses", "responses": {"model": "gpt-5.6-luna",
+            "delegation": {"type": "responses", "responses": {"model": "gpt-6-luna",
                 "reasoning": {"effort": "low"}, "service_tier": "priority", "parallel_tool_calls": False,
                 "tools": [], "instructions": "Support the caller's conversational agenda. Be concise."}}
         }}))
@@ -136,7 +136,7 @@ async def questionnaire(adaptive: dict, dialogue: list[list[str]]) -> tuple[dict
     async with httpx.AsyncClient(timeout=60, trust_env=False) as client:
         response = await client.post(settings.openai_live_base_url.rstrip("/") + "/responses",
             headers={"Authorization": "Bearer " + settings.openai_api_key}, json={
-                "model": "gpt-5.6-luna", "reasoning": {"effort": "low"}, "store": False,
+                "model": "gpt-6-luna", "reasoning": {"effort": "low"}, "store": False,
                 "instructions": ("You were the user in this phone conversation with your assistant Jarvis. Your goals were: "
                     + adaptive["agenda"] + " Answer honestly as that user, from what you heard."),
                 "input": transcript,

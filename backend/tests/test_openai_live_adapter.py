@@ -405,7 +405,7 @@ async def test_attached_sideband_is_ready_without_primary_started_replay(monkeyp
     config = created_args["session_config"]
     assert config["model"] == "gpt-live-1"
     assert config["audio"]["output"]["voice"] == "marin"
-    assert config["delegation"]["responses"]["model"] == "gpt-5.6-luna"
+    assert config["delegation"]["responses"]["model"] == "gpt-6-luna"
     assert config["delegation"]["responses"]["reasoning"] == {"effort": "low"}
     assert config["delegation"]["responses"]["parallel_tool_calls"] is False
     assert all(tool["strict"] is False for tool in config["delegation"]["responses"]["tools"])

@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     # Typed Jarvis turns without a voice session: the voice router answering in text.
     jarvis_typed_adapter: str = "jarvis_text"
     openai_live_voice: str = "marin"
-    openai_live_responses_model: str = "gpt-5.6-luna"
+    openai_live_responses_model: str = "gpt-6-luna"
     pages_model: str = "gpt-6.1-terra"
     pages_reasoning_effort: str = "low"
     pages_edit_reasoning_effort: str = "none"

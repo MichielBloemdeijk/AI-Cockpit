@@ -694,7 +694,7 @@ async def test_stream_retries_transport_errors_only_before_any_output(monkeypatc
 
     response = await llm_module.chat_completion_stream_response(
         [Message(role="user", content="Say hello")],
-        model="openai/gpt-5.6-luna",
+        model="openai/gpt-6-luna",
     )
 
     if fail_after_output:

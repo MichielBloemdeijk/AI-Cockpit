@@ -107,7 +107,7 @@ def test_local_client_uses_loopback_base_url_and_local_auth(monkeypatch) -> None
 def test_cloud_client_remains_openrouter(monkeypatch) -> None:
     monkeypatch.setattr(settings, "openrouter_base_url", "https://router.example/v1")
     monkeypatch.setattr(settings, "openrouter_api_key", "test-cloud-key")
-    client = _build_client("openai/gpt-5.6-luna")
+    client = _build_client("openai/gpt-6-luna")
     try:
         assert str(client.base_url).rstrip("/") == "https://router.example/v1"
         assert client.headers["Authorization"] == "Bearer test-cloud-key"

@@ -102,7 +102,7 @@ Questions close when the user answers them, and progress updates when a newer
 update or the result supersedes them. Opening a push notification still handles
 its exact update.
 
-The observer uses `gpt-5.6-luna` with low reasoning, the priority tier and
+The observer uses `gpt-6-luna` with low reasoning, the priority tier and
 structured output, and no tools. It never blocks voice or task control. It holds
 no database transaction during inference. Its failures leave attention pending
 and are shown at `/api/jarvis/live/observer`; there are no paid retries. Work and

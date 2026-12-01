@@ -44,7 +44,7 @@ capture.
 
 GPT-Live has no image input ([model page](https://developers.openai.com/api/docs/models/gpt-live-1):
 "Unsupported modalities: image, video"). The delegated Responses router
-(`OPENAI_LIVE_RESPONSES_MODEL`, gpt-5.6-luna) is vision-capable, and the
+(`OPENAI_LIVE_RESPONSES_MODEL`, gpt-6-luna) is vision-capable, and the
 [delegation guide](https://developers.openai.com/api/docs/guides/live-delegation)
 allows the backend to "queue a supported Responses image input item with
 `response.item.create`". The separate vision model is therefore an
