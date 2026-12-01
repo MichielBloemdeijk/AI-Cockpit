@@ -88,21 +88,20 @@ def waiting_line(row: TaskPresentation, now: datetime, session_start: datetime |
     word = TERMINAL_WORDS.get(str(facts.get("event_type")), "finished")
     line = f'- "{goal}" {word} {ago(finished_at, now)}: {clean(facts.get("summary"), RESULT_SUMMARY_LIMIT)}'
     carried_over = bool(session_start and finished_at and finished_at < session_start)
-    if carried_over:
-        line += " (while you were not talking)"
     intent = ((facts.get("notification") or {}).get("intent")) or "discretionary"
-    line += {"requested": " They asked to be told.",
-        "suppressed": " They asked you not to announce it; answer if they ask.",
-        "discretionary": " They did not ask to be told; bring it up only if it bears on what they are doing now."}[intent]
     classification = (facts.get("communication_assessment") or {}).get("classification")
-    if intent == "suppressed":
+    if carried_over:
+        line += " This came in before this conversation; mention it only if they ask."
+    else:
+        line += {"requested": " They asked to be told.",
+            "suppressed": " They asked you not to announce it; answer if they ask.",
+            "discretionary": " They did not ask to be told; bring it up only if it bears on what they are doing now."}[intent]
+    if carried_over or intent == "suppressed":
         pass
     elif task_presentation_service.reoffer_due(row):
         line += {"possibly_unheard": " You said it, but they asked to hear it again or later. Say it once more at a natural opening.",
             "partial": " You were cut off before the point came across. Finish it once at a natural opening if it still matters."
         }.get(classification, " You said it and they did not react. It matters, so say it once more at a natural opening.")
-    elif carried_over and intent == "requested":
-        line += " Let them say what they came for first, then tell them once."
     if facts.get("event_type") in {"task.failed", "task.interrupted"} and task_status in WAITING_TO_RUN_STATUSES | {TaskStatus.running}:
         line += " A retry is already running; when you tell them about the failure, mention briefly that you are retrying."
     return line

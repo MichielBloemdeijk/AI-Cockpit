@@ -566,9 +566,10 @@ class TaskPresentationService:
         lease_owner = aliased(TaskPresentation)
         for candidate in candidates:
             lease_token = str(uuid4())
-            commentary_attempt = commentary and (self._requires_commentary(candidate)
-                or (conversation_idle and self._optional_result(candidate)
-                    and not self.carried_over(candidate, realtime.created_at)))
+            # A result from before this conversation waits until they ask (owner, 2026-11-27).
+            old_result = candidate.candidate_type == "terminal_result" and self.carried_over(candidate, realtime.created_at)
+            commentary_attempt = commentary and not old_result and (self._requires_commentary(candidate)
+                or (conversation_idle and self._optional_result(candidate)))
             claimed = await session.execute(
                 update(TaskPresentation)
                 .where(TaskPresentation.id == candidate.id)
@@ -992,9 +993,10 @@ class TaskPresentationService:
 
     @classmethod
     def awaits_opening(cls, candidate: TaskPresentation, session_started: datetime) -> bool:
-        """Spoken-update material from before this conversation that is not urgent enough to open with."""
-        return (cls.carried_over(candidate, session_started) and cls._requires_commentary(candidate)
-            and not cls._urgent(candidate))
+        """A reminder or question from before this conversation: raised once the user has had their say.
+        Results from before it are never raised unasked."""
+        return (candidate.candidate_type != "terminal_result" and cls.carried_over(candidate, session_started)
+            and cls._requires_commentary(candidate) and not cls._urgent(candidate))
 
     @classmethod
     def _requires_commentary(cls, candidate: TaskPresentation) -> bool:

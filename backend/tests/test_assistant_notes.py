@@ -172,27 +172,23 @@ async def carried_over(monkeypatch, *, intent="requested", importance="normal", 
 
 
 @pytest.mark.asyncio
-async def test_old_news_waits_until_the_user_has_had_their_say(monkeypatch):
-    live, pid = await carried_over(monkeypatch)
+@pytest.mark.parametrize("importance,event_type", [("normal", None), ("high", "task.failed")])
+async def test_results_from_before_the_conversation_wait_until_asked(monkeypatch, importance, event_type):
+    # Owner (2026-11-27): even a requested or failed result is not raised unasked once the conversation has moved on.
+    live, pid = await carried_over(monkeypatch, importance=importance, event_type=event_type)
+    for opening in (False, True):
+        async with session_scope() as db:
+            result = await task_presentation_service.reserve_in_session(db, session_id=live.id,
+                generation=live.generation, user_owns_floor=False, commentary=True, conversation_idle=True,
+                conversation_opening=opening)
+            assert result is None or result.facts[0]["commentary"] is False
+            assert (await db.get(TaskPresentation, pid)).commentary_attempted_at is None
+            row = await db.get(TaskPresentation, pid)
+            row.lease_token = row.reserved_session_id = row.reserved_generation = row.reserved_at = None
     async with session_scope() as db:
-        assert await task_presentation_service.reserve_in_session(db, session_id=live.id, generation=live.generation,
-            user_owns_floor=False, commentary=True, conversation_opening=False) is None
         notes = await assistant_notes.render(db, session_id=live.id)
-    assert "Let them say what they came for first" in notes["text"]
-    async with session_scope() as db:
-        assert (await db.get(TaskPresentation, pid)).commentary_attempted_at is None
-        result = await task_presentation_service.reserve_in_session(db, session_id=live.id, generation=live.generation,
-            user_owns_floor=False, commentary=True, conversation_opening=True)
-        assert result.facts[0]["commentary"] is True
-
-
-@pytest.mark.asyncio
-async def test_an_urgent_failure_does_not_wait_for_an_opening(monkeypatch):
-    live, pid = await carried_over(monkeypatch, importance="high", event_type="task.failed")
-    async with session_scope() as db:
-        result = await task_presentation_service.reserve_in_session(db, session_id=live.id, generation=live.generation,
-            user_owns_floor=False, commentary=True, conversation_opening=False)
-        assert result.facts[0]["commentary"] is True
+    assert "mention it only if they ask" in notes["text"]
+    assert "came for" not in notes["text"]
 
 
 @pytest.mark.asyncio
@@ -214,7 +210,7 @@ async def test_unrequested_old_news_stays_in_the_notes_until_it_is_relevant(monk
             user_owns_floor=False, commentary=True, conversation_idle=True, conversation_opening=True)
         assert result.facts[0]["commentary"] is False
         notes = await assistant_notes.render(db, session_id=live.id)
-    assert "bring it up only if it bears on what they are doing now" in notes["text"]
+    assert "mention it only if they ask" in notes["text"]
 
 
 def test_jarvis_is_told_to_listen_first_and_say_things_once():
