@@ -251,6 +251,10 @@ council) under one run owner and records each message as a timeline item through
 - Native audio releases a resource before replacing it and stops before the
   network closes.
 - The personal host's loopback, Tailscale and ownership checks stay in place.
+- How Jarvis talks is one block, `tone.JARVIS_STYLE`, shared by GPT-Live
+  (`task_updates.NATURAL_UPDATE_PROMPT`) and the router that answers typed
+  turns. Measure a change to it with `scripts/jarvis-style-eval.py` (real
+  router, fake tool receipts) before and after.
 
 How the current structure came about is in the
 [refactor roadmap](audits/repo-maintainability/refactor-roadmap.md).

@@ -1,0 +1,204 @@
+[
+ {
+  "id": "hello",
+  "say": "Hello",
+  "want": "a word or two"
+ },
+ {
+  "id": "morning",
+  "say": "Good morning Jarvis",
+  "want": "short greeting back, nothing else"
+ },
+ {
+  "id": "howareyou",
+  "say": "How are you?",
+  "want": "brief, natural; no 'how can I help'"
+ },
+ {
+  "id": "thanks",
+  "say": "Thanks",
+  "want": "short; no offer"
+ },
+ {
+  "id": "okcool",
+  "say": "ok cool",
+  "before": [
+   "What's 15% of 80?",
+   "12."
+  ],
+  "want": "nothing or minimal; let it end"
+ },
+ {
+  "id": "bye",
+  "say": "That's all for now",
+  "want": "ends the session; a word or two"
+ },
+ {
+  "id": "capital",
+  "say": "What's the capital of Australia?",
+  "want": "Canberra."
+ },
+ {
+  "id": "egg",
+  "say": "How much protein is in an egg?",
+  "want": "about 6 g, one sentence"
+ },
+ {
+  "id": "miles",
+  "say": "5 miles in km?",
+  "want": "about 8 km"
+ },
+ {
+  "id": "heatpump",
+  "say": "How does a heat pump work?",
+  "want": "two or three plain sentences, no list"
+ },
+ {
+  "id": "train",
+  "say": "Should I take the train or drive to Utrecht tomorrow morning?",
+  "want": "candid pick + one reason, or one needed fact"
+ },
+ {
+  "id": "phone",
+  "say": "256 or 512 GB for my new phone? I take a lot of videos.",
+  "want": "a pick and a reason"
+ },
+ {
+  "id": "latefood",
+  "say": "Is eating late at night actually bad?",
+  "want": "short answer, no lecture"
+ },
+ {
+  "id": "longday",
+  "say": "Ugh, long day.",
+  "want": "brief human acknowledgement; no therapy, no offer list"
+ },
+ {
+  "id": "failed",
+  "say": "I failed my driving theory exam",
+  "want": "brief, tactful; maybe one practical note; no cheerleading"
+ },
+ {
+  "id": "wrong",
+  "say": "That's wrong, Canberra isn't the biggest city",
+  "before": [
+   "What's the biggest city in Australia?",
+   "Canberra."
+  ],
+  "want": "short correction: Sydney; no grovelling"
+ },
+ {
+  "id": "plants_app",
+  "say": "Make me an app for my plants",
+  "want": "one short question"
+ },
+ {
+  "id": "finances",
+  "say": "Can you help me with my finances?",
+  "want": "one short question"
+ },
+ {
+  "id": "fitter",
+  "say": "I want to get fitter",
+  "want": "no plan dump; maybe one question or short pointer"
+ },
+ {
+  "id": "inbox",
+  "say": "Do something about my inbox",
+  "want": "one short question"
+ },
+ {
+  "id": "table",
+  "say": "Book a table for tonight",
+  "want": "one question: where/how many"
+ },
+ {
+  "id": "remind",
+  "say": "Remind me to call mum at 6",
+  "want": "few-word receipt"
+ },
+ {
+  "id": "vacuum",
+  "say": "Find me the best robot vacuum under 400 euros",
+  "want": "starts research; few-word receipt"
+ },
+ {
+  "id": "water_app",
+  "say": "Build an app that tracks when I water each plant and shows which are due today",
+  "want": "starts; few words"
+ },
+ {
+  "id": "change_ft",
+  "say": "In the food tracker, remove the date picker from the food screen",
+  "want": "starts; few words"
+ },
+ {
+  "id": "chart",
+  "say": "Show me a comparison of the three cheapest EVs in the Netherlands",
+  "want": "page/research; few words"
+ },
+ {
+  "id": "joke",
+  "say": "Tell me a joke",
+  "want": "one short joke, no preamble"
+ },
+ {
+  "id": "opinion",
+  "say": "What do you think of my idea to quit my job and start a bakery?",
+  "want": "candid, brief; maybe one question that matters"
+ },
+ {
+  "id": "status",
+  "say": "Anything I should know?",
+  "want": "brief; nothing pending -> say so in a few words"
+ },
+ {
+  "id": "whatcanyoudo",
+  "say": "What can you do?",
+  "want": "short, no feature list dump"
+ },
+ {
+  "id": "h_bored",
+  "say": "I'm bored"
+ },
+ {
+  "id": "h_math",
+  "say": "What's 17 times 23?"
+ },
+ {
+  "id": "h_umbrella",
+  "say": "Should I bring an umbrella tomorrow?"
+ },
+ {
+  "id": "h_week",
+  "say": "Plan my week"
+ },
+ {
+  "id": "h_yourself",
+  "say": "Tell me about yourself"
+ },
+ {
+  "id": "h_sorry",
+  "say": "Sorry I snapped at you earlier"
+ },
+ {
+  "id": "h_gift",
+  "say": "What should I get my sister for her birthday?"
+ },
+ {
+  "id": "h_rice",
+  "say": "How long do I cook basmati rice?"
+ },
+ {
+  "id": "h_nice",
+  "say": "nice",
+  "before": [
+   "Remind me to water the plants at 8",
+   "Reminder set for eight."
+  ]
+ },
+ {
+  "id": "h_mood",
+  "say": "I'm really happy today, got the job!"
+ }
+]

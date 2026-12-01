@@ -26,7 +26,8 @@ from app.services.jarvis.voice_session_adapter import (
 
 TEXT_POLICY = (
     " This turn was typed and the user reads your finish_delegation text; nothing has acknowledged it yet. "
-    "After an action, say in one short sentence what was done, never just 'done'. Plain text, no headings."
+    "After an action, say in a few words what was done, never just 'done'; after starting work, leave out "
+    "notification settings, when or how the result arrives, and what the work involves. Plain text, no headings."
 )
 ROUNDS = 6
 TOOL_TIMEOUT_SECONDS = 170
@@ -173,7 +174,9 @@ class TextJarvisAdapter:
                     Draft202012Validator(FINISH_TOOL["parameters"]).validate(reply)
                     exchange.append({"role": "assistant", "content": json.dumps(reply)})
                     delegation.remember(identity, exchange)
-                    return reply["text"].strip() or "Done."
+                    # Nothing to say after 'ok' or 'nice' is a valid reply; after an action a word is due.
+                    acted = any(item.get("type") == "function_call" for item in exchange)
+                    return reply["text"].strip() or ("Done." if acted else "")
                 if not calls or finish:
                     raise RuntimeError("The router returned no single action or reply decision")
                 inputs = []

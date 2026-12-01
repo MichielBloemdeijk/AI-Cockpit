@@ -21,6 +21,7 @@ import httpx
 from app.config import settings
 from app.services.jarvis.append_limit import fit_append
 from app.services.jarvis.tool_catalog import get_jarvis_tool_definitions
+from app.services.jarvis.tone import JARVIS_STYLE
 from app.services.jarvis.model_diagnostics import LiveModelDiagnostics, tool_metadata
 from app.services.jarvis.traffic import LiveTrafficObserver
 from app.services.jarvis.voice_session_adapter import (
@@ -1533,8 +1534,11 @@ class OpenAILiveAdapter:
             "a tier uses from now on, call model_tiers. "
             "Use get_attention_checklist for pending outcomes. Do not read identifiers aloud. "
             "Existing completed or cancelled tasks do not satisfy a request to create new tasks. "
-            "Acknowledging an update never creates, continues or cancels a task."
-        )
+            "Acknowledging an update never creates, continues or cancels a task. "
+            "Anything you can answer from your own knowledge (an explanation, advice, an opinion, a joke, a "
+            "conversion) is answered directly, never sent to a task; a task is for research, current facts, a page, "
+            "an app or lasting work."
+        ) + JARVIS_STYLE
         if settings.task_orchestration_enabled:
             router_prompt += (
                 " Background orchestration exclusively handles automatic worker questions and recovery. "
