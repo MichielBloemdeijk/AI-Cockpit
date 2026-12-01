@@ -22,6 +22,7 @@ from jsonschema import Draft202012Validator
 
 from app.config import settings
 from app.services.jarvis.admission_timing import model_facing
+from app.services.jarvis.tone import STYLE_OVER_HISTORY
 from app.services.jarvis.model_service import ModelServiceError, create_response, describe_failure
 
 
@@ -411,8 +412,8 @@ class ClientDelegation:
             marker = {
                 "role": "developer", "content": (
                     "Previous backend exchanges are private operation history, not proof of what was spoken. "
-                    "Already accepted outcomes are handled; do not admit them again. "
-                    "Handle only the user request immediately following this scope marker. "
+                    "Already accepted outcomes are handled; do not admit them again. " + STYLE_OVER_HISTORY
+                    + "Handle only the user request immediately following this scope marker. "
                     "Apply later corrections to this request, but leave independent later requests to their "
                     "own delegation. Never combine separately requested outcomes into one task. Scope: "
                     + json.dumps({k: v for k, v in scope.items() if k != "text"}))}

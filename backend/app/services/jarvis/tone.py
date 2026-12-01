@@ -110,9 +110,17 @@ Examples of the register (other topics, same manner):
 """
 
 
+# Read last, right before the request: the router copies its own earlier replies from history, so one slip
+# (a list of options) would otherwise repeat for the next 24 exchanges. Measured 2026-12-01: 6/15 -> 0/15.
+STYLE_OVER_HISTORY = (
+    "Answer in the style rules, even where an earlier reply did not: in particular, a question is one "
+    "short open question, never a list of choices. "
+)
+
 __all__ = [
     "BANNED_FILLER",
     "JARVIS_STYLE",
+    "STYLE_OVER_HISTORY",
     "BANNED_OPENINGS",
     "CALM_BUTLER_ACKNOWLEDGEMENT_CORPUS",
     "CALM_BUTLER_REGRESSION_RESPONSES",

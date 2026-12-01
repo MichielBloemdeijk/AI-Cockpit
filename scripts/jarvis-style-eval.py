@@ -4,6 +4,7 @@ few cents of router calls per run (about 9k input tokens per case).
 
 usage (from backend/): .venv/Scripts/python.exe ../scripts/jarvis-style-eval.py OUT_JSON
        [--extra FILE]   append the text of FILE to the instructions, to try a change before making it
+       [--history FILE] start from a saved router history, as live typed turns do
        [--cases a,b] [--repeat N]
 It prints every reply and a summary (median words, questions, option lists, offers, banned openings)."""
 import asyncio, json, re, sys
@@ -14,9 +15,11 @@ from app.services.jarvis.client_delegation import CLARIFICATION_POLICY, CLIENT_R
 from app.services.jarvis.model_service import create_response  # noqa: E402
 from app.services.jarvis.openai_live_adapter import OpenAILiveAdapter  # noqa: E402
 from app.services.jarvis.text_adapter import TEXT_POLICY  # noqa: E402
-from app.services.jarvis.tone import BANNED_FILLER, BANNED_OPENINGS  # noqa: E402
+from app.services.jarvis.tone import BANNED_FILLER, BANNED_OPENINGS, STYLE_OVER_HISTORY  # noqa: E402
 
 CASES = json.loads((Path(__file__).parent / "jarvis-style-cases.json").read_text(encoding="utf-8"))
+HISTORY = (json.loads(Path(sys.argv[sys.argv.index("--history") + 1]).read_text(encoding="utf-8"))
+           if "--history" in sys.argv else [])  # e.g. data/jarvis-live/client-backend-history.json
 
 FAKE = {
     "dispatch_task": {"accepted": True, "task_id": "t-1", "status": "queued", "notification_intent": "discretionary"},
@@ -60,8 +63,14 @@ def metrics(text):
 
 
 async def run_case(instructions, tools, case):
-    inputs = [{"role": "user", "content": turn} if i % 2 == 0 else {"role": "assistant", "content": turn}
-              for i, turn in enumerate(case.get("before", []))]
+    inputs = [message for item in HISTORY for message in item["messages"]]
+    if HISTORY:
+        inputs.append({"role": "developer", "content": (
+            "Previous backend exchanges are private operation history. Already accepted outcomes are handled; "
+            "do not admit them again. " + STYLE_OVER_HISTORY
+            + "Handle only the typed request immediately following this marker.")})
+    inputs += [{"role": "user", "content": turn} if i % 2 == 0 else {"role": "assistant", "content": turn}
+               for i, turn in enumerate(case.get("before", []))]
     inputs.append({"role": "user", "content": case["say"]})
     previous, called = None, []
     for _ in range(5):

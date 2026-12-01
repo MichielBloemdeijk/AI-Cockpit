@@ -146,6 +146,7 @@ class TextJarvisAdapter:
         from app.services.jarvis.client_delegation import CLARIFICATION_POLICY, FINISH_TOOL, user_message
         from app.services.jarvis.openai_live_adapter import OpenAILiveAdapter, openai_live_adapter
         from app.services.jarvis.session_images import session_images
+        from app.services.jarvis.tone import STYLE_OVER_HISTORY
         delegation = openai_live_adapter.client_delegation
         config = OpenAILiveAdapter._router_configuration(context)
         config["instructions"] += CLARIFICATION_POLICY + TEXT_POLICY
@@ -156,7 +157,8 @@ class TextJarvisAdapter:
         history = [message for item in delegation.history for message in item["messages"]]
         marker = {"role": "developer", "content": (
             "Previous backend exchanges are private operation history. Already accepted outcomes are handled; "
-            "do not admit them again. Handle only the typed request immediately following this marker.")}
+            "do not admit them again. " + STYLE_OVER_HISTORY
+            + "Handle only the typed request immediately following this marker.")}
         notes = [{"role": "developer", "content": (
             "Once, briefly and naturally, at the start or end of your reply, tell the user: "
             + " ".join(item["mention"] for item in mentions))}] if mentions else []
