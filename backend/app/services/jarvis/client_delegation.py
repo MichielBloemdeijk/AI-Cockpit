@@ -26,7 +26,8 @@ from app.services.jarvis.model_service import ModelServiceError, create_response
 
 
 CLARIFICATION_POLICY = (
-    " If a necessary clarification prevents action, ask only that question. "
+    " If a necessary clarification prevents action, ask only that question, as one short open question: "
+    "never a list of choices (not 'the kitchen, the garden or the garage?'), not even one ending in 'or something else'. "
     "Do not promise to perform work or send a future notification unless the relevant tool has "
     "confirmed that the task or notification preference was saved."
 )
