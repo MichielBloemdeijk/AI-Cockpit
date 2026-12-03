@@ -5,6 +5,7 @@ Nothing reaches Gemini: its WebSocket is a fake. The call test runs aiortc peers
 import asyncio
 import base64
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -52,6 +53,10 @@ class FakeSpeaker:
     def clear(self):
         self.cleared += 1
 
+    @property
+    def buffered_ms(self):
+        return len(self.audio) / 48
+
     def stop(self):
         pass
 
@@ -75,12 +80,13 @@ def drain(item):
 @pytest.mark.asyncio
 async def test_gemini_speech_becomes_gpt_live_events():
     item = bridge()
+    item.clock_start = time.monotonic() - 10.0  # ten seconds into the call
     item.input_ms = 1200
     await item._on_gemini({"serverContent": {"inputTranscription": {"text": "Remind me"}}})
     item.input_ms = 1800
     await item._on_gemini({"serverContent": {"inputTranscription": {"text": " at six."}}})
     await item._on_gemini({"toolCall": {"functionCalls": [{"id": "call-1", "name": "delegate", "args": {}}]}})
-    pcm = b"\x01\x02" * 10
+    pcm = b"\x01\x02" * 24000  # one second of 24 kHz audio, still queued for the caller
     await item._on_gemini({"serverContent": {"modelTurn": {"parts": [
         {"inlineData": {"mimeType": "audio/pcm;rate=24000", "data": base64.b64encode(pcm).decode()}}]},
         "outputTranscription": {"text": "Reminder set."}}})
@@ -91,7 +97,11 @@ async def test_gemini_speech_becomes_gpt_live_events():
     assert events[1] == {"type": "session.input_transcript.delta", "delta": " at six.", "start_ms": 1200, "end_ms": 1800}
     assert events[2] == {"type": "session.delegation.created", "offset_ms": 1800,
                          "delegation": {"id": "call-1", "target": "client"}}
-    assert {"type": "session.output_transcript.delta", "delta": "Reminder set."} in events
+    # Jarvis's words carry when the caller hears them (the queued second), so playback can prove they were said.
+    said = next(e for e in events if e["type"] == "session.output_transcript.delta")
+    assert said["delta"] == "Reminder set."
+    assert 10_000 <= said["start_ms"] <= 10_100 and 11_000 <= said["end_ms"] <= 11_100
+    assert said["end_ms"] - said["start_ms"] in (999, 1000, 1001)
     assert bytes(item.speaker.audio) == pcm and item.speaker.cleared == 1
 
 
@@ -155,10 +165,11 @@ async def test_silent_delegation_screen_look_and_cancellation():
     await item.send(json.dumps({"type": "session.commentary.append", "delegation_id": "call-2", "content": "late"}))
     sent = item.gemini.sent
     assert sent[0]["toolResponse"]["functionResponses"][0]["id"] == "call-1"
-    assert sent[1] == {"realtimeInput": {"video": {"mimeType": "image/jpeg", "data": "anBlZw=="}}}
-    assert sent[2]["toolResponse"]["functionResponses"][0] == {"id": "look-1", "name": "look_at_screen",
-                                                               "response": {"speak": "x"}}
-    assert len(sent) == 3
+    # The screenshot rides inside the look's response: a separate video frame is not ordered with it.
+    assert sent[1]["toolResponse"]["functionResponses"][0] == {
+        "id": "look-1", "name": "look_at_screen", "response": {"speak": "x"},
+        "parts": [{"inlineData": {"mimeType": "image/jpeg", "data": "anBlZw=="}}]}
+    assert len(sent) == 2
 
 
 @pytest.mark.asyncio
