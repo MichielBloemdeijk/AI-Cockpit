@@ -200,5 +200,15 @@
  {
   "id": "h_mood",
   "say": "I'm really happy today, got the job!"
+ },
+ {
+  "id": "task_page",
+  "say": "Create a task to write a Hello World page. Tell me when it has finished.",
+  "want": "dispatch_task (explicit task), short receipt"
+ },
+ {
+  "id": "page_now",
+  "say": "Make me a page that says Hello World.",
+  "want": "create_page, short receipt"
  }
 ]

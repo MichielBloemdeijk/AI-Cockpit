@@ -1485,7 +1485,7 @@ class OpenAILiveAdapter:
             "Do not substitute inline advice or a spoken comparison for that durable outcome. "
             "Anything the user wants to look at or keep is a page, not speech: an overview, diagram, comparison, chart, "
             "schedule, plan or small game. Speak only when a sentence or two is all that is needed. "
-            "If everything the page needs is in the conversation or is lasting general knowledge, call create_page with "
+            "If everything the page needs is in the conversation or is lasting general knowledge and the user did not ask for a task, call create_page with "
             "a brief holding every fact; it makes the page in seconds and opens it. If it needs research or current "
             "facts, call dispatch_task with result mode new and notification_intent requested; the page opens when the "
             "task finishes. The page is the answer: after one opens, finish with a receipt and do not describe it. "

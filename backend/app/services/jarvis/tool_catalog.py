@@ -292,7 +292,7 @@ def _canonical_tools() -> list[dict[str, Any]]:
                 "Make a visual web page and open it on the phone, in seconds, without a task. Use it when the user "
                 "wants something to look at or keep (an overview, diagram, comparison, chart, schedule, plan or small "
                 "game) and everything it needs is in the conversation or is lasting general knowledge. Current facts "
-                "need dispatch_task with result mode new instead."
+                "need dispatch_task with result mode new instead, and so does a request that explicitly asks for a task."
             ),
             "parameters": {
                 "type": "object",
