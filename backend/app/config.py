@@ -63,6 +63,10 @@ class Settings(BaseSettings):
     # Typed Jarvis turns without a voice session: the voice router answering in text.
     jarvis_typed_adapter: str = "jarvis_text"
     openai_live_voice: str = "marin"
+    # Gemini Live as the voice model (plan 24, a trial chosen in Settings); AI_STUDIO_KEY is its API key.
+    ai_studio_key: str = ""
+    gemini_live_model: str = "gemini-4-live"
+    gemini_live_voice: str = "Kore"
     openai_live_responses_model: str = "gpt-6-luna"
     pages_model: str = "gpt-6.1-terra"
     pages_reasoning_effort: str = "low"

@@ -23,6 +23,7 @@ file is [architecture-before-2026-11.md](jarvis-tasks/reports/architecture-befor
 | Background decisions | [08-background-orchestration](jarvis-tasks/08-background-orchestration.md) |
 | Worker tools and permissions | [09-worker-tool-policy](jarvis-tasks/09-worker-tool-policy.md), [18-worker-access](jarvis-tasks/18-worker-access.md) |
 | Agent harnesses (Codex, Claude) | [14-agent-harnesses](jarvis-tasks/14-agent-harnesses.md) |
+| Gemini Live as the voice model (trial) | [24-gemini-live-trial](jarvis-tasks/24-gemini-live-trial.md) |
 | Android audio | [11-android-audio-controls](jarvis-tasks/11-android-audio-controls.md), [JARVIS_WAKE_MODEL.md](JARVIS_WAKE_MODEL.md) |
 | Running the personal host | [rollout-runbook](jarvis-tasks/rollout-runbook.md), [phone guide](jarvis-tasks/phone-test-checklist.md) |
 | Self-tests | [self-testing](jarvis-tasks/self-testing.md) |
@@ -37,7 +38,7 @@ Superseded designs and finished plans are in [history/](history/README.md).
 ```text
 Browser / phone PWA ──> Next.js (3000) ──/api proxy──> FastAPI (8000) ──> SQLite: core DB + apps.db
 Android companion ──────────────────────────────────────┘    │
-                                                              ├─> GPT-Live (voice, WebRTC + sideband)
+                                                              ├─> GPT-Live (voice, WebRTC + sideband), or Gemini Live bridged here (trial)
                                                               ├─> OpenRouter / local OpenAI-compatible server (chat)
                                                               ├─> task pool: agent worker processes (tasks, app functions)
                                                               └─> knowledge/ files, Web Push
@@ -185,7 +186,12 @@ keeps its provider HTTP connection warm with a free model lookup
 first audible reply goes to the Live trace table (`POST /api/jarvis/live/telemetry`).
 `ClientDelegatingLiveAdapter` uses Live client delegation:
 `jarvis/client_delegation` runs the configured Responses backend and sends tool calls
-through the existing coordinator gateway. Live does not announce work before it
+through the existing coordinator gateway. With the Gemini voice model (plan 24; the
+default, GPT-Live is the other choice in Settings), the adapter's session creator and sideband
+connector hand the call to `jarvis/gemini_live`: the backend answers the
+client's WebRTC offer itself (aiortc), relays audio to Gemini Live over its
+WebSocket, and translates Gemini's messages into GPT-Live's sideband events, so
+delegation, receipts and the coordinator are unchanged. Live does not announce work before it
 happens: a verified action is confirmed by its receipt's few words, and answers,
 necessary questions and failures are spoken. A receipt is refused while a tool
 call failed and no later call of the same tool succeeded; the refusal names that

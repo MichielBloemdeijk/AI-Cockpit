@@ -70,6 +70,7 @@ export interface JarvisStateResponse {
 
 export interface JarvisPreferences {
   voice: "marin" | "cedar";
+  voice_model: "gpt_live" | "gemini_live";
   concision: "concise" | "balanced";
   wake_behavior: "manual" | "wake_word" | "follow_up";
   developer_mode: boolean;
@@ -227,7 +228,7 @@ export function getJarvisPreferences(): Promise<JarvisPreferences> {
 }
 
 export function updateJarvisPreferences(
-  patch: Partial<Pick<JarvisPreferences, "voice" | "concision" | "wake_behavior" | "developer_mode" | "android_privacy">>,
+  patch: Partial<Pick<JarvisPreferences, "voice" | "voice_model" | "concision" | "wake_behavior" | "developer_mode" | "android_privacy">>,
 ): Promise<JarvisPreferences> {
   return apiRequest("/api/jarvis/preferences", { method: "PATCH", body: patch });
 }

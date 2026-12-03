@@ -83,7 +83,8 @@ def run(args) -> int:
         if used + needed > allowance:
             print(f"Connection allowance reached ({used}/{allowance}); stopping before {scenario['id']}")
             break
-        folder = h.run_case(output, scenario, speech, android=args.android)
+        folder = h.run_case(output, scenario, speech, android=args.android,
+                            env_overrides={"JARVIS_EVAL_VOICE_MODEL": args.voice_model})
         evidence = json.loads((folder / "evidence.json").read_text(encoding="utf-8"))
         row = {"scenario": scenario["id"], "folder": folder.name, "transport": transport,
             "connections": h.connections_used(folder), "error": evidence.get("error"),
@@ -184,6 +185,8 @@ def main() -> int:
     r.add_argument("--max-connections", type=int)
     r.add_argument("--manual-review", action="store_true", help="Create an evidence pack for manual review without a reviewer model; one case per run")
     r.add_argument("--live", action="store_true")
+    r.add_argument("--voice-model", choices=["gpt_live", "gemini_live"], default="gemini_live",
+                   help="The voice model Jarvis talks with in the isolated host (plan 24)")
     r.set_defaults(handler=run)
     args = parser.parse_args()
     return args.handler(args)

@@ -243,9 +243,13 @@ async def selftest_lifespan(application):
                 if not settings.task_pool_enabled and registration is None:
                     raise ValueError("Unable to start deterministic fixture worker")
                 recorder.worker_id = registration.worker_id if registration else None
+                from app.services.jarvis.preferences import jarvis_preferences_service
+                voice_model = os.environ.get("JARVIS_EVAL_VOICE_MODEL") or "gemini_live"
+                await jarvis_preferences_service.patch({"voice_model": voice_model})
                 heart = asyncio.create_task(recorder.heartbeat()) if registration else None
                 recorder.record("configuration", {"type": "selftest.started",
-                    "live_model": settings.openai_live_model, "voice": settings.openai_live_voice,
+                    "live_model": settings.gemini_live_model if voice_model == "gemini_live" else settings.openai_live_model,
+                    "voice": settings.gemini_live_voice if voice_model == "gemini_live" else settings.openai_live_voice,
                     "candidate": application.state.acceptance_runtime["candidate"]})
                 try:
                     yield

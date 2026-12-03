@@ -176,6 +176,7 @@ class JarvisFakeProviderEventRequest(BaseModel):
 
 class JarvisPreferencesView(BaseModel):
     voice: Literal["marin", "cedar"] = "marin"
+    voice_model: Literal["gpt_live", "gemini_live"] = "gemini_live"
     concision: Literal["concise", "balanced"] = "concise"
     wake_behavior: Literal["manual", "wake_word", "follow_up"] = "follow_up"
     developer_mode: bool = False
@@ -186,6 +187,7 @@ class JarvisPreferencesView(BaseModel):
 
 class JarvisPreferencesPatch(BaseModel):
     voice: Literal["marin", "cedar"] | None = None
+    voice_model: Literal["gpt_live", "gemini_live"] | None = None
     concision: Literal["concise", "balanced"] | None = None
     wake_behavior: Literal["manual", "wake_word", "follow_up"] | None = None
     developer_mode: bool | None = None

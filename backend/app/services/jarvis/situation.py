@@ -351,6 +351,7 @@ class JarvisSituationProjector:
             },
             "preferences": {
                 "voice": "marin" if preferences is None else preferences.voice,
+                "voice_model": "gemini_live" if preferences is None else preferences.voice_model,
                 "concision": "concise" if preferences is None else preferences.concision,
                 "wake_behavior": "follow_up" if preferences is None else preferences.wake_behavior,
                 "time_zone": active_time_zone,

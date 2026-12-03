@@ -1,0 +1,71 @@
+# 24: Gemini 4 Live as a trial voice model
+
+**Owners:** `backend/app/services/jarvis/gemini_live.py` (bridge and translating socket),
+`openai_live_adapter.py` (provider switch), `client_delegation.py` (delegation results for providers that wait),
+`preferences.py` and Settings (the switch), `scripts/gemini-live-pilot.py` and `scripts/gpt-live-pilot.mjs`
+(the offline comparison).
+
+## Why
+
+On 2026-12-03 the owner asked whether Gemini 4 Live (released 2026-12-02) is a better voice model than
+GPT-Live. An offline head-to-head on the same spoken requests, with Jarvis's prompt and fake router receipts
+(`.cockpit/gemini-live-pilot/full-3` and `gpt-full-1`), found Gemini:
+
+- 0.3–0.4 s faster to the first audible word on direct answers (807–930 ms vs 1,067–1,246 ms);
+- speaking only the router's receipt, where GPT-Live put filler ("One moment.", "Checking.") before five of seven;
+- able to take images, so a screen question needs no router round trip;
+- weaker at hearing a Japanese word and holding Dutch, and once streamed 3.5 minutes of silent, billed audio.
+
+The owner first chose a trial behind a setting with GPT-Live as the default, then on 2026-12-03 made Gemini Live
+the default; GPT-Live stays one Settings choice away.
+
+## Owner decisions (2026-12-03)
+
+- **Audio path:** whatever is better long term. Chosen: the backend answers the phone's existing WebRTC call
+  (`aiortc`) and relays audio to Gemini over its WebSocket. The phone keeps UDP media, echo cancelling and jitter
+  handling, both providers share one client protocol, and the browser works without an app release. The cost is a
+  compiled dependency (aiortc, PyAV), Opus work on the PC and one more hop.
+- **Screen:** only when asked. Gemini gets a `look_at_screen` function; the turn's capture goes to Gemini itself
+  instead of through the router. Captures are not attached to every turn.
+- **Voice:** Kore.
+
+## Design
+
+The Live adapter (`ClientDelegatingLiveAdapter`, name `openai_live`) keeps its coordinator contract, router,
+receipt guard and transcripts. Only its provider changes:
+
+- `jarvis_preferences.voice_model` (`gpt_live` | `gemini_live`) picks the provider at the next call; the default is
+  `gemini_live`. It is set in Settings.
+- For Gemini, `_session_config` returns a `provider: gemini` config (model, Kore voice, Gemini instructions).
+  The session creator and sideband connector hand that session to `gemini_live`, which:
+  - answers the client's SDP with aiortc (the pre-negotiated `oai-events` channel id 4 from Android, or an in-band
+    channel from the browser) and sends `session.started` / `session.closed` on it;
+  - resamples the caller's audio to 16 kHz PCM for Gemini and plays Gemini's 24 kHz PCM back on the call, clearing
+    queued audio when Gemini reports an interruption;
+  - opens Gemini with transcription both ways, sliding-window context compression (no 15-minute or 2-minute cap)
+    and session resumption, reconnecting with the newest handle on `goAway`;
+  - presents itself to the adapter as a sideband socket speaking GPT-Live's events: transcripts as
+    `session.input_transcript.delta` / `session.output_transcript.delta` (with times from the audio clock),
+    a `delegate` call as `session.delegation.created`, and the router's `session.commentary.append` as the
+    function's response. Task updates (commentary without a delegation) become a user turn Gemini speaks from;
+    private notes join the context without a reply. Typed text becomes a user turn.
+- A delegation that ends without speech still answers Gemini's waiting call (`session.delegation.done`), since
+  Gemini's `delegate` blocks while GPT-Live's delegation does not.
+- `look_at_screen` runs the existing `screen_look.look` for the session and sends the capture to Gemini as an image
+  before the function response.
+
+MINIMAL thinking is used: above it Gemini allows only non-blocking functions and announced work before doing it in
+the pilot.
+
+## Not in the trial
+
+- The adapter's `openai_live` name stays; renaming it to a provider-neutral name is a follow-up if Gemini stays.
+- No automatic switching on provider failure.
+- Cost is estimated from Gemini's reported tokens in the diagnostics log; GPT-Live reports seconds only.
+
+## Checks
+
+- Offline: unit tests of the translating socket (events both ways, delegation done, look, resumption) and of the
+  provider switch, with fake Gemini and fake WebRTC.
+- Live, small: one browser call against the running backend with Gemini selected (greeting, a reminder that is
+  cancelled after, a screen-free question, goodbye), then the owner's phone.

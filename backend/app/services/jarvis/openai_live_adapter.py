@@ -182,6 +182,13 @@ class _ConnectionTrace:
         return {"reused": self.reused, "connect_ms": round(self.connect_ms, 3)}
 
 
+# GPT-Live takes no images; Gemini Live replaces this sentence with looking itself (plan 24).
+SCREEN_DELEGATION = (
+    "You cannot see the screen yourself: delegate everything about what the user is looking at on the "
+    "phone (questions, and remarks such as 'I like this one' or 'that's too expensive'), including "
+    "follow-ups about a screen already discussed; the backend sees the screen and keeps what they liked. "
+    "Never describe, recall or guess screen content yourself. "
+)
 _TRANSCRIPT_GAP_SECONDS = 0.75
 _TRANSCRIPT_TIMELINE_GAP_MS = 750
 _DELEGATION_MATCH_WINDOW_MS = 2_500
@@ -1418,10 +1425,7 @@ class OpenAILiveAdapter:
             "Existing completed or cancelled tasks do not satisfy a request to create new tasks. "
             "Acknowledging an update never creates, continues or cancels a task. "
             "Handled or superseded items are not announced proactively again. "
-            "You cannot see the screen yourself: delegate everything about what the user is looking at on the "
-            "phone (questions, and remarks such as 'I like this one' or 'that's too expensive'), including "
-            "follow-ups about a screen already discussed; the backend sees the screen and keeps what they liked. "
-            "Never describe, recall or guess screen content yourself. "
+            + SCREEN_DELEGATION +
             "When the user wants to stop, end or close this session or conversation, says that's all or goodbye, "
             "delegate it so the backend ends the session; it then goes back to waiting for the wake word. "
             "Never say the session has ended unless the backend ended it."
@@ -1448,6 +1452,16 @@ class OpenAILiveAdapter:
         if isinstance(notes, dict) and notes.get("text"):
             # Live reads one readable notes view; the router keeps the JSON checklist.
             conversation_prompt += "\n\n" + notes["text"]
+        if preferences.get("voice_model") == "gemini_live":
+            from app.services.jarvis import gemini_live
+            return {
+                "provider": "gemini",
+                "model": settings.gemini_live_model,
+                "voice": settings.gemini_live_voice,
+                "instructions": conversation_prompt.replace(SCREEN_DELEGATION, gemini_live.GEMINI_SCREEN)
+                + gemini_live.GEMINI_INSTRUCTIONS,
+                "delegation": {"type": "responses", "responses": OpenAILiveAdapter._router_configuration(context)},
+            }
         return {
             "model": settings.openai_live_model,
             "instructions": conversation_prompt,
@@ -1564,6 +1578,10 @@ class OpenAILiveAdapter:
         self, *, api_key: str, sdp_offer: str, session_config: dict[str, Any],
         data_channel_id: int | None = None,
     ) -> dict[str, Any]:
+        if session_config.get("provider") == "gemini":
+            from app.services.jarvis import gemini_live
+            return await gemini_live.create_session(sdp_offer=sdp_offer, session_config=session_config,
+                                                    data_channel_id=data_channel_id)
         client = await self._shared_http_client()
         transport: dict[str, Any] = {"type": "webrtc", "sdp": sdp_offer}
         if data_channel_id is not None:
@@ -1623,6 +1641,9 @@ class OpenAILiveAdapter:
 
     @staticmethod
     async def _default_websocket_connector(url: str, **kwargs: Any) -> LiveSocket:
+        from app.services.jarvis import gemini_live
+        if (bridge := gemini_live.attached(url)) is not None:
+            return bridge
         from websockets.asyncio.client import connect
         return await connect(url, ssl=provider_tls_context(), **kwargs)
 

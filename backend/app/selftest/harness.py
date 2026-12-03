@@ -148,6 +148,8 @@ def service_environment(folder: Path, backend_port: int, *, real_worker: bool = 
     if settings.openai_api_key:
         # Child backends read the fixture env file (harness_support); a paid run names its one credential.
         env["OPENAI_API_KEY"] = settings.openai_api_key
+    if settings.ai_studio_key:
+        env["AI_STUDIO_KEY"] = settings.ai_studio_key  # the Gemini Live trial (plan 24)
     env.update(overrides or {})
     return env
 

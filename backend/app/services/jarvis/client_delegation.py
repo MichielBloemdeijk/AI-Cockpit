@@ -235,9 +235,11 @@ class ClientDelegation:
         router = config["delegation"]["responses"]
         router["instructions"] += CLARIFICATION_POLICY
         config["delegation"] = {"type": "client"}
+        # Gemini delegates with a function call, which its own instructions describe.
+        delegate = ("delegate" if config.get("provider") == "gemini" else "Generate <|SpawnThinking|>")
         config["instructions"] += (
             "\nDo not repeat a successful admission or reconfirm a saved notification request. Report failure "
-            "or needed input; answer new questions and honor requested updates. Generate <|SpawnThinking|> "
+            f"or needed input; answer new questions and honor requested updates. {delegate} "
             "for assigned work and other requests needing backend tools. For questions about a task's "
             "current state, check the backend before answering. A queued task has not necessarily started; "
             "an acknowledgment or admission is not evidence that work has begun."
@@ -262,6 +264,11 @@ class ClientDelegation:
             if kind == "session.input_transcript.delta":
                 self.last_input[key] = time.monotonic()
         await self.original_event(session, event)
+        if kind == "session.screen.requested":
+            task = asyncio.create_task(self.look(session, event), name=f"live-screen-look:{event.get('call_id')}")
+            session.tool_tasks.add(task)
+            task.add_done_callback(session.tool_tasks.discard)
+            return
         if kind != "session.delegation.created":
             return
         delegation = event.get("delegation") or {}
@@ -495,6 +502,7 @@ class ClientDelegation:
                         else:
                             self.recorder.record("client_experiment", {
                                 "type": "delegation.completed_without_speech", "delegation_id": delegation_id})
+                            await self.delegation_done(session, delegation_id)
                         return
                     if not text:
                         raise RuntimeError("Backend supplied an empty substantive reply")
@@ -541,6 +549,32 @@ class ClientDelegation:
             raise
         except Exception as error:
             await self.routing_failed(session, delegation_id, error)
+
+    @staticmethod
+    async def delegation_done(session, delegation_id):
+        """A provider whose delegation waits for a result (Gemini) is released when there is nothing to say."""
+        if getattr(session.socket, "waits_for_delegations", False) and not session.closing:
+            await session.socket.send(json.dumps({"type": "session.delegation.done", "delegation_id": delegation_id}))
+
+    async def look(self, session, event):
+        """Gemini asked to see the screen: this turn's capture goes to Gemini itself (plan 24)."""
+        import base64
+        from app.services.jarvis.screen_look import load_context_image, look, split_screenshot
+        call_id = str(event.get("call_id") or "")
+        try:
+            output = await look(session_id=session.session_id, generation=session.generation,
+                                request_identity=f"live-look:{session.provider_session_id}:{call_id}",
+                                question=str(event.get("question") or "") or "What is on the screen?")
+            visible, references = split_screenshot(output)
+            images = [base64.b64encode((await load_context_image(item)).jpeg).decode() for item in references]
+            visible = {**visible, "speak": "The screen image was just sent. Answer from it."}
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            visible, images = {"error": f"The screen could not be seen: {describe_failure(error)}"}, []
+        if not session.closing:
+            await session.socket.send(json.dumps({"type": "session.screen.result", "call_id": call_id,
+                                                  "output": visible, "images": images}))
 
     async def routing_failed(self, session, delegation_id, error):
         from app.services import incidents
