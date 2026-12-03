@@ -36,7 +36,12 @@ receipt guard and transcripts. Only its provider changes:
 
 - `jarvis_preferences.voice_model` (`gpt_live` | `gemini_live`) picks the provider at the next call; the default is
   `gemini_live`. It is set in Settings.
-- For Gemini, `_session_config` returns a `provider: gemini` config (model, Kore voice, Gemini instructions).
+- `jarvis_preferences.gemini_voice` picks one of Gemini Live's 30 prebuilt voices (`GEMINI_VOICES` in
+  `models/jarvis.py`, with Google's style labels; default Kore); GPT-Live keeps its own `voice`. Settings lists them
+  and plays a recorded sample of each: `scripts/gemini-voice-samples.py` has every voice read the same line through
+  the Live model into `frontend/public/voices/gemini/` with a `manifest.json`. Google publishes no gender or ranking,
+  so the samples are how to choose.
+- For Gemini, `_session_config` returns a `provider: gemini` config (model, chosen voice, Gemini instructions).
   The session creator and sideband connector hand that session to `gemini_live`, which:
   - answers the client's SDP with aiortc (the pre-negotiated `oai-events` channel id 4 from Android, or an in-band
     channel from the browser) and sends `session.started` / `session.closed` on it;

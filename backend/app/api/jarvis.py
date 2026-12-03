@@ -177,6 +177,7 @@ async def get_jarvis_preferences() -> JarvisPreferencesView:
     return JarvisPreferencesView(
         voice=preferences.voice,
         voice_model=preferences.voice_model,
+        gemini_voice=preferences.gemini_voice,
         concision=preferences.concision,
         wake_behavior=preferences.wake_behavior,
         developer_mode=preferences.developer_mode,
@@ -194,6 +195,7 @@ async def patch_jarvis_preferences(request: JarvisPreferencesPatch) -> JarvisPre
     return JarvisPreferencesView(
         voice=preferences.voice,
         voice_model=preferences.voice_model,
+        gemini_voice=preferences.gemini_voice,
         concision=preferences.concision,
         wake_behavior=preferences.wake_behavior,
         developer_mode=preferences.developer_mode,

@@ -1453,11 +1453,13 @@ class OpenAILiveAdapter:
             # Live reads one readable notes view; the router keeps the JSON checklist.
             conversation_prompt += "\n\n" + notes["text"]
         if preferences.get("voice_model") == "gemini_live":
+            from app.models.jarvis import GEMINI_VOICES
             from app.services.jarvis import gemini_live
+            gemini_voice = str(preferences.get("gemini_voice") or "")
             return {
                 "provider": "gemini",
                 "model": settings.gemini_live_model,
-                "voice": settings.gemini_live_voice,
+                "voice": gemini_voice if gemini_voice in GEMINI_VOICES else settings.gemini_live_voice,
                 "instructions": conversation_prompt.replace(SCREEN_DELEGATION, gemini_live.GEMINI_SCREEN)
                 + gemini_live.GEMINI_INSTRUCTIONS,
                 "delegation": {"type": "responses", "responses": OpenAILiveAdapter._router_configuration(context)},

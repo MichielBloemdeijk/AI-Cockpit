@@ -174,9 +174,23 @@ class JarvisFakeProviderEventRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+# Gemini Live's prebuilt voices with Google's own one-word style labels (plan 24).
+GEMINI_VOICES: dict[str, str] = {
+    "Zephyr": "Bright", "Puck": "Upbeat", "Charon": "Informative", "Kore": "Firm", "Fenrir": "Excitable",
+    "Leda": "Youthful", "Orus": "Firm", "Aoede": "Breezy", "Callirrhoe": "Easy-going", "Autonoe": "Bright",
+    "Enceladus": "Breathy", "Iapetus": "Clear", "Umbriel": "Easy-going", "Algieba": "Smooth", "Despina": "Smooth",
+    "Erinome": "Clear", "Algenib": "Gravelly", "Rasalgethi": "Informative", "Laomedeia": "Upbeat",
+    "Achernar": "Soft", "Alnilam": "Firm", "Schedar": "Even", "Gacrux": "Mature", "Pulcherrima": "Forward",
+    "Achird": "Friendly", "Zubenelgenubi": "Casual", "Vindemiatrix": "Gentle", "Sadachbia": "Lively",
+    "Sadaltager": "Knowledgeable", "Sulafat": "Warm",
+}
+GeminiVoice = Literal[tuple(GEMINI_VOICES)]  # type: ignore[valid-type]
+
+
 class JarvisPreferencesView(BaseModel):
     voice: Literal["marin", "cedar"] = "marin"
     voice_model: Literal["gpt_live", "gemini_live"] = "gemini_live"
+    gemini_voice: GeminiVoice = "Kore"
     concision: Literal["concise", "balanced"] = "concise"
     wake_behavior: Literal["manual", "wake_word", "follow_up"] = "follow_up"
     developer_mode: bool = False
@@ -188,6 +202,7 @@ class JarvisPreferencesView(BaseModel):
 class JarvisPreferencesPatch(BaseModel):
     voice: Literal["marin", "cedar"] | None = None
     voice_model: Literal["gpt_live", "gemini_live"] | None = None
+    gemini_voice: GeminiVoice | None = None
     concision: Literal["concise", "balanced"] | None = None
     wake_behavior: Literal["manual", "wake_word", "follow_up"] | None = None
     developer_mode: bool | None = None

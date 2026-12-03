@@ -449,6 +449,7 @@ class JarvisPreference(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default="current")
     voice: Mapped[str] = mapped_column(String(32), nullable=False, default="marin", server_default="marin")
     voice_model: Mapped[str] = mapped_column(String(32), nullable=False, default="gemini_live", server_default="gemini_live")
+    gemini_voice: Mapped[str] = mapped_column(String(32), nullable=False, default="Kore", server_default="Kore")
     concision: Mapped[str] = mapped_column(String(32), nullable=False, default="concise", server_default="concise")
     wake_behavior: Mapped[str] = mapped_column(String(32), nullable=False, default="follow_up", server_default="follow_up")
     developer_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")

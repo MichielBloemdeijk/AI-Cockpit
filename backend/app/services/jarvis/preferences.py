@@ -13,6 +13,7 @@ from app.services.jarvis.clock import canonical_time_zone
 class JarvisPreferences:
     voice: str
     voice_model: str
+    gemini_voice: str
     concision: str
     wake_behavior: str
     developer_mode: bool
@@ -39,7 +40,7 @@ class JarvisPreferencesService:
                 session.add(row)
                 await session.flush()
             old_voice = row.voice
-            for key in ("voice", "voice_model", "concision", "wake_behavior", "developer_mode"):
+            for key in ("voice", "voice_model", "gemini_voice", "concision", "wake_behavior", "developer_mode"):
                 if key in values and values[key] is not None:
                     setattr(row, key, values[key])
             if values.get("time_zone") is not None:
@@ -55,6 +56,7 @@ class JarvisPreferencesService:
         return JarvisPreferences(
             voice=row.voice,
             voice_model=row.voice_model,
+            gemini_voice=row.gemini_voice,
             concision=row.concision,
             wake_behavior=row.wake_behavior,
             developer_mode=row.developer_mode,

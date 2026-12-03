@@ -11,6 +11,7 @@ import { LinkPhone } from "@/components/LinkPhone";
 import { ModelTierSettings } from "@/components/ModelTierSettings";
 import { WorkerToolSettings } from "@/components/WorkerToolSettings";
 import { AppAccessSettings } from "@/components/AppAccessSettings";
+import { GeminiVoiceSelect } from "@/components/GeminiVoiceSelect";
 
 export default function SettingsPage() {
   const [access, setAccess] = useState<AccessSession | null>(null);
@@ -138,16 +139,23 @@ export default function SettingsPage() {
             </label>
             <label className="flex min-h-14 items-center justify-between gap-4 px-4 py-3 text-sm text-zinc-200">
               Voice
-              <select
-                value={jarvisPreferences?.voice_model === "gemini_live" ? "kore" : jarvisPreferences?.voice ?? "marin"}
-                disabled={!jarvisPreferences || jarvisPreferences.voice_model === "gemini_live"}
-                onChange={(event) => void updateJarvisPreferences({ voice: event.target.value as JarvisPreferences["voice"] }).then(setJarvisPreferences)}
-                className="min-h-12 rounded-xl border border-zinc-700 bg-zinc-900 px-3"
-              >
-                <option value="marin">Marin · feminine</option>
-                <option value="cedar">Cedar · masculine</option>
-                {jarvisPreferences?.voice_model === "gemini_live" && <option value="kore">Kore · feminine</option>}
-              </select>
+              {(jarvisPreferences?.voice_model ?? "gemini_live") === "gemini_live" ? (
+                <GeminiVoiceSelect
+                  value={jarvisPreferences?.gemini_voice ?? "Kore"}
+                  disabled={!jarvisPreferences}
+                  onChange={(voice) => void updateJarvisPreferences({ gemini_voice: voice }).then(setJarvisPreferences)}
+                />
+              ) : (
+                <select
+                  value={jarvisPreferences?.voice ?? "marin"}
+                  disabled={!jarvisPreferences}
+                  onChange={(event) => void updateJarvisPreferences({ voice: event.target.value as JarvisPreferences["voice"] }).then(setJarvisPreferences)}
+                  className="min-h-12 rounded-xl border border-zinc-700 bg-zinc-900 px-3"
+                >
+                  <option value="marin">Marin · feminine</option>
+                  <option value="cedar">Cedar · masculine</option>
+                </select>
+              )}
             </label>
             <label className="flex min-h-14 items-center justify-between gap-4 px-4 py-3 text-sm text-zinc-200">
               Response style

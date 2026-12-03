@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -228,6 +229,29 @@ def test_the_voice_model_preference_picks_the_provider_config():
     assert gemini["provider"] == "gemini" and gemini["voice"] == settings.gemini_live_voice
     assert SCREEN_DELEGATION not in gemini["instructions"] and "look_at_screen" in gemini["instructions"]
     assert gemini["delegation"]["responses"]["tools"] == gpt["delegation"]["responses"]["tools"]
+    # The chosen Gemini voice is used; an unknown name falls back to the default rather than failing the call.
+    chosen = OpenAILiveAdapter._session_config({"preferences": {"voice_model": "gemini_live", "gemini_voice": "Sulafat"}})
+    unknown = OpenAILiveAdapter._session_config({"preferences": {"voice_model": "gemini_live", "gemini_voice": "Bob"}})
+    assert chosen["voice"] == "Sulafat" and unknown["voice"] == settings.gemini_live_voice
+
+
+@pytest.mark.asyncio
+async def test_the_gemini_voice_preference_is_kept_and_validated():
+    from app.models.jarvis import GEMINI_VOICES, JarvisPreferencesPatch
+    from app.services.jarvis.preferences import jarvis_preferences_service
+    assert len(GEMINI_VOICES) == 30
+    with pytest.raises(ValueError):
+        JarvisPreferencesPatch(gemini_voice="Bob")
+    before = await jarvis_preferences_service.get()
+    patch = JarvisPreferencesPatch(gemini_voice="Charon").model_dump(exclude_unset=True)
+    after, voice_changed = await jarvis_preferences_service.patch(patch)
+    assert before.gemini_voice == "Kore" and after.gemini_voice == "Charon" and not voice_changed
+    # Every voice in the catalogue has a playable sample listed for Settings.
+    manifest = json.loads((Path(__file__).resolve().parents[2] / "frontend/public/voices/gemini/manifest.json")
+                          .read_text(encoding="utf-8"))
+    assert {voice["name"] for voice in manifest["voices"]} == set(GEMINI_VOICES)
+    root = Path(__file__).resolve().parents[2] / "frontend/public"
+    assert all((root / voice["sample"].lstrip("/")).is_file() for voice in manifest["voices"])
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,156 @@
+{
+ "line": "Good evening. Your Hello World page is ready, and your next meeting starts at three.",
+ "model": "gemini-4-live",
+ "voices": [
+  {
+   "name": "Zephyr",
+   "style": "Bright",
+   "sample": "/voices/gemini/Zephyr.ogg"
+  },
+  {
+   "name": "Puck",
+   "style": "Upbeat",
+   "sample": "/voices/gemini/Puck.ogg"
+  },
+  {
+   "name": "Charon",
+   "style": "Informative",
+   "sample": "/voices/gemini/Charon.ogg"
+  },
+  {
+   "name": "Kore",
+   "style": "Firm",
+   "sample": "/voices/gemini/Kore.ogg"
+  },
+  {
+   "name": "Fenrir",
+   "style": "Excitable",
+   "sample": "/voices/gemini/Fenrir.ogg"
+  },
+  {
+   "name": "Leda",
+   "style": "Youthful",
+   "sample": "/voices/gemini/Leda.ogg"
+  },
+  {
+   "name": "Orus",
+   "style": "Firm",
+   "sample": "/voices/gemini/Orus.ogg"
+  },
+  {
+   "name": "Aoede",
+   "style": "Breezy",
+   "sample": "/voices/gemini/Aoede.ogg"
+  },
+  {
+   "name": "Callirrhoe",
+   "style": "Easy-going",
+   "sample": "/voices/gemini/Callirrhoe.ogg"
+  },
+  {
+   "name": "Autonoe",
+   "style": "Bright",
+   "sample": "/voices/gemini/Autonoe.ogg"
+  },
+  {
+   "name": "Enceladus",
+   "style": "Breathy",
+   "sample": "/voices/gemini/Enceladus.ogg"
+  },
+  {
+   "name": "Iapetus",
+   "style": "Clear",
+   "sample": "/voices/gemini/Iapetus.ogg"
+  },
+  {
+   "name": "Umbriel",
+   "style": "Easy-going",
+   "sample": "/voices/gemini/Umbriel.ogg"
+  },
+  {
+   "name": "Algieba",
+   "style": "Smooth",
+   "sample": "/voices/gemini/Algieba.ogg"
+  },
+  {
+   "name": "Despina",
+   "style": "Smooth",
+   "sample": "/voices/gemini/Despina.ogg"
+  },
+  {
+   "name": "Erinome",
+   "style": "Clear",
+   "sample": "/voices/gemini/Erinome.ogg"
+  },
+  {
+   "name": "Algenib",
+   "style": "Gravelly",
+   "sample": "/voices/gemini/Algenib.ogg"
+  },
+  {
+   "name": "Rasalgethi",
+   "style": "Informative",
+   "sample": "/voices/gemini/Rasalgethi.ogg"
+  },
+  {
+   "name": "Laomedeia",
+   "style": "Upbeat",
+   "sample": "/voices/gemini/Laomedeia.ogg"
+  },
+  {
+   "name": "Achernar",
+   "style": "Soft",
+   "sample": "/voices/gemini/Achernar.ogg"
+  },
+  {
+   "name": "Alnilam",
+   "style": "Firm",
+   "sample": "/voices/gemini/Alnilam.ogg"
+  },
+  {
+   "name": "Schedar",
+   "style": "Even",
+   "sample": "/voices/gemini/Schedar.ogg"
+  },
+  {
+   "name": "Gacrux",
+   "style": "Mature",
+   "sample": "/voices/gemini/Gacrux.ogg"
+  },
+  {
+   "name": "Pulcherrima",
+   "style": "Forward",
+   "sample": "/voices/gemini/Pulcherrima.ogg"
+  },
+  {
+   "name": "Achird",
+   "style": "Friendly",
+   "sample": "/voices/gemini/Achird.ogg"
+  },
+  {
+   "name": "Zubenelgenubi",
+   "style": "Casual",
+   "sample": "/voices/gemini/Zubenelgenubi.ogg"
+  },
+  {
+   "name": "Vindemiatrix",
+   "style": "Gentle",
+   "sample": "/voices/gemini/Vindemiatrix.ogg"
+  },
+  {
+   "name": "Sadachbia",
+   "style": "Lively",
+   "sample": "/voices/gemini/Sadachbia.ogg"
+  },
+  {
+   "name": "Sadaltager",
+   "style": "Knowledgeable",
+   "sample": "/voices/gemini/Sadaltager.ogg"
+  },
+  {
+   "name": "Sulafat",
+   "style": "Warm",
+   "sample": "/voices/gemini/Sulafat.ogg"
+  }
+ ]
+}
